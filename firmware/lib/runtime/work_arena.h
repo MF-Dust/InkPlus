@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include "image_preview.h"
+#include "rss_workspace.h"
 #include "book_state.h"
 #include "chapter_scanner.h"
 #include "document.h"
@@ -12,6 +14,8 @@
 #include "status.h"
 #include "stream_rfnt_font.h"
 #include "types.h"
+#include "wifi_history.h"
+#include "config_generated.h"
 
 namespace runtime {
 
@@ -32,13 +36,25 @@ struct FilesWorkspace {
     static constexpr size_t kMaxEntries = 48;
     core::VfsDirEntry entries[kMaxEntries]{};
     size_t count = 0;
+    uint32_t imageCompletedMs = 0u;
+    uint8_t pendingImage = 0u;  // Directory index + 1, or zero when saved.
+    bool saveImageWhenIdle = false;
     char currentDir[160]{};
+    char partitionTitle[36]{};
+    vfs::VfsReadStream previewStream;
+    gfx::ImagePreview preview;
+
+    bool previewActive() const { return previewStream.isOpen() || preview.ready(); }
 };
 
 struct TransferWorkspace {
     static constexpr size_t kIoBufBytes = 2048;
     static constexpr size_t kMaxFileEntries = 16;
     uint8_t ioBuf[kIoBufBytes]{};
+    services::RssConfig rss{};
+    services::Config stagedConfig{};
+    services::Config checkedConfig{};
+    services::WifiPage originalWifiPage{};
     core::VfsDirEntry fileEntries[kMaxFileEntries]{};
     reader::BookState bookState{};
     reader::BookIdentity bookIdentity{};
@@ -54,11 +70,25 @@ struct TransferWorkspace {
     bool active = false;
 };
 
+// Only the visible page and ConfigStore scratch space live in the picker.
+struct WifiWorkspace {
+    services::WifiHistory history;
+    services::Config staged;
+    services::Config checked;
+    ~WifiWorkspace() {
+        history.page = {};
+        staged = {};
+        checked = {};
+    }
+};
+
 enum class ArenaMode : uint8_t {
     kNone = 0,
     kReader = 1,
     kFiles = 2,
     kTransfer = 3,
+    kRss = 4,
+    kWifi = 5,
 };
 
 // Lightweight generation-checked handle preventing stale pointer dereference across
@@ -88,6 +118,12 @@ public:
     static_assert(alignof(ReaderWorkspace) <= kAlignment, "ReaderWorkspace alignment exceeds WorkArena");
     static_assert(alignof(FilesWorkspace) <= kAlignment, "FilesWorkspace alignment exceeds WorkArena");
     static_assert(alignof(TransferWorkspace) <= kAlignment, "TransferWorkspace alignment exceeds WorkArena");
+
+    static_assert(sizeof(RssWorkspace) <= kStorageBytes && alignof(RssWorkspace) <= kAlignment,
+                  "RSS must fit without growing WorkArena");
+
+    static_assert(sizeof(WifiWorkspace) <= kStorageBytes && alignof(WifiWorkspace) <= kAlignment,
+                  "Wi-Fi selection must fit without growing WorkArena");
 
     ~WorkArena() { release(); }
 
@@ -145,6 +181,28 @@ public:
         return ws;
     }
 
+    RssWorkspace* acquireRss(ArenaHandle<RssWorkspace>& handle) {
+        if (mode_ != ArenaMode::kRss) {
+            release();
+            new (storage_) RssWorkspace();
+            mode_ = ArenaMode::kRss;
+            owner_ = core::AppId::kRss;
+            hasOwner_ = true;
+            if (sizeof(RssWorkspace) > peakBytes_) peakBytes_ = sizeof(RssWorkspace);
+            if (++generation_ == 0u) ++generation_;
+        }
+        handle = {mode_, generation_};
+        return rss();
+    }
+
+    RssWorkspace* rss() {
+        return mode_ == ArenaMode::kRss ? reinterpret_cast<RssWorkspace*>(storage_) : nullptr;
+    }
+
+    RssWorkspace* resolve(ArenaHandle<RssWorkspace> handle) {
+        return isValid(handle) ? rss() : nullptr;
+    }
+
     TransferWorkspace* acquireTransfer(core::AppId owner = core::AppId::kTransfer,
                                        ArenaHandle<TransferWorkspace>* outHandle = nullptr) {
         if (mode_ == ArenaMode::kTransfer && hasOwner_ && owner_ == owner) {
@@ -160,6 +218,17 @@ public:
         ++generation_;
         if (generation_ == 0u) ++generation_;
         if (outHandle) *outHandle = {ArenaMode::kTransfer, generation_};
+        return ws;
+    }
+
+    WifiWorkspace* acquireWifi() {
+        release();
+        auto* ws = new (storage_) WifiWorkspace();
+        mode_ = ArenaMode::kWifi;
+        if (sizeof(*ws) > peakBytes_) peakBytes_ = sizeof(*ws);
+        owner_ = core::AppId::kSettings;
+        hasOwner_ = true;
+        if (++generation_ == 0u) ++generation_;
         return ws;
     }
 
@@ -211,6 +280,10 @@ public:
         return mode_ == ArenaMode::kTransfer ? reinterpret_cast<TransferWorkspace*>(storage_) : nullptr;
     }
 
+    WifiWorkspace* wifi() {
+        return mode_ == ArenaMode::kWifi ? reinterpret_cast<WifiWorkspace*>(storage_) : nullptr;
+    }
+
     // Release only if the caller still holds the active generation (prevents stale releases).
     template <typename T>
     bool release(ArenaHandle<T>& handle) {
@@ -235,8 +308,14 @@ public:
             case ArenaMode::kFiles:
                 reinterpret_cast<FilesWorkspace*>(storage_)->~FilesWorkspace();
                 break;
+            case ArenaMode::kRss:
+                rss()->~RssWorkspace();
+                break;
             case ArenaMode::kTransfer:
                 reinterpret_cast<TransferWorkspace*>(storage_)->~TransferWorkspace();
+                break;
+            case ArenaMode::kWifi:
+                reinterpret_cast<WifiWorkspace*>(storage_)->~WifiWorkspace();
                 break;
             case ArenaMode::kNone:
                 break;

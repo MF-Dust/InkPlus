@@ -588,6 +588,15 @@ void AppRuntime::dispatchEvent(const core::Event& ev) {
     syncSystemBar();
 }
 
+static bool saveWifiChoice(vfs::MountTable& fs, services::Config& cfg, WifiWorkspace& ws, uint16_t index) {
+    if (index >= ws.history.page.count) return false;
+    ws.staged = cfg;
+    ws.history.page.entries[index].apply(ws.staged);
+    if (!services::ConfigStore::save(fs, ws.staged, ws.checked)) return false;
+    cfg = ws.staged;
+    return true;
+}
+
 void AppRuntime::processCommands() {
     if (!vfs_) return;
     core::Command cmd{};
@@ -654,7 +663,20 @@ void AppRuntime::processCommands() {
                                       state_.nowMs, 2200u);
                 break;
             }
+            case core::CommandType::kSelectWifi: {
+                using namespace services::i18n;
+                auto* ws = arena_.wifi();
+                if (!ws) break;
+                const bool saved = saveWifiChoice(*vfs_, config_, *ws, cmd.arg16);
+                arena_.release();
+                if (!saved) recordError(core::Status::Fail(core::ErrorCode::kIoError));
+                compositor_.showToast(tr(langFromConfig(config_.locale),
+                                         saved ? StrId::kSettingsWifiNetworkChanged
+                                               : StrId::kSettingsWifiNetworkSelectFail), state_.nowMs);
+                break;
+            }
             case core::CommandType::kSaveConfig:
+            case core::CommandType::kApplyConfig:
                 if (autoTurn_.intervalSeconds() != config_.autoTurnIntervalSeconds) {
                     autoTurn_.setIntervalSeconds(config_.autoTurnIntervalSeconds, state_.nowMs);
                     using namespace services::i18n;
@@ -671,7 +693,7 @@ void AppRuntime::processCommands() {
                 if (config_.startupScreen != static_cast<uint8_t>(services::StartupScreen::kLast)) {
                     pendingApp_ = config_.lastApp;
                 }
-                if (vfs_ && !services::ConfigStore::save(*vfs_, config_)) {
+                if (cmd.type == core::CommandType::kSaveConfig && !services::ConfigStore::save(*vfs_, config_)) {
                     recordError(core::Status::Fail(core::ErrorCode::kIoError));
                     compositor_.showToast(
                         services::i18n::tr(services::i18n::langFromConfig(config_.locale),
@@ -751,8 +773,11 @@ void AppRuntime::processCommands() {
                 if (!persistTop()) break;
                 if (hooks_.onReboot) hooks_.onReboot(hooks_.userData);
                 break;
+            case core::CommandType::kSyncTime:
+                if (hooks_.onRequestTimeSync) hooks_.onRequestTimeSync(hooks_.userData, cmd.arg16 != 0u);
+                break;
             case core::CommandType::kSyncWeather:
-                requestWeatherSync(true);
+                requestWeatherSync(cmd.arg16 != 0u);
                 break;
             case core::CommandType::kNone:
                 break;
@@ -767,8 +792,10 @@ void AppRuntime::tick(uint32_t nowMs) {
     if (sdStorage_) syncSdState();
 
     compositor_.tick(nowMs);
+    // ConfigStore and RSS share LittleFS's single streaming writer.
+    const auto* rss = arena_.rss();
     if (!lastAppRetry_ && !state_.transferActive && nowMs - lastAppChangedMs_ >= 5000u &&
-        !saveLastApp()) {
+        (!rss || !rss->update.writing()) && !saveLastApp()) {
         recordError(core::Status::Fail(core::ErrorCode::kIoError));
         compositor_.showToast(services::i18n::tr(services::i18n::langFromConfig(config_.locale),
                                                 services::i18n::StrId::kErrorSaveFailed), nowMs, 2200u);
@@ -943,6 +970,7 @@ core::RuntimePhase AppRuntime::currentPhase() const {
     switch (top->appId()) {
         case core::AppId::kReader:
             return core::RuntimePhase::kReading;
+        case core::AppId::kRss:
         case core::AppId::kFiles:
             return core::RuntimePhase::kFiles;
         case core::AppId::kTransfer:

@@ -72,6 +72,7 @@ enum class AppId : uint8_t {
     kWeather = 4,
     kTransfer = 5,
     kSettings = 6,
+    kRss = 7,
 };
 
 enum class SleepPolicy : uint8_t {

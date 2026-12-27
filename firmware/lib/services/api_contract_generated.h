@@ -48,6 +48,8 @@ inline constexpr char kPathBookStateDelete[] INKSLIP_PROGMEM = "/api/books/state
 inline constexpr char kPathFontsList[] INKSLIP_PROGMEM = "/api/fonts";  // GET
 inline constexpr char kPathFontsSetActive[] INKSLIP_PROGMEM = "/api/fonts/active";  // PUT
 inline constexpr char kPathFontsInstallSystem[] INKSLIP_PROGMEM = "/api/fonts/system";  // POST
+inline constexpr char kPathRssGet[] INKSLIP_PROGMEM = "/api/rss";  // GET
+inline constexpr char kPathRssPut[] INKSLIP_PROGMEM = "/api/rss";  // PUT
 inline constexpr char kPathWeatherGet[] INKSLIP_PROGMEM = "/api/weather";  // GET
 inline constexpr char kPathWeatherPut[] INKSLIP_PROGMEM = "/api/weather";  // PUT
 inline constexpr char kPathWeatherSync[] INKSLIP_PROGMEM = "/api/weather/sync";  // POST
@@ -60,7 +62,7 @@ inline constexpr char kPathWifiNetworks[] INKSLIP_PROGMEM = "/api/wifi/networks"
 inline constexpr char kPathWifiSetActive[] INKSLIP_PROGMEM = "/api/wifi/active";  // PUT
 inline constexpr char kPathWifiForget[] INKSLIP_PROGMEM = "/api/wifi/networks";  // DELETE
 inline constexpr char kPathOtaUpload[] INKSLIP_PROGMEM = "/api/ota";  // POST
-inline constexpr size_t kApiEndpointCount = 32u;
+inline constexpr size_t kApiEndpointCount = 34u;
 
 // Error codes (JSON error field) and HTTP status; strings live in PROGMEM on ESP8266
 // and must be copied out (INKSLIP_PGM_STRNCPY) before use.
@@ -111,6 +113,9 @@ inline constexpr char kModelSystemInfoMaxFreeBlock[] INKSLIP_PROGMEM = "maxFreeB
 inline constexpr char kModelSystemInfoUptimeMs[] INKSLIP_PROGMEM = "uptimeMs";
 inline constexpr char kModelSystemInfoPartitions[] INKSLIP_PROGMEM = "partitions";
 inline constexpr char kModelOkResponseOk[] INKSLIP_PROGMEM = "ok";
+inline constexpr char kModelRssSubscriptionsRelay[] INKSLIP_PROGMEM = "relay";
+inline constexpr char kModelRssSubscriptionsFeeds[] INKSLIP_PROGMEM = "feeds";
+inline constexpr char kModelRssSubscriptionsKey[] INKSLIP_PROGMEM = "key";
 inline constexpr char kModelMemoSlipTitle[] INKSLIP_PROGMEM = "title";
 inline constexpr char kModelMemoSlipBody[] INKSLIP_PROGMEM = "body";
 inline constexpr char kModelMemoSlipQrPayload[] INKSLIP_PROGMEM = "qrPayload";

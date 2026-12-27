@@ -11,6 +11,7 @@
 #include "config_generated.h"
 #include "memo_slip.h"
 #include "progmem.h"
+#include "rss.h"
 #include "weather_cache.h"
 #include "weather_provider.h"
 #include "telemetry.h"
@@ -226,7 +227,8 @@ inline bool writePublicConfigJson(const Config& cfg, ChunkedJsonWriter<N>& w) {
 // Applies a JSON object patch to scratch (a caller-owned copy of Config).
 // Accepts ConfigAccess::kPublic and kWriteOnly fields; rejects kInternal, unknown keys,
 // type mismatches, and out-of-range values. Caller commits scratch only when true is returned.
-inline bool applyConfigPatchJson(const char* json, Config& scratch) {
+inline bool applyConfigPatchJson(const char* json, Config& scratch, bool* suppliedWifiPassword = nullptr) {
+    if (suppliedWifiPassword) *suppliedWifiPassword = false;
     if (!json) return false;
     json_detail::Cursor cur(json);
     if (!cur.consume('{')) return false;
@@ -246,6 +248,7 @@ inline bool applyConfigPatchJson(const char* json, Config& scratch) {
         if (idx >= configFieldCount()) return false;
         const ConfigFieldMeta meta = configFieldAt(idx);
         if (meta.access == ConfigAccess::kInternal) return false;
+        if (suppliedWifiPassword && meta.offset == offsetof(Config, wifiPassword)) *suppliedWifiPassword = true;
 
         switch (meta.type) {
             case ConfigType::kText:
@@ -302,6 +305,44 @@ inline bool writeMemoSlipJson(const MemoSlip& slip, ChunkedJsonWriter<N>& w) {
     w.str(slip.qrPayload);
     w.objectEnd();
     return w.ok();
+}
+
+template <size_t N>
+inline void writeRssJson(const RssConfig& cfg, ChunkedJsonWriter<N>& w) {
+    w.objectStart();
+    json_detail::writeKeyPgm(w, api::kModelRssSubscriptionsRelay);
+    w.str(cfg.relay);
+    json_detail::writeKeyPgm(w, api::kModelRssSubscriptionsFeeds);
+    w.str(cfg.feeds);
+    w.objectEnd();
+}
+
+// Parse into disposable TransferWorkspace storage. Only reuse a write-only key
+// when the destination is unchanged, never after changing the relay address.
+inline bool parseRssJson(const char* json, RssConfig& cfg) {
+    json_detail::Cursor cur(json);
+    if (!cur.consume('{')) return false;
+    char name[16], relay[sizeof(cfg.relay)], key[sizeof(cfg.key)];
+    key[0] = 0;
+    uint8_t seen = 0;
+    std::memset(cfg.feeds, 0, sizeof(cfg.feeds));
+    do {
+        if (!cur.readString(name, sizeof(name)) || !cur.consume(':')) return false;
+        if (!INKSLIP_PGM_STRCMP(name, api::kModelRssSubscriptionsRelay)) {
+            if ((seen & 1) || !cur.readString(relay, sizeof(relay))) return false;
+            seen |= 1;
+        } else if (!INKSLIP_PGM_STRCMP(name, api::kModelRssSubscriptionsFeeds)) {
+            if ((seen & 2) || !cur.readString(cfg.feeds, sizeof(cfg.feeds))) return false;
+            seen |= 2;
+        } else if (!INKSLIP_PGM_STRCMP(name, api::kModelRssSubscriptionsKey)) {
+            if ((seen & 4) || !cur.readString(key, sizeof(key))) return false;
+            seen |= 4;
+        } else return false;
+    } while (cur.consume(','));
+    if ((seen & 3) != 3 || !cur.consume('}') || !cur.atEnd()) return false;
+    if (*key || !*relay || std::strcmp(relay, cfg.relay)) std::strncpy(cfg.key, key, sizeof(cfg.key));
+    std::strncpy(cfg.relay, relay, sizeof(cfg.relay));
+    return cfg.valid();
 }
 
 inline bool parseMemoSlipJson(const char* json, MemoSlip& out) {
