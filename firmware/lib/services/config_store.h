@@ -16,6 +16,8 @@ public:
 
     // Stream-write to /etc/config.cfg.tmp, rotate primary -> .bak, and rename .tmp -> primary.
     static bool save(vfs::MountTable& vfs, const Config& cfg);
+    // HTTP callbacks supply verification storage from TransferWorkspace.
+    static bool save(vfs::MountTable& vfs, const Config& cfg, Config& checked);
 
     static void resetDefaults(Config& cfg, bool preserveUserState = true) {
         configInitDefaults(cfg, preserveUserState);

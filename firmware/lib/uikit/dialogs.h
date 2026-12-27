@@ -77,7 +77,8 @@ private:
     uint8_t selected_ = 0;
     uint8_t scrollTop_ = 0;
     char title_[32]{};
-    char options_[kMaxOptions][20]{};
+    bool wide_ = false;
+    char options_[kMaxOptions][33]{};  // Full 32-byte SSIDs still fit the ActionSheet slot.
 };
 
 enum class StepperFormat : uint8_t {

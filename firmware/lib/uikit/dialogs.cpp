@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include <cstring>
 #include "display_numerals.h"
 #include "widgets.h"
 
@@ -313,11 +314,12 @@ OptionPicker::OptionPicker(uint16_t requestId, const char* title,
                            const char* const* options, uint8_t count, uint8_t activeIndex)
     : requestId_(requestId),
       count_(count > kMaxOptions ? kMaxOptions : count),
-      active_(count_ > 0u && activeIndex < count_ ? activeIndex : 0u),
-      selected_(active_) {
+      active_(activeIndex),
+      selected_(active_ < count_ ? active_ : 0u) {
     std::snprintf(title_, sizeof(title_), "%s", title ? title : "");
     for (uint8_t i = 0; i < count_; ++i) {
         std::snprintf(options_[i], sizeof(options_[i]), "%s", options && options[i] ? options[i] : "");
+        if (std::strlen(options_[i]) > 19u) wide_ = true;
     }
 }
 
@@ -326,7 +328,7 @@ core::Rect OptionPicker::bounds(core::Rect viewport) const {
     const int16_t maxRows = viewport.h >= 200 ? 8 : 4;
     const int16_t rows = count_ > maxRows ? maxRows : count_;
     const int16_t h = static_cast<int16_t>(kHeaderDivY + 10 + rows * rowH);
-    return centeredDialogBox(viewport, 212, h);
+    return centeredDialogBox(viewport, wide_ ? 276 : 212, h);
 }
 
 void OptionPicker::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,

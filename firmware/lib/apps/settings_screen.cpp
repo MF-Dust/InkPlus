@@ -9,6 +9,7 @@
 #include "fhs_paths.h"
 #include "progmem.h"
 #include "system_bar.h"
+#include "wifi_history.h"
 
 namespace apps {
 
@@ -88,6 +89,7 @@ constexpr SettingsScreen::SettingId kGrpSystemItems[] INKSLIP_PROGMEM = {
     SettingsScreen::SettingId::kClearCache,
     SettingsScreen::SettingId::kHardwareInfo,
     SettingsScreen::SettingId::kSoftwareInfo,
+    SettingsScreen::SettingId::kWifiNetwork,
     SettingsScreen::SettingId::kResetDefaults,
 };
 
@@ -191,6 +193,32 @@ void formatMbSize(char* out, size_t cap, uint64_t bytes) {
     std::snprintf(out, cap, "%lu MB", static_cast<unsigned long>(mb));
 }
 
+void openWifiPicker(runtime::ScreenContext& ctx, uint16_t dialogId, int direction = 0) {
+    using namespace services::i18n;
+    const auto lang = langFromConfig(ctx.config.locale);
+    auto& h = (direction ? ctx.arena.wifi() : ctx.arena.acquireWifi())->history;
+    bool loaded = direction ? h.load(ctx.vfs, h.number + direction)
+                            : h.remember(ctx.vfs, ctx.config.wifiSsid, ctx.config.wifiPassword);
+    // Forgetting every entry in a page leaves its record in place for reuse.
+    while (loaded && !h.page.count && (direction < 0 ? h.number != 0 : h.more)) {
+        loaded = h.load(ctx.vfs, direction < 0 ? h.number - 1 : h.number + 1);
+    }
+    if (!loaded || (!direction && !h.page.count)) {
+        ctx.arena.release();
+        ctx.compositor.showToast(tr(lang, loaded ? StrId::kSettingsWifiSetup : StrId::kSettingsWifiNetworkSelectFail),
+                                 ctx.state.nowMs);
+        return;
+    }
+    const char* names[services::WifiPage::kSlots + 2];
+    static_assert(sizeof(names) / sizeof(names[0]) <= uikit::OptionPicker::kMaxOptions);
+    uint8_t count = h.page.count;
+    for (uint8_t i = 0; i < count; ++i) names[i] = h.page.entries[i].ssid;
+    if (h.more) names[count++] = tr(lang, StrId::kSettingsWifiNext);
+    if (h.number) names[count++] = tr(lang, StrId::kSettingsWifiPrev);
+    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
+        dialogId, tr(lang, StrId::kSettingsWifiNetwork), names, count, h.page.find(ctx.config.wifiSsid)));
+}
+
 // Deterministic bounded scan of user/SD external font files (each local buffer <= 256 B).
 // Visits (index 1..maxOpts-1, fullPath) for each discovered .rfnt file plus activePath if custom.
 template <typename Visitor>
@@ -267,6 +295,10 @@ void SettingsScreen::onEnter(runtime::ScreenContext& ctx) {
     syncList(ctx.compositor.viewport());
     list_.setSelected(0u);
     refreshInfoStats(ctx);
+}
+
+void SettingsScreen::onSuspend(runtime::ScreenContext& ctx) {
+    if (ctx.arena.wifi()) ctx.arena.release();
 }
 
 void SettingsScreen::onResume(runtime::ScreenContext& ctx) {
@@ -384,8 +416,30 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             id, tr(lang, label), value, lo, hi, step, unit));
     };
     if (ev.type == core::EventType::kDialogResult) {
-        if (!ev.data.dialog.accepted) return;
         const int16_t v = ev.data.dialog.value;
+        if (ev.data.dialog.requestId == kDlgWifiNetwork) {
+            auto* ws = ctx.arena.wifi();
+            if (!ws) return;
+            const auto& h = ws->history;
+            if (ev.data.dialog.accepted && v >= h.page.count) {
+                if (h.more && v == h.page.count) openWifiPicker(ctx, kDlgWifiNetwork, 1);
+                else if (h.number && v == h.page.count + h.more) openWifiPicker(ctx, kDlgWifiNetwork, -1);
+                else ctx.arena.release();
+                return;
+            }
+            if (ev.data.dialog.accepted && v >= 0 && v != h.page.find(ctx.config.wifiSsid)) {
+                auto select = core::Command::simple(core::CommandType::kSelectWifi);
+                select.arg16 = static_cast<uint16_t>(v);
+                if (ctx.commands.push(select)) {
+                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+                    return;
+                }
+                ctx.compositor.showToast(tr(lang, StrId::kSettingsWifiNetworkSelectFail), ctx.state.nowMs);
+            }
+            ctx.arena.release();
+            return;
+        }
+        if (!ev.data.dialog.accepted) return;
         switch (ev.data.dialog.requestId) {
             case kDlgLanguage:
                 if (v >= 0 && v < static_cast<int16_t>(services::i18n::Lang::kCount)) {
@@ -799,6 +853,9 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         ctx.config.sdMaxFrequency < 3u ? ctx.config.sdMaxFrequency : 0u));
                     break;
                 }
+                case SettingId::kWifiNetwork:
+                    openWifiPicker(ctx, kDlgWifiNetwork);
+                    break;
                 case SettingId::kFileManagerMode: {
                     const char* modes[] = {
                         tr(lang, StrId::kSettingsFmDirectory),
@@ -876,7 +933,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     break;
                 }
                 case SettingId::kWeatherStatus:
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSyncWeather));
+                    ctx.commands.push(core::Command::syncWeather(true));
                     break;
                 case SettingId::kManualTime:
                     editUtc_ = ctx.state.timeValid ? telemetry::DateTime::fromSeconds(ctx.state.utcSeconds)
@@ -1159,6 +1216,10 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 return {tr(lang, StrId::kSettingsSdMaxFreq),
                         settingsSdMaxFreqLabel(cfg_ ? cfg_->sdMaxFrequency : 0u, lang),
                         gfx::icons::kGauge16, false, true};
+            case SettingId::kWifiNetwork:
+                return {tr(lang, StrId::kSettingsWifiNetwork),
+                        cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid : tr(lang, StrId::kSettingsWifiNetworkNone),
+                        gfx::icons::kWifi16, false, true};
             case SettingId::kFileManagerMode:
                 return {tr(lang, StrId::kSettingsFileManagerMode),
                         settingsFileManagerModeLabel(
@@ -1219,7 +1280,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             }
             case SettingId::kWeatherSync: {
                 const bool on = cfg_ && cfg_->weatherSyncEnabled;
-                return {tr(lang, StrId::kWeatherTitle),
+                return {tr(lang, StrId::kSettingsWeatherAuto),
                         on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
                         gfx::icons::kCloud16, on, false};
             }
@@ -1227,12 +1288,12 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 const uint16_t mins = cfg_ ? cfg_->weatherSyncMinutes : 60u;
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonMinutesFmt),
                               static_cast<unsigned>(mins));
-                return {tr(lang, StrId::kWeatherTitle), valBuf, gfx::icons::kClock16, false, true};
+                return {tr(lang, StrId::kSettingsWeatherInterval), valBuf, gfx::icons::kClock16, false, true};
             }
             case SettingId::kWeatherStatus: {
                 const char* st = state_ ? services::weatherSyncStateTag(state_->weatherSync.state) : "";
                 INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), st);
-                return {tr(lang, StrId::kSettingsAutoSync), valBuf, gfx::icons::kRefreshCw16, false, true};
+                return {tr(lang, StrId::kSettingsWeatherNow), valBuf, gfx::icons::kRefreshCw16, false, true};
             }
             case SettingId::kManualTime:
                 return {tr(lang, StrId::kSettingsManualTime), nullptr, gfx::icons::kClock16, false, true};
@@ -1356,10 +1417,10 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
                 std::snprintf(valBuf, valCap, "%u", static_cast<unsigned>(partCount_));
                 return {tr(lang, StrId::kDeviceSdParts), valBuf, nullptr, false, false};
             case 15:
-                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%.1f MB"), static_cast<double>(lfsTotalKb_) / 1024.0);
+                detail::formatTenthsMb(valBuf, valCap, lfsTotalKb_);
                 return {tr(lang, StrId::kDeviceLfsTotal), valBuf, nullptr, false, false};
             case 16:
-                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%.1f MB"), static_cast<double>(lfsFreeKb_) / 1024.0);
+                detail::formatTenthsMb(valBuf, valCap, lfsFreeKb_);
                 return {tr(lang, StrId::kDeviceLfsFree), valBuf, nullptr, false, false};
             case 17:
                 if (sdTotalMb_ > 0u) formatMbSize(valBuf, valCap, static_cast<uint64_t>(sdTotalMb_) * 1024u * 1024u);
