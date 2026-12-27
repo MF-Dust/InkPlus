@@ -8,6 +8,38 @@ import unittest
 
 
 class DriverTests(unittest.TestCase):
+    def test_time_and_weather_sync(self):
+        root = Path(__file__).resolve().parents[1]
+        fw = root / "firmware"
+        test = root / "tools" / "driver_tests"
+        with tempfile.TemporaryDirectory() as out:
+            exe = Path(out) / ("sync.exe" if os.name == "nt" else "sync")
+            subprocess.run([
+                os.environ.get("CXX", "g++"), "-std=c++17", "-DFIRMWARE_TARGET_ESP8266",
+                f"-I{test}", "-Isrc", *[f"-I{d}" for d in (fw / "lib").iterdir() if d.is_dir()],
+                "src/net/weather_sync.cpp", "src/net/time_sync.cpp", *sorted(Path(fw / "lib").rglob("*.cpp")),
+                test / "sync.cpp", "-o", exe,
+            ], cwd=fw, check=True)
+            subprocess.run([exe], check=True, timeout=10)
+
+    def test_rss_transport(self):
+        root = Path(__file__).resolve().parents[1]
+        fw = root / "firmware"
+        test = root / "tools" / "driver_tests"
+        with tempfile.TemporaryDirectory() as out:
+            exe = Path(out) / ("rss.exe" if os.name == "nt" else "rss")
+            subprocess.run([
+                os.environ.get("CXX", "g++"), "-std=c++17", "-DFIRMWARE_TARGET_ESP8266",
+                f"-I{test}", "-Isrc", *[f"-I{d}" for d in (fw / "lib").iterdir() if d.is_dir()],
+                "src/net/rss_sync.cpp", "lib/services/rss.cpp", "lib/services/weather_provider.cpp",
+                "lib/services/weather_cache.cpp", "lib/vfs/mount_table.cpp", "lib/vfs/record_store.cpp",
+                "lib/gfx/utf8.cpp", "lib/gfx/stream_rfnt_font.cpp", "lib/gfx/emergency_font.cpp",
+                "lib/gfx/bmp_preview.cpp", "lib/gfx/jpeg_preview.cpp", "lib/gfx/thumbnail.cpp",
+                "lib/gfx/tjpgd/tjpgd.cpp", "lib/gfx/canvas.cpp",
+                test / "rss.cpp", "-o", exe,
+            ], cwd=fw, check=True)
+            subprocess.run([exe], check=True, timeout=10)
+
     def test_esp8266_drivers(self):
         root = Path(__file__).resolve().parents[1]
         fw = root / "firmware"

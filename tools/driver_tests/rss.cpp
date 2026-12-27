@@ -1,0 +1,122 @@
+#include <cassert>
+#include <cstdio>
+#include <map>
+#include "net/rss_sync.h"
+#include "ESP8266WiFi.h"
+#include "WiFiClient.h"
+#include "config_generated.h"
+#include "work_arena.h"
+
+namespace {
+struct Storage final : core::IVfsBackend, core::IStreamWriter {
+    std::map<std::string, std::string> files;
+    std::string writing;
+    bool isMounted() const override { return true; }
+    bool isReadOnly() const override { return false; }
+    core::VfsStat stat(const char* path) const override {
+        auto it = files.find(path);
+        if (it == files.end()) return {};
+        return {uint32_t(it->second.size()), true, false, false};
+    }
+    size_t readAt(const char* path, uint32_t offset, uint8_t* dst, size_t n) const override {
+        const auto& data = files.at(path);
+        if (offset >= data.size()) return 0;
+        n = std::min(n, data.size() - offset);
+        std::memcpy(dst, data.data() + offset, n);
+        return n;
+    }
+    bool writeAll(const char*, const uint8_t*, size_t) override { return false; }
+    core::IStreamWriter* openWriteStream(const char* path) override {
+        assert(writing.empty());
+        writing = path;
+        files[writing].clear();
+        return this;
+    }
+    bool write(const uint8_t* data, size_t n) override {
+        assert(!writing.empty() && n <= 512);
+        files[writing].append(reinterpret_cast<const char*>(data), n);
+        return true;
+    }
+    bool commit() override { writing.clear(); return true; }
+    void abort() override { files.erase(writing); writing.clear(); }
+    bool mkdir(const char*) override { return false; }
+    bool remove(const char* path) override { return files.erase(path); }
+    bool rename(const char* from, const char* to) override {
+        files[to] = files.at(from);
+        return files.erase(from);
+    }
+    size_t listDir(const char*, core::VfsDirEntry*, size_t) const override { return 0; }
+    core::StorageStats storageStats() const override { return {}; }
+};
+}  // namespace
+
+int main() {
+    Storage flash;
+    vfs::MountTable fs;
+    assert(fs.mount("/", &flash, false));
+    runtime::WorkArena arena{};
+    runtime::ArenaHandle<runtime::RssWorkspace> handle;
+    auto& ws = *arena.acquireRss(handle);
+    using Phase = runtime::RssPhase;
+    services::Config cfg{};
+    std::strcpy(cfg.wifiSsid, "sim");
+    std::strcpy(ws.config.relay, "http://relay.invalid/rss");
+    ws.feeds[0] = {"Daily", "https://feed.invalid/?a=1&b=2"};
+    uint32_t ms = UINT32_MAX - 600;
+    auto tick = [&] { return net::tickRssSync(arena, fs, cfg, ms += 10); };
+    auto start = [&](const std::string& response) {
+        WiFiClient::response = response;
+        WiFiClient::request.clear();
+        ws.phase = Phase::kRequested;
+        assert(tick() && ws.phase == Phase::kConnecting);
+        assert(WiFi.ssid == cfg.wifiSsid && WiFi.password == cfg.wifiPassword);
+        WiFi.connected = true;
+        assert(tick() && ws.phase == Phase::kWaiting);
+        assert(tick());
+        assert(WiFiClient::request.find("GET /rss?k=&u=https:%2F%2Ffeed.invalid%2F%3Fa%3D1%26b%3D2 ") == 0);
+    };
+    auto finish = [&](Phase expected) {
+        unsigned steps = 0;
+        while (tick()) assert(++steps < 1000);
+        assert(ws.phase == expected && !WiFi.connected && flash.writing.empty());
+        assert(!fs.exists(vfs::kRssTempPath));
+    };
+    const std::string packet = "A7RSS1 01 060000 " + std::string(62, 'a') + "\n000160 59840 12-25 " +
+                               std::string(60, 'b') + "\n" + std::string(59840, 'x');
+    const std::string ok = "HTTP/1.0 200 OK\r\nContent-Length: 60000\r\n\r\n";
+    start(ok + packet);
+    assert(tick() && ws.phase == Phase::kDownloading);
+    assert(tick() && ws.update.received() > 0 && ws.update.received() < 60000);
+    finish(Phase::kSuccess);
+    char path[24];
+    services::rssCachePath(0, path);
+    const auto saved = flash.files.at(path);
+    assert(saved == std::string(ws.feeds[0].url) + '\0' + packet);
+
+    std::strcpy(cfg.wifiSsid, "new-network");
+    std::strcpy(cfg.wifiPassword, "test-only");
+    for (const auto& bad : {std::string("HTTP/1.0 502 Error\r\n\r\n"), ok + packet.substr(0, 190),
+                            ok + packet + "x", "HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n" + packet,
+                            "HTTP/1.0 302 200\r\n\r\n" + packet}) {
+        start(bad);
+        finish(Phase::kFailed);
+        assert(flash.files.at(path) == saved);
+    }
+    ws.phase = Phase::kRequested;
+    assert(tick());
+    ms += 16000;
+    finish(Phase::kFailed);
+    WiFiClient::holdOpen = true;
+    start("");
+    ms += 21000;
+    finish(Phase::kFailed);
+    WiFiClient::holdOpen = false;
+    start("HTTP/1.0 200 OK\r\n\r\n" + packet);
+    finish(Phase::kSuccess);
+    start(ok + packet);
+    assert(tick() && tick() && !flash.writing.empty());
+    arena.release(handle);
+    assert(!tick() && !WiFi.connected && flash.writing.empty());
+    assert(flash.files.at(path) == saved && flash.files.size() == 1);
+    std::puts("PASS RSS transport, 60000 bytes, deadlines, interrupted publication and retry");
+}

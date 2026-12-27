@@ -3,16 +3,23 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import pathlib
+import struct
 import subprocess
 import sys
 
 
-def run_sim(exe: pathlib.Path, viewport: str, script: str, out_pbm: pathlib.Path) -> dict:
+def run_sim(exe: pathlib.Path, viewport: str, script: str, out_pbm: pathlib.Path,
+            image: pathlib.Path | None = None, rss: pathlib.Path | None = None) -> dict:
     cmd = [str(exe), "--viewport", viewport, "--out", str(out_pbm)]
     if script:
         cmd.extend(["--script", script])
+    if rss:
+        cmd.extend(["--rss", str(rss)])
+    if image:
+        cmd.extend(["--bmp" if image.suffix == ".bmp" else "--jpeg", str(image)])
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     line = res.stdout.strip().splitlines()[-1]
     data = json.loads(line)
@@ -29,6 +36,27 @@ def run_sim(exe: pathlib.Path, viewport: str, script: str, out_pbm: pathlib.Path
     actual_bytes = len(raw) - header_end
     assert actual_bytes == expected_bytes, f"Bad PBM payload {actual_bytes} != {expected_bytes}"
     return data
+
+
+def rss_cache() -> bytes:
+    """URL-prefixed A7RSS1 sample with a real page boundary and a short second article."""
+    bodies = [
+        ("A slower morning", "".join(
+            f"{i:02d}  A small reading desk by the window. The first light reaches the books.\n"
+            for i in range(1, 36))),
+        ("After the rain", "A clear road and a quiet sky.\n"),
+        ("Weekend reading", "Notes from the library.\n"),
+    ]
+    rows = b""
+    text = b""
+    for title, body in bodies:
+        offset = 80 * (len(bodies) + 1) + len(text)
+        article = f"{title}\n12-25\n\n{body}".encode()
+        rows += f"{offset:06} {len(article):05} 12-25 {title:60}\n".encode()
+        text += article
+    size = 80 + len(rows) + len(text)
+    return (b"https://example.invalid/feed\0" +
+            f"A7RSS1 {len(bodies):02} {size:06} {'InkSlip Daily':62}\n".encode() + rows + text)
 
 
 def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> None:
@@ -55,6 +83,26 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert reader_p1["activeApp"] == 1, f"Expected Reader (1), got {reader_p1}"
     assert reader_p1["inkPixels"] > 150, f"Reader page appears blank: {reader_p1}"
 
+    # The final row of Files opens RSS without changing the original file order.
+    cache = out_dir / "sample.rss"
+    cache.write_bytes(rss_cache())
+    route = "confirm,prev,confirm"
+    def rss_frame(name: str, actions: str, cached: bool = True) -> bytes:
+        output = out_dir / f"rss_{name}_{viewport}.pbm"
+        result = run_sim(exe, viewport, route + actions, output, rss=cache if cached else None)
+        assert result["activeApp"] == 7 and result["inkPixels"] > 150, result
+        return output.read_bytes()
+
+    empty = rss_frame("empty", "", False)
+    feeds = rss_frame("feeds", "")
+    listing = rss_frame("list", ",confirm")
+    first = rss_frame("article", ",confirm,confirm")
+    second = rss_frame("second", ",confirm,confirm,next")
+    assert len({empty, feeds, listing, first, second}) == 5
+    assert first == rss_frame("previous", ",confirm,confirm,next,prev")
+    assert listing == rss_frame("return", ",confirm,confirm,next,back")
+    assert feeds == rss_frame("return_feeds", ",confirm,confirm,next,back,back")
+
     # 3b. Reader menu overlay (summary and six-tile dock) renders distinct pixels on top of Reader
     reader_menu = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,confirm", out_dir / f"reader_menu_{viewport}.pbm")
     assert reader_menu["activeApp"] == 1, f"Expected Reader (1) under menu overlay, got {reader_menu}"
@@ -63,6 +111,58 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     closed = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,confirm,back",
                      out_dir / f"reader_closed_{viewport}.pbm")
     assert closed["frameHash"] == reader_p1["frameHash"], "Menu dismissal left stale pixels"
+
+    # 3c. Load a 200x100 bottom-up 24-bit BMP through Files. Check the
+    # actual centered pixels so a blank frame or a loading screen cannot pass.
+    bmp = out_dir / "preview.bmp"
+    pixels = (b"\xff" * 300 + b"\x00" * 300) * 50 + (b"\x00" * 300 + b"\xff" * 300) * 50
+    header = struct.pack("<2sIII", b"BM", 54 + len(pixels), 0, 54)
+    dib = struct.pack("<IiiHHIIiiII", 40, 200, 100, 1, 24, 0, len(pixels), 0, 0, 0, 0)
+    bmp.write_bytes(header + dib + pixels)
+    preview = out_dir / f"preview_{viewport}.pbm"
+    result = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,wait", preview, bmp)
+    assert result["activeApp"] == 2, f"BMP did not stay in Files: {result}"
+    raster = preview.read_bytes().split(b"\n", 2)[2]
+    top = 22 if h >= 200 else 18
+    for y in range(top, h):
+        for x in range(w):
+            dx, dy = x - w // 2, y - (top + h) // 2
+            expected = -100 <= dx < 100 and -50 <= dy < 50 and (dx < 0) == (dy < 0)
+            ink = raster[y * ((w + 7) // 8) + x // 8] & (128 >> (x % 8))
+            assert bool(ink) == expected, f"Unexpected BMP pixel at {x},{y} in {viewport}"
+    recent = out_dir / f"recent_image_{viewport}.pbm"
+    run_sim(exe, viewport,
+            "confirm,confirm,confirm,confirm,confirm,wait,home,confirm,prev,prev,confirm,wait",
+            recent, bmp)
+    assert recent.read_bytes() == preview.read_bytes(), f"Recent Image redraw mismatch in {viewport}"
+
+    # 3d. Grayscale baseline JPEG with black upper-left and lower-right
+    # quadrants. Encoded once with Pillow (quality=95, optimize=True), so
+    # the regression gate itself needs only Python's standard library.
+    jpeg = out_dir / "preview.jpg"
+    jpeg.write_bytes(base64.b64decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJ"
+        "BwYGCAsICQoKCgoKBggLDAsKDAkKCgr/wAALCADAAYABAREA/8QAFQABAQAAAAAAAAAAAAAAAAAAAAr/xAAUEAEA"
+        "AAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/AJ/wAAAAAAAX+AAAAAAAAgDAAAAAAABf4AAAAAAACAMAAAAAAAF/gAAA"
+        "AAAAIAwAAAAAAAX+AAAAAAAAgDAAAAAAABf4AAAAAAACAMAAAAAAAF/gAAAAAAAIAwAAAAAAAX+AAAAAAAAgDAAA"
+        "AAAABf4AAAAAAACAMAAAAAAAF/gAAAAAAAIAwAAAAAAAX+AAAAAAAAgDAAAAAAABf4AAAAAAACAMAAAAAAAF/gAA"
+        "AAAAAAAAAAAAAIAwAAAAAAAX+AAAAAAAAgDAAAAAAABf4AAAAAAACAMAAAAAAAF/gAAAAAAAIAwAAAAAAAX+AAAA"
+        "AAAAgDAAAAAAABf4AAAAAAACAMAAAAAAAF/gAAAAAAAIAwAAAAAAAX+AAAAAAAAgDAAAAAAABf4AAAAAAACAMAAA"
+        "AAAAF/gAAAAAAAIAwAAAAAAAX+AAAAAAAAgDAAAAAAABf4AAAAAAACAMAAAAAAAH/9k="
+    ))
+    preview = out_dir / f"jpeg_{viewport}.pbm"
+    result = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,wait", preview, jpeg)
+    assert result["activeApp"] == 2, f"JPEG did not stay in Files: {result}"
+    raster = preview.read_bytes().split(b"\n", 2)[2]
+    half_height = min(96, (h - top) // 2)
+    half_width = half_height * 2
+    for y in range(top, h):
+        for x in range(w):
+            dx, dy = x - w // 2, y - (top + h) // 2
+            expected = (-half_width <= dx < half_width and -half_height <= dy < half_height
+                        and (dx < 0) == (dy < 0))
+            ink = raster[y * ((w + 7) // 8) + x // 8] & (128 >> (x % 8))
+            assert bool(ink) == expected, f"Unexpected JPEG pixel at {x},{y} in {viewport}"
 
     # 4. Utility apps (Clock, Weather, Transfer, Settings) render distinct valid frames
     seen_hashes = {boot["frameHash"], reader_p1["frameHash"]}
@@ -78,6 +178,48 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
         assert st["frameHash"] not in seen_hashes, f"{app_cmd} duplicate frame hash!"
         seen_hashes.add(st["frameHash"])
 
+    # Exercise the real time settings group, then both directions of the in-place switch.
+    minimal_script = "app:settings,next,next,confirm,next,next,next,confirm,home,app:clock"
+    plain_path = out_dir / f"clock_minimal_{viewport}.pbm"
+    plain = run_sim(exe, viewport, minimal_script, plain_path)
+    assert plain["activeApp"] == 3 and plain["frameHash"] not in seen_hashes, plain
+    returned = run_sim(exe, viewport, minimal_script + ",confirm,confirm",
+                       out_dir / f"clock_return_{viewport}.pbm")
+    assert returned["activeApp"] == 3 and returned["frameHash"] == plain["frameHash"], returned
+    stacked = (out_dir / f"clock_{viewport}.pbm").read_bytes().split(b"\n", 2)[2]
+    plain_pixels = plain_path.read_bytes().split(b"\n", 2)[2]
+    stride = (w + 7) // 8
+    assert stacked[:top * stride] == plain_pixels[:top * stride], "Clock SystemBar changed with layout"
+    # The default clock has two continuous vertical dividers. Horizontal time has none.
+    bottom = h - (32 if h >= 200 else 18)
+    inset = 16 if h >= 200 else 4
+    for pixels, expected in ((stacked, 2), (plain_pixels, 0)):
+        columns = sum(all(pixels[y * stride + x // 8] & (128 >> (x % 8))
+                          for y in range(top + inset, bottom - inset)) for x in range(w))
+        assert columns == expected, f"Unexpected clock dividers in {viewport}: {columns} != {expected}"
+
+    weather = (out_dir / f"weather_{viewport}.pbm").read_bytes()
+    back_to_weather = out_dir / f"weather_return_{viewport}.pbm"
+    switch = run_sim(exe, viewport, "app:clock,confirm,confirm,confirm", back_to_weather)
+    assert switch["activeApp"] == 4 and back_to_weather.read_bytes() == weather, switch
+    raster = weather.split(b"\n", 2)[2]
+
+    def ink(x: int, y: int) -> bool:
+        return bool(raster[y * stride + x // 8] & (128 >> (x % 8)))
+
+    # The snapshot time sits between two rules. The sensor column has its own divider.
+    large = h >= 200
+    margin = 10 if large else 6
+    band, lower = (144, 178) if large else (56, 74)
+    split = w - margin - (116 if large else 68)
+    rules = [y for y in range(top, h) if all(ink(x, y) for x in range(margin, w - margin))]
+    assert rules == [band, lower - 1], f"Weather status rules in {viewport}: {rules}"
+    assert all(ink(split, y) for y in range(lower + 3, h - 3)), "Missing indoor divider"
+    assert not any(ink(x, lower) for x in range(margin, w - margin)), "Forecast touches status rule"
+    for i in range(3):
+        y = lower + (2 * i + 1) * (h - lower) // 6
+        assert any(ink(x, y) for x in range(margin, split - margin)), f"Blank forecast row {i}"
+
     # 5. Settings subpages: Hardware Info and Software Info replace old Device Info dialog
     settings_root = run_sim(exe, viewport, "app:settings", out_dir / f"settings_root_{viewport}.pbm")
     for page_cmd, name in (("settings:hw", "hw_info"), ("settings:sw", "sw_info")):
@@ -88,7 +230,7 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
         assert st["frameHash"] != settings_root["frameHash"], f"{page_cmd} did not render a subpage"
         seen_hashes.add(st["frameHash"])
 
-    print(f"[SIM] {viewport}: OK (7 screens + hw/sw info pages + local partial dirty rect verified)")
+    print(f"[SIM] {viewport}: OK (8 screens + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
 
 
 def main() -> int:

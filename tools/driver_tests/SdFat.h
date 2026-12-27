@@ -97,6 +97,8 @@ struct FatFile {
     bool open(FatFile*, uint16_t, int) { return false; }
     bool openNext(FatFile*, int) { return false; }
     bool isDir() const { return false; }
+    bool isSystem() const { return false; }
+    bool isHidden() const { return false; }
     uint32_t fileSize() const { return files.count(name) ? static_cast<uint32_t>(files.at(name).size()) : 0u; }
     bool seekSet(uint32_t) { return true; }
     int read(void* dst, size_t n) {

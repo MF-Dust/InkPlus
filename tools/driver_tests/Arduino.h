@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#define F(value) value
 
 using String = std::string;
 enum { LOW, HIGH, INPUT, OUTPUT, INPUT_PULLUP };
