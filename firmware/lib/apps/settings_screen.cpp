@@ -1300,7 +1300,7 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
     auxBuf[0] = '\0';
 
     auto copyPgm = [&](const char* pgmSrc, const char* fallback) -> const char* {
-        if (!pgmSrc || !pgmSrc[0]) return fallback;
+        if (!pgmSrc || INKSLIP_PGM_READ_U8(pgmSrc) == 0u) return fallback;
         INKSLIP_PGM_STRNCPY(auxBuf, pgmSrc, auxCap - 1u);
         auxBuf[auxCap - 1u] = '\0';
         return auxBuf;
