@@ -33,6 +33,7 @@ struct FilesWorkspace {
     core::VfsDirEntry entries[kMaxEntries]{};
     size_t count = 0;
     char currentDir[160]{};
+    core::StorageStats internalStats{};
 };
 
 struct TransferWorkspace {

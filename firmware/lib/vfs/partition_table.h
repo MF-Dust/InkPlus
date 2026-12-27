@@ -36,6 +36,7 @@ struct PartitionDescriptor {
     uint32_t startLba = 0;
     uint32_t sectorCount = 0;
     PartitionFsKind fs = PartitionFsKind::kUnknown;
+    uint16_t fsInfoSector = 0;  // FAT32 BPB_FSInfo relative sector (0 if non-FAT32 or invalid)
     char label[16]{};
 };
 
@@ -54,5 +55,11 @@ struct PartitionScan {
 // Only the first four data partitions are FAT-inspected; the fifth is kept as limit-exceeded metadata.
 // Returns false on I/O failure; table==kGptUnsupported reports protective-MBR GPT explicitly.
 bool scanPartitionTable(const ISectorReader& reader, uint8_t* scratch512, PartitionScan& out);
+
+// Validates a 512-byte FAT32 FSInfo sector and extracts FSI_Free_Count.
+// Returns false when signatures are invalid, FSI_Free_Count is unknown (0xFFFFFFFF),
+// or the reported count exceeds maxClusters.
+bool parseFat32FsInfoFreeClusters(const uint8_t* sector512, uint32_t maxClusters,
+                                  uint32_t& outFreeClusters);
 
 }  // namespace vfs

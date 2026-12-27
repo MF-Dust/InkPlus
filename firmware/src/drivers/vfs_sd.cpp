@@ -201,6 +201,8 @@ struct VfsSd::Impl {
     bool cardReady = false;
     bool cardLost = false;
     bool tableReady = false;
+    bool hasCardCid_ = false;
+    cid_t cardCid_{};
     uint32_t tableSig = 0u;
     mutable uint32_t maxReadUs = 0u;
     uint32_t useCounter = 0u;
@@ -212,6 +214,8 @@ struct VfsSd::Impl {
 
     core::PartitionInfo info[vfs::kMaxPartitionDescriptors]{};
     bool freeStatsValid[vfs::kMaxPartitionDescriptors]{};
+    uint16_t fsInfoSector[vfs::kMaxPartitionDescriptors]{};
+    bool fsInfoDirty[vfs::kMaxPartitionDescriptors]{};
     uint8_t infoCount = 0u;
     Backend backends[vfs::kMaxPartitionDescriptors]{};
     uint8_t sector[512]{};
@@ -232,6 +236,7 @@ struct VfsSd::Impl {
         cardLost = true;
         cardReady = false;
         tableReady = false;
+        hasCardCid_ = false;
         return false;
     }
 
@@ -266,12 +271,15 @@ struct VfsSd::Impl {
         for (uint8_t i = 0u; i < vfs::kMaxPartitionDescriptors; ++i) {
             info[i] = {};
             freeStatsValid[i] = false;
+            fsInfoSector[i] = 0u;
+            fsInfoDirty[i] = false;
             backends[i].owner = this;
             backends[i].number = 0u;
         }
         infoCount = 0u;
         tableSig = 0u;
         tableReady = false;
+        hasCardCid_ = false;
     }
 
     bool initCardLocked() {
@@ -345,11 +353,23 @@ struct VfsSd::Impl {
     }
 
     // freeClusterCount() scans the entire FAT table on SdFat without
-    // MAINTAIN_FREE_CLUSTER_COUNT, so only call this from explicit stats queries.
+    // MAINTAIN_FREE_CLUSTER_COUNT. Use FAT32 FSInfo in O(1) when available
+    // and clean; fall back to full FAT scan otherwise.
     bool updateFreeStatsLocked(uint8_t infoIdx, FatVolume* vol) {
         if (infoIdx >= infoCount || !vol) return false;
         updateCapacityLocked(infoIdx, vol);
         if (freeStatsValid[infoIdx]) return true;
+        if (fsInfoSector[infoIdx] > 0u && !fsInfoDirty[infoIdx]) {
+            const uint32_t fsiLba = info[infoIdx].startLba + fsInfoSector[infoIdx];
+            uint32_t fsiFree = 0u;
+            if (card_.readSector(fsiLba, sector) &&
+                vfs::parseFat32FsInfoFreeClusters(sector, vol->clusterCount(), fsiFree)) {
+                info[infoIdx].freeBytes =
+                    static_cast<uint64_t>(fsiFree) * vol->bytesPerCluster();
+                freeStatsValid[infoIdx] = true;
+                return true;
+            }
+        }
         const int32_t freeClusters = vol->freeClusterCount();
         if (freeClusters < 0) {
             info[infoIdx].freeBytes = 0u;
@@ -363,7 +383,10 @@ struct VfsSd::Impl {
 
     void invalidateFreeStatsLocked(uint8_t number) {
         const int idx = findInfoByNumber(number);
-        if (idx >= 0) freeStatsValid[idx] = false;
+        if (idx >= 0) {
+            freeStatsValid[idx] = false;
+            fsInfoDirty[idx] = true;  // SdFat writes do not update FAT32 FSInfo on disk.
+        }
     }
 
     uint32_t computeTableSignature(const vfs::PartitionScan& scan, const cid_t& cid) const {
@@ -424,6 +447,8 @@ struct VfsSd::Impl {
             p.readOnly = readOnly;
             (void)vfs::formatSdPartitionPath(d.number, p.path, sizeof(p.path));
             std::snprintf(p.label, sizeof(p.label), "%s", d.label);
+            fsInfoSector[i] = d.fsInfoSector;
+            fsInfoDirty[i] = false;
             backends[i].owner = this;
             backends[i].number = d.number;
         }
@@ -447,6 +472,17 @@ struct VfsSd::Impl {
             return false;
         }
         if (!writer_.idle()) return tableReady;  // never remount during active upload
+        // Fast path: if the same card is still alive in SPI mode, its partition table
+        // and volume labels cannot have changed (removal powers off the card and drops SPI mode).
+        if (!initial && cardReady && tableReady && hasCardCid_) {
+            cid_t cid{};
+            if (card_.readCID(&cid) && std::memcmp(&cid, &cardCid_, sizeof(cid_t)) == 0) {
+                return true;
+            }
+            cardReady = false;
+            hasCardCid_ = false;
+        }
+        bool reinitialized = false;
         if (!cardReady) {
             if (!initCardLocked()) {
                 clearAllLocked();
@@ -454,6 +490,7 @@ struct VfsSd::Impl {
                 tableReady = false;
                 return false;
             }
+            reinitialized = true;
         }
         LbaBlockDevice whole{};
         whole.card = &card_;
@@ -488,14 +525,22 @@ struct VfsSd::Impl {
         const bool haveCid = card_.readCID(&cid);
         const uint32_t sig = haveCid ? computeTableSignature(scan, cid)
                                      : (2166136261u ^ static_cast<uint32_t>(scan.count));
-        if (!initial && tableReady && sig == tableSig && infoCount == scan.count) {
+        if (!initial && !reinitialized && tableReady && sig == tableSig && infoCount == scan.count) {
             for (uint8_t i = 0u; i < infoCount; ++i) {
                 std::snprintf(info[i].label, sizeof(info[i].label), "%s", scan.parts[i].label);
+            }
+            if (haveCid) {
+                cardCid_ = cid;
+                hasCardCid_ = true;
             }
             return true;
         }
         rebuildFromScanLocked(scan);
         tableSig = sig;
+        if (haveCid) {
+            cardCid_ = cid;
+            hasCardCid_ = true;
+        }
         return tableReady;
     }
 

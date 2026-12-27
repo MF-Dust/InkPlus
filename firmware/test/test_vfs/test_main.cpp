@@ -708,6 +708,71 @@ void test_file_browser_hides_system_dirs_and_sorts() {
     TEST_ASSERT_EQUAL_UINT(0u, browser2.list("/usr/fonts", sdEntries, 16, nullptr, true));
 }
 
+void test_fat32_fsinfo_parsing_and_scan_metadata() {
+    auto put32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8u);
+        p[2] = static_cast<uint8_t>(v >> 16u);
+        p[3] = static_cast<uint8_t>(v >> 24u);
+    };
+
+    uint8_t fsi[512]{};
+    put32(fsi + 0u, 0x41615252u);
+    put32(fsi + 484u, 0x61417272u);
+    put32(fsi + 488u, 12345u);
+    put32(fsi + 508u, 0xAA550000u);
+
+    uint32_t out = 0u;
+    TEST_ASSERT_TRUE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+    TEST_ASSERT_EQUAL_UINT32(12345u, out);
+
+    // Unknown free count (0xFFFFFFFF) must be rejected.
+    put32(fsi + 488u, 0xFFFFFFFFu);
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+
+    // Free count exceeding total cluster count must be rejected.
+    put32(fsi + 488u, 100001u);
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+
+    // Corrupted signatures must be rejected.
+    put32(fsi + 488u, 12345u);
+    fsi[0] = 0x00u;
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+    put32(fsi + 0u, 0x41615252u);
+    fsi[484] = 0x00u;
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+    put32(fsi + 484u, 0x61417272u);
+    fsi[511] = 0x00u;
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+
+    // scanPartitionTable extracts BPB_FSInfo for FAT32 and leaves 0 for FAT16.
+    FakeSectorReader r;
+    r.mbrEntry(0u, 0u, 0x0Cu, 2048u, 200000u);
+    uint8_t* b32 = r.sector(2048u);
+    b32[0] = 0xEB; b32[11] = 0x00; b32[12] = 0x02; b32[13] = 1;
+    b32[14] = 32; b32[15] = 0;  // reserved = 32
+    b32[16] = 2; b32[21] = 0xF8;
+    put32(b32 + 32u, 200000u);
+    put32(b32 + 36u, 1600u);    // fatSize32
+    put32(b32 + 44u, 2u);       // rootCluster
+    b32[48] = 1; b32[49] = 0;   // BPB_FSInfo = 1
+    b32[510] = 0x55; b32[511] = 0xAA;
+
+    r.mbrEntry(0u, 1u, 0x06u, 300000u, 20000u);
+    r.fatBoot(300000u, "FAT16");
+
+    uint8_t scratch[512]{};
+    vfs::PartitionScan scan{};
+    TEST_ASSERT_TRUE(vfs::scanPartitionTable(r, scratch, scan));
+    TEST_ASSERT_EQUAL_UINT8(2u, scan.count);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(vfs::PartitionFsKind::kFat32),
+                            static_cast<uint8_t>(scan.parts[0].fs));
+    TEST_ASSERT_EQUAL_UINT16(1u, scan.parts[0].fsInfoSector);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(vfs::PartitionFsKind::kFat16),
+                            static_cast<uint8_t>(scan.parts[1].fs));
+    TEST_ASSERT_EQUAL_UINT16(0u, scan.parts[1].fsInfoSector);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_fhs_path_normalization_and_isolation);
@@ -717,5 +782,6 @@ int main() {
     RUN_TEST(test_file_browser_lists_mounted_partitions_in_lba_order);
     RUN_TEST(test_record_store_atomic_replace_and_backup_recovery);
     RUN_TEST(test_file_browser_hides_system_dirs_and_sorts);
+    RUN_TEST(test_fat32_fsinfo_parsing_and_scan_metadata);
     return UNITY_END();
 }

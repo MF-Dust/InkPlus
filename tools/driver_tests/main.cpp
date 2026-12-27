@@ -163,8 +163,10 @@ void testStorage() {
     assert(FatVolume::freeClusterCountCalls == 0u);  // Mounting must not scan the FAT table.
     assert(vfs.isMounted("/mnt/mmcblk0p1"));
     const uint32_t initialVolumeBegins = FatVolume::beginCalls;
+    const uint32_t readsBeforeRefresh = SdSpiCard::readSectorCalls;
     sd.refresh();
     assert(FatVolume::beginCalls == initialVolumeBegins);
+    assert(SdSpiCard::readSectorCalls == readsBeforeRefresh);  // CID fast path avoids sector re-scan
     assert(sd.anyMounted());
 
     // Free-space statistics are computed lazily once and cached until a mutation.
@@ -259,6 +261,25 @@ void testStorage() {
     sd.refresh();
     assert(sd.anyMounted());
     assert(sd.end() && !sd.anyMounted());
+
+    // FAT32 FSInfo O(1) fast path avoids full FAT scan until a local write dirties FSInfo.
+    SdSpiCard::fat32Mode = true;
+    SdSpiCard::fsInfoFreeClusters = 700u;
+    const uint32_t fatScansBefore = FatVolume::freeClusterCountCalls;
+    drivers::VfsSd sd32(bus);
+    assert(sd32.configure(vfs, true, board::kSdFreqHighHz, true));
+    assert(sd32.tableState() == core::SdTableState::kReady && sd32.anyMounted());
+    assert(FatVolume::freeClusterCountCalls == fatScansBefore);
+    sd32.refreshStorageStats();
+    assert(FatVolume::freeClusterCountCalls == fatScansBefore);  // Resolved from FSInfo sector
+    assert(sd32.partitionAt(0, info) && info.freeBytes == 700u * 512u);
+    sd32.setReadOnly(false);
+    assert(vfs.writeAll(vpath, buf, sizeof(buf)));
+    sd32.refreshStorageStats();
+    assert(FatVolume::freeClusterCountCalls == fatScansBefore + 1u);  // Dirty FSInfo falls back to FAT scan
+    assert(sd32.partitionAt(0, info) && info.freeBytes == 500u * 512u);
+    assert(sd32.end() && !sd32.anyMounted());
+    SdSpiCard::fat32Mode = false;
 }
 
 void testStaDisconnect() {

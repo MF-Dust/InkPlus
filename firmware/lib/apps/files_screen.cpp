@@ -232,6 +232,7 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
     ws->entries[0].isDir = true;
     simpleRootNumbers_[0] = 0u;
     simpleRootRows_ = 1u;
+    ws->internalStats = ctx.vfs.storageStats("/");
 
     if (sd_ && sd_->tableState() == core::SdTableState::kReady) {
         sd_->refreshStorageStats();
@@ -697,12 +698,10 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (simpleView_ == kSimpleRoot) {
             if (idx == 0u || simpleRootNumbers_[idx] == 0u) {
                 capBuf[0] = '\0';
-                if (vfs_) {
-                    const core::StorageStats st = vfs_->storageStats("/");
-                    if (st.mounted && st.totalBytes >= st.usedBytes) {
-                        formatCapacity(st.totalBytes - st.usedBytes, st.totalBytes,
-                                       capBuf, sizeof(capBuf));
-                    }
+                const core::StorageStats& st = ws->internalStats;
+                if (st.mounted && st.totalBytes >= st.usedBytes) {
+                    formatCapacity(st.totalBytes - st.usedBytes, st.totalBytes,
+                                   capBuf, sizeof(capBuf));
                 }
                 return {e.name, capBuf[0] ? capBuf : nullptr, gfx::icons::kFolder16,
                         false, true};

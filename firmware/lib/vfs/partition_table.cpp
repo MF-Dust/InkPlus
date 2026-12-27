@@ -31,6 +31,7 @@ struct FatBpb {
     uint16_t reservedSectors = 0;
     uint8_t numFats = 0;
     uint16_t rootEntryCount = 0;
+    uint16_t fsInfoSector = 0;
     uint32_t totalSectors = 0;
     uint32_t fatSize = 0;
     uint32_t rootCluster = 0;
@@ -83,7 +84,11 @@ bool parseFatBpb(const uint8_t* s, FatBpb& out) {
     if (clusters < 4085u) out.fs = PartitionFsKind::kFat12;
     else if (clusters < 65525u) out.fs = PartitionFsKind::kFat16;
     else out.fs = PartitionFsKind::kFat32;
-    if (out.fs == PartitionFsKind::kFat32 && out.rootCluster < 2u) return false;
+    if (out.fs == PartitionFsKind::kFat32) {
+        if (out.rootCluster < 2u) return false;
+        const uint16_t fsi = u16le(s + 48);
+        if (fsi > 0u && fsi < reserved) out.fsInfoSector = fsi;
+    }
     return true;
 }
 
@@ -260,6 +265,7 @@ bool inspectFatPartition(const ISectorReader& reader, uint8_t* sector, Partition
         return true;
     }
     part.fs = bpb.fs;
+    part.fsInfoSector = bpb.fsInfoSector;
     (void)readFatVolumeLabel(reader, sector, part, bpb, part.label, sizeof(part.label));
     return true;
 }
@@ -316,6 +322,7 @@ bool scanPartitionTable(const ISectorReader& reader, uint8_t* scratch512, Partit
             if (out.count > 0u) {
                 out.parts[0].fs = isExFatBoot(scratch512) ? PartitionFsKind::kExFat : bpb.fs;
                 if (out.parts[0].fs != PartitionFsKind::kExFat) {
+                    out.parts[0].fsInfoSector = bpb.fsInfoSector;
                     (void)readFatVolumeLabel(reader, scratch512, out.parts[0], bpb,
                                              out.parts[0].label, sizeof(out.parts[0].label));
                 }
@@ -373,6 +380,19 @@ bool scanPartitionTable(const ISectorReader& reader, uint8_t* scratch512, Partit
     for (uint8_t i = 0u; i < out.count && i < kMaxSupportedPartitions; ++i) {
         if (!inspectFatPartition(reader, scratch512, out.parts[i])) return false;
     }
+    return true;
+}
+
+bool parseFat32FsInfoFreeClusters(const uint8_t* sector512, uint32_t maxClusters,
+                                  uint32_t& outFreeClusters) {
+    if (!sector512) return false;
+    // FAT32 FSInfo signatures: FSI_LeadSig, FSI_StrucSig, FSI_TrailSig.
+    if (u32le(sector512 + 0u) != 0x41615252u) return false;
+    if (u32le(sector512 + 484u) != 0x61417272u) return false;
+    if (u32le(sector512 + 508u) != 0xAA550000u) return false;
+    const uint32_t freeCount = u32le(sector512 + 488u);
+    if (freeCount == 0xFFFFFFFFu || freeCount > maxClusters) return false;
+    outFreeClusters = freeCount;
     return true;
 }
 

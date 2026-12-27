@@ -40,31 +40,52 @@ inline void putLe32(uint8_t* p, uint32_t v) {
 }
 
 struct SdSpiCard {
+    static inline uint32_t readSectorCalls = 0u;
+    static inline bool fat32Mode = false;
+    static inline uint32_t fsInfoFreeClusters = 700u;
     bool begin(SdSpiConfig) { return SPI.present; }
     bool readSector(uint32_t sector, uint8_t* dst) {
         if (!SPI.present) return false;
+        ++readSectorCalls;
         std::memset(dst, 0, 512);
         if (sector == 0) {
-            // MBR primary partition 1: type 0x0B, start LBA 2048, 20000 sectors.
-            dst[446 + 4] = 0x0B;
+            // MBR primary partition 1: type 0x0B/0x0C, start LBA 2048.
+            dst[446 + 4] = fat32Mode ? 0x0Cu : 0x0Bu;
             putLe32(dst + 446 + 8, 2048u);
-            putLe32(dst + 446 + 12, 20000u);
+            putLe32(dst + 446 + 12, fat32Mode ? 200000u : 20000u);
             dst[510] = 0x55;
             dst[511] = 0xAA;
         } else if (sector == 2048u) {
             dst[0] = 0xEB;
             dst[11] = 0x00; dst[12] = 0x02;  // 512 bytes/sector
             dst[13] = 1;                     // sectors/cluster
-            dst[14] = 1; dst[15] = 0;        // reserved
-            dst[16] = 1;                     // FAT count
-            dst[17] = 0x00; dst[18] = 0x02;  // 512 root entries
             dst[21] = 0xF8;
-            dst[22] = 20; dst[23] = 0;        // FAT size (16-bit)
-            putLe32(dst + 32, 20000u);        // total sectors
+            if (fat32Mode) {
+                dst[14] = 32; dst[15] = 0;   // reserved
+                dst[16] = 2;                 // FAT count
+                putLe32(dst + 32, 200000u);  // total sectors
+                putLe32(dst + 36, 1600u);    // FAT32 size
+                putLe32(dst + 44, 2u);       // root cluster
+                dst[48] = 1; dst[49] = 0;    // BPB_FSInfo = 1
+            } else {
+                dst[14] = 1; dst[15] = 0;    // reserved
+                dst[16] = 1;                 // FAT count
+                dst[17] = 0x00; dst[18] = 0x02;  // 512 root entries
+                dst[22] = 20; dst[23] = 0;       // FAT size (16-bit)
+                putLe32(dst + 32, 20000u);       // total sectors
+            }
             dst[510] = 0x55;
             dst[511] = 0xAA;
-        } else if (sector == 2069u) {
+        } else if (fat32Mode && sector == 2049u) {
+            putLe32(dst + 0, 0x41615252u);
+            putLe32(dst + 484, 0x61417272u);
+            putLe32(dst + 488, fsInfoFreeClusters);
+            putLe32(dst + 508, 0xAA550000u);
+        } else if (!fat32Mode && sector == 2069u) {
             std::memcpy(dst, "TESTVOL    ", 11);
+            dst[11] = 0x08;
+        } else if (fat32Mode && sector == 2048u + 32u + 3200u) {
+            std::memcpy(dst, "FAT32VOL   ", 11);
             dst[11] = 0x08;
         }
         return true;
@@ -97,6 +118,8 @@ struct FatFile {
     bool open(FatFile*, uint16_t, int) { return false; }
     bool openNext(FatFile*, int) { return false; }
     bool isDir() const { return false; }
+    bool isSystem() const { return false; }
+    bool isHidden() const { return false; }
     uint32_t fileSize() const { return files.count(name) ? static_cast<uint32_t>(files.at(name).size()) : 0u; }
     bool seekSet(uint32_t) { return true; }
     int read(void* dst, size_t n) {
