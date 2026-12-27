@@ -499,106 +499,128 @@ void test_config_v4_migrates_to_v5_with_legacy_keys() {
     TEST_ASSERT_EQUAL_INT(0, std::strncmp(header, "# version=5", 11));
 }
 
-void test_wifi_history_limit_selection_forget_and_record_persistence() {
-    services::WifiHistory h;
-    h.reset();
-    TEST_ASSERT_TRUE(h.structureValid());
-    TEST_ASSERT_TRUE(h.remember("Alpha", "passA"));
-    TEST_ASSERT_TRUE(h.remember("Bravo", ""));
-    TEST_ASSERT_TRUE(h.remember("Charlie", "passC"));
-    TEST_ASSERT_TRUE(h.remember("Delta", "passD"));
-    TEST_ASSERT_EQUAL_UINT8(4u, h.count);
-    TEST_ASSERT_TRUE(h.select("Charlie"));
-    TEST_ASSERT_EQUAL_STRING("Charlie", h.active()->ssid);
-    TEST_ASSERT_EQUAL_STRING("passC", h.active()->pass);
-
-    // Adding a fifth network evicts the oldest non-active entry, never the selected one.
-    TEST_ASSERT_TRUE(h.remember("Echo", "passE"));
-    TEST_ASSERT_EQUAL_UINT8(4u, h.count);
-    TEST_ASSERT_EQUAL_INT(-1, h.find("Alpha"));
-    TEST_ASSERT_TRUE(h.find("Echo") >= 0);
-    TEST_ASSERT_EQUAL_STRING("Charlie", h.active()->ssid);
-    TEST_ASSERT_TRUE(h.remember("Delta", "newD"));
-    TEST_ASSERT_EQUAL_UINT8(4u, h.count);  // still four entries, updated in place
-    TEST_ASSERT_EQUAL_STRING("newD", h.entries[h.find("Delta")].pass);
-    TEST_ASSERT_FALSE(h.select("Missing"));
-    TEST_ASSERT_FALSE(h.forget("Missing"));
-    TEST_ASSERT_TRUE(h.forget("Charlie"));
-    TEST_ASSERT_EQUAL_UINT8(services::WifiHistory::kNoActive, h.activeIndex);
-    TEST_ASSERT_TRUE(h.active() == nullptr);
-    TEST_ASSERT_FALSE(h.remember("bad\nssid", "x"));
-    TEST_ASSERT_FALSE(h.remember("ok", "bad\npass"));
-
-    // Evicting when full with kNoActive must keep activeIndex == kNoActive and structureValid().
-    services::WifiHistory noActive;
-    noActive.reset();
-    TEST_ASSERT_TRUE(noActive.remember("N1", "p1"));
-    TEST_ASSERT_TRUE(noActive.remember("N2", "p2"));
-    TEST_ASSERT_TRUE(noActive.remember("N3", "p3"));
-    TEST_ASSERT_TRUE(noActive.remember("N4", "p4"));
-    TEST_ASSERT_EQUAL_UINT8(services::WifiHistory::kNoActive, noActive.activeIndex);
-    TEST_ASSERT_TRUE(noActive.remember("N5", "p5"));
-    TEST_ASSERT_EQUAL_UINT8(services::WifiHistory::kNoActive, noActive.activeIndex);
-    TEST_ASSERT_TRUE(noActive.structureValid());
-    TEST_ASSERT_EQUAL_INT(-1, noActive.find("N1"));
-    TEST_ASSERT_TRUE(noActive.find("N5") >= 0);
-
-    // Persist and recover from the primary copy; corrupt primary falls back to .bak.
+void test_wifi_history_pages_selection_forget_and_record_persistence() {
     MemVfs backend;
-    vfs::MountTable vfs;
-    TEST_ASSERT_TRUE(vfs.mount("/", &backend, false));
-    vfs::VfsRecordStore store(vfs, vfs::kWifiHistoryStatePath);
-    TEST_ASSERT_TRUE(services::WifiHistoryStore::save(store, h));
-    TEST_ASSERT_TRUE(services::WifiHistory::validSsid("Echo"));
-    services::WifiHistory loaded;
-    loaded.reset();
-    TEST_ASSERT_TRUE(services::WifiHistoryStore::load(store, loaded));
-    TEST_ASSERT_EQUAL_UINT8(h.count, loaded.count);
-    TEST_ASSERT_EQUAL_INT(-1, loaded.find("Charlie"));
-    TEST_ASSERT_EQUAL_STRING("newD", loaded.entries[loaded.find("Delta")].pass);
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &backend, false));
+    services::WifiHistory h;
+    for (const char* name : {"Alpha", "Bravo", "Charlie", "Delta", "Echo",
+                             "Foxtrot", "Golf", "Hotel", "India", "Juliet", "Kilo", "Lima"}) {
+        TEST_ASSERT_TRUE(h.remember(fs, name, name));
+    }
+    TEST_ASSERT_EQUAL_UINT32(2, h.number);
+    TEST_ASSERT_TRUE(h.load(fs, 0));
+    TEST_ASSERT_TRUE(h.more);
+    TEST_ASSERT_EQUAL_INT(0, h.page.find("Alpha"));
+    TEST_ASSERT_TRUE(h.remember(fs, "Delta", "newD"));
+    TEST_ASSERT_EQUAL_UINT8(4, h.page.count);
+    TEST_ASSERT_EQUAL_STRING("newD", h.page.entries[3].pass);
+    TEST_ASSERT_TRUE(h.remember(fs, "Delta", nullptr));
+    TEST_ASSERT_EQUAL_STRING("newD", h.page.entries[3].pass);
+    TEST_ASSERT_FALSE(h.remember(fs, "bad\nssid", "x"));
+    TEST_ASSERT_FALSE(h.remember(fs, "ok", "bad\npass"));
+    TEST_ASSERT_FALSE(h.erase(fs, 4));
+    TEST_ASSERT_TRUE(h.erase(fs, 2));
+    TEST_ASSERT_EQUAL_INT(-1, h.page.find("Charlie"));
 
-    TEST_ASSERT_TRUE(h.remember("Foxtrot", "passF"));
-    TEST_ASSERT_TRUE(services::WifiHistoryStore::save(store, h));
-    const uint8_t junk[] = "not a wifi record";
-    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kWifiHistoryStatePath, junk, sizeof(junk) - 1u));
-    services::WifiHistory backupLoaded;
-    backupLoaded.reset();
-    TEST_ASSERT_TRUE(services::WifiHistoryStore::load(store, backupLoaded));
-    TEST_ASSERT_TRUE(backupLoaded.find("Delta") >= 0);
-    TEST_ASSERT_EQUAL_INT(-1, backupLoaded.find("Foxtrot"));
+    // A hole in an earlier page must not duplicate an existing SSID.
+    TEST_ASSERT_TRUE(h.remember(fs, "Kilo", "updated"));
+    TEST_ASSERT_EQUAL_UINT32(2, h.number);
+    TEST_ASSERT_EQUAL_STRING("updated", h.page.entries[2].pass);
+    TEST_ASSERT_TRUE(h.remember(fs, "Mike", ""));
+    TEST_ASSERT_EQUAL_UINT32(0, h.number);
+    TEST_ASSERT_EQUAL_STRING("Mike", h.page.entries[3].ssid);
+    services::Config cfg{};
+    h.page.entries[2].apply(cfg);
+    TEST_ASSERT_EQUAL_STRING("Delta", cfg.wifiSsid);
+    TEST_ASSERT_EQUAL_STRING("newD", cfg.wifiPassword);
+    TEST_ASSERT_TRUE(h.locate(fs, "Missing"));
+    TEST_ASSERT_EQUAL_INT(-1, h.page.find("Missing"));
+
+    // Read-only storage must preserve both the first and last saved entries.
+    TEST_ASSERT_TRUE(fs.setReadOnly("/", true));
+    TEST_ASSERT_FALSE(h.remember(fs, "Next", ""));
+    TEST_ASSERT_TRUE(fs.setReadOnly("/", false));
+    TEST_ASSERT_TRUE(h.locate(fs, "Lima"));
+    TEST_ASSERT_EQUAL_INT(3, h.page.find("Lima"));
+    TEST_ASSERT_TRUE(h.locate(fs, "Alpha"));
+    TEST_ASSERT_EQUAL_INT(0, h.page.find("Alpha"));
+
+    const uint8_t junk[] = "invalid";
+    TEST_ASSERT_TRUE(fs.writeAll(vfs::kWifiHistoryStatePath, junk, sizeof(junk)));
+    services::WifiHistory recovered;
+    TEST_ASSERT_TRUE(recovered.load(fs, 0));
+    TEST_ASSERT_EQUAL_STRING("Delta", recovered.page.entries[2].ssid);
+    TEST_ASSERT_EQUAL_INT(-1, recovered.page.find("Mike"));
+    TEST_ASSERT_TRUE(recovered.locate(fs, "Kilo"));
+    TEST_ASSERT_EQUAL_UINT32(2, recovered.number);
+    TEST_ASSERT_TRUE(fs.writeAll("/var/state/wifi.bin.bak", junk, sizeof(junk)));
+    TEST_ASSERT_FALSE(recovered.remember(fs, "New", ""));
+}
+
+void test_wifi_history_grows_until_storage_full_then_retries_without_eviction() {
+    MemVfs backend;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &backend, false));
+    services::WifiHistory history;
+    // Six full pages plus their backups leave four free nodes on this test volume.
+    char name[16];
+    for (unsigned i = 0; i < 24; ++i) {
+        std::snprintf(name, sizeof(name), "Lab-%u", i);
+        TEST_ASSERT_TRUE(history.remember(fs, name, ""));
+    }
+    const uint8_t byte = 0;
+    for (const char* path : {"/fill1", "/fill2", "/fill3", "/fill4"}) {
+        TEST_ASSERT_TRUE(fs.writeAll(path, &byte, 1));
+    }
+    TEST_ASSERT_FALSE(history.remember(fs, "Overflow", ""));
+    services::WifiHistory reopened;
+    for (unsigned i = 0; i < 24; ++i) {
+        std::snprintf(name, sizeof(name), "Lab-%u", i);
+        TEST_ASSERT_TRUE(reopened.locate(fs, name));
+        TEST_ASSERT_EQUAL_INT(i % 4, reopened.page.find(name));
+    }
+    TEST_ASSERT_FALSE(reopened.more);
+    TEST_ASSERT_TRUE(fs.remove("/fill1"));
+    TEST_ASSERT_TRUE(reopened.remember(fs, "Overflow", ""));
+    TEST_ASSERT_EQUAL_UINT32(6, reopened.number);
+    TEST_ASSERT_EQUAL_INT(0, reopened.page.find("Overflow"));
 }
 
 void test_wifi_history_legacy_config_migration_and_policy() {
+    MemVfs backend;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &backend, false));
     services::Config cfg{};
     services::configInitDefaults(cfg);
     TEST_ASSERT_TRUE(cfg.wifiAutoConnectEnabled);
-    std::snprintf(cfg.wifiSsid, sizeof(cfg.wifiSsid), "HomeWiFi");
-    std::snprintf(cfg.wifiPassword, sizeof(cfg.wifiPassword), "Secret123");
-
-    // Old config without a history record seeds the first saved entry.
+    std::strcpy(cfg.wifiSsid, "HomeWiFi");
+    std::strcpy(cfg.wifiPassword, "fixture");
     services::WifiHistory h;
-    h.reset();
-    TEST_ASSERT_TRUE(h.syncWithConfig(cfg.wifiSsid, cfg.wifiPassword));
-    TEST_ASSERT_EQUAL_UINT8(1u, h.count);
-    TEST_ASSERT_EQUAL_STRING("HomeWiFi", h.active()->ssid);
-    TEST_ASSERT_EQUAL_STRING("Secret123", h.active()->pass);
-    TEST_ASSERT_FALSE(h.syncWithConfig(cfg.wifiSsid, cfg.wifiPassword));  // idempotent
+    TEST_ASSERT_TRUE(h.remember(fs, cfg.wifiSsid, cfg.wifiPassword));
+    TEST_ASSERT_TRUE(h.remember(fs, cfg.wifiSsid, cfg.wifiPassword));
+    TEST_ASSERT_EQUAL_UINT8(1u, h.page.count);
+    TEST_ASSERT_FALSE(fs.exists("/var/state/wifi.bin.bak"));
     TEST_ASSERT_TRUE(services::shouldStartWifiSta(cfg.wifiAutoConnectEnabled, cfg.wifiSsid));
     TEST_ASSERT_FALSE(services::shouldStartWifiSta(false, cfg.wifiSsid));
     TEST_ASSERT_FALSE(services::shouldStartWifiSta(true, ""));
 
-    // Selecting another migrated config credential keeps the previous network saved.
-    std::snprintf(cfg.wifiSsid, sizeof(cfg.wifiSsid), "Office");
-    std::snprintf(cfg.wifiPassword, sizeof(cfg.wifiPassword), "WorkPass");
-    TEST_ASSERT_TRUE(h.syncWithConfig(cfg.wifiSsid, cfg.wifiPassword));
-    TEST_ASSERT_EQUAL_UINT8(2u, h.count);
-    TEST_ASSERT_EQUAL_STRING("Office", h.active()->ssid);
-    TEST_ASSERT_TRUE(h.find("HomeWiFi") >= 0);
-
-    // Clearing the active config SSID clears selection but keeps the history list.
-    TEST_ASSERT_TRUE(h.syncWithConfig("", ""));
-    TEST_ASSERT_EQUAL_UINT8(services::WifiHistory::kNoActive, h.activeIndex);
-    TEST_ASSERT_EQUAL_UINT8(2u, h.count);
+    // Original v1 record with four slots and a stored active index.
+    uint8_t legacy[404]{0x49, 0x46, 0x49, 0x57, 1, 0, 4, 2};
+    for (uint8_t i = 0; i < 4; ++i) legacy[8 + i * 98] = 'A' + i;
+    const uint32_t hash = core::checksum32(legacy, 400);
+    std::memcpy(legacy + 400, &hash, sizeof(hash));
+    TEST_ASSERT_TRUE(fs.writeAll(vfs::kWifiHistoryStatePath, legacy, sizeof(legacy)));
+    TEST_ASSERT_TRUE(h.remember(fs, cfg.wifiSsid, cfg.wifiPassword));
+    TEST_ASSERT_EQUAL_UINT32(1, h.number);
+    TEST_ASSERT_EQUAL_STRING("fixture", h.page.entries[0].pass);
+    TEST_ASSERT_TRUE(h.remember(fs, "", ""));
+    TEST_ASSERT_EQUAL_UINT8(4, h.page.count);
+    TEST_ASSERT_EQUAL_INT(0, h.page.find("A"));
+    TEST_ASSERT_EQUAL_INT(2, h.page.find("C"));
+    TEST_ASSERT_TRUE(h.more);
+    TEST_ASSERT_TRUE(h.load(fs, 1));
+    TEST_ASSERT_EQUAL_STRING("HomeWiFi", h.page.entries[0].ssid);
 }
 
 void test_auto_turn_and_reading_run_services() {
@@ -754,7 +776,8 @@ int main() {
     RUN_TEST(test_streaming_config_store_roundtrip_and_backup_recovery);
     RUN_TEST(test_config_save_preserves_backup_when_primary_has_invalid_fields);
     RUN_TEST(test_config_v4_migrates_to_v5_with_legacy_keys);
-    RUN_TEST(test_wifi_history_limit_selection_forget_and_record_persistence);
+    RUN_TEST(test_wifi_history_pages_selection_forget_and_record_persistence);
+    RUN_TEST(test_wifi_history_grows_until_storage_full_then_retries_without_eviction);
     RUN_TEST(test_wifi_history_legacy_config_migration_and_policy);
     RUN_TEST(test_weather_and_memo_slip_dual_copy_stores);
     RUN_TEST(test_weather_provider_requests_parsers_and_backoff);

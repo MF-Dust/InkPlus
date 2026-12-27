@@ -4,10 +4,13 @@
 #include <cstring>
 
 #include "app_runtime.h"
+#include "api_codecs.h"
 #include "apps_registry.h"
 #include "book_repository.h"
 #include "canvas.h"
 #include "config_store.h"
+#include "dialogs.h"
+#include "display_numerals.h"
 #include "display_time.h"
 #include "emergency_font.h"
 #include "fhs_paths.h"
@@ -18,14 +21,16 @@
 #include "reader_screen.h"
 #include "record_store.h"
 #include "system_bar.h"
+#include "utility_screens_internal.h"
 #include "widgets.h"
+#include "../fixtures/jpeg_sample.h"
 
 namespace {
 
 class SimBackend final : public core::IVfsBackend {
 public:
     static constexpr size_t kMaxNodes = 16;
-    static constexpr size_t kMaxBytes = 2048;
+    static constexpr size_t kMaxBytes = 4096;
 
     bool isMounted() const override { return true; }
     bool isReadOnly() const override { return false; }
@@ -75,7 +80,9 @@ public:
         nodes_[i] = {};
         return true;
     }
+    bool failRename = false;
     bool rename(const char* a, const char* b) override {
+        if (failRename) return false;
         const int i = find(a);
         if (i < 0) return false;
         const int d = find(b);
@@ -125,6 +132,7 @@ private:
     class Writer final : public core::IStreamWriter {
     public:
         void begin(SimBackend* o, const char* p) {
+            TEST_ASSERT_FALSE_MESSAGE(active_, "LittleFS already has a streaming writer");
             o_ = o;
             len_ = 0;
             active_ = true;
@@ -241,7 +249,320 @@ size_t buildTestRfnt(uint8_t* out, size_t cap) {
 void setUp() {}
 void tearDown() {}
 
-void test_all_7_apps_navigation_and_standby_on_dual_viewports() {
+namespace {
+constexpr char kFeed[] = "https://example.invalid/feed";
+
+// A7RSS1 test packet. Using short lines makes page offsets predictable even
+// without a full CJK font, and exercises line endings and multi-byte splits.
+size_t makeRssPacket(char (&data)[4096], unsigned count = 2) {
+    size_t offset = (count + 1) * 80;
+    for (unsigned i = 0; i < count; ++i) {
+        const size_t start = offset;
+        for (unsigned line = 0; line < (i ? 1u : 92u); ++line) {
+            offset += std::snprintf(data + offset, sizeof(data) - offset, "%02u  InkSlip  阅读\r\n", line);
+        }
+        char row[81];
+        const int n = std::snprintf(row, sizeof(row), "%06u %05u 12-25 %-60s\n", unsigned(start),
+                                    unsigned(offset - start), i ? "Second" : "First");
+        TEST_ASSERT_EQUAL_INT(80, n);
+        std::memcpy(data + 80 * (i + 1), row, 80);
+    }
+    char header[81];
+    std::snprintf(header, sizeof(header), "A7RSS1 %02u %06u %-62s\n", count, unsigned(offset), "Daily");
+    TEST_ASSERT_LESS_THAN_UINT(sizeof(data), offset);
+    std::memcpy(data, header, 80);
+    return offset;
+}
+
+bool publish(vfs::MountTable& fs, const char* bytes, size_t n) {
+    services::RssUpdate update;
+    services::RssIndex index{};
+    if (!update.begin(fs, kFeed) ||
+        !update.append(reinterpret_cast<const uint8_t*>(bytes), n) ||
+        !update.finish(kFeed, index)) return false;
+    char scratch[23];
+    for (unsigned i = 0; i < 512; ++i) {
+        const auto result = update.verifyStep(index, 0, scratch, sizeof(scratch));
+        if (result != services::RssUpdate::Result::kPending)
+            return result == services::RssUpdate::Result::kPublished;
+    }
+    return false;
+}
+
+void seedRss(vfs::MountTable& fs) {
+    services::RssConfig cfg{};
+    std::strcpy(cfg.relay, "http://relay.invalid/");
+    std::snprintf(cfg.feeds, sizeof(cfg.feeds), "Daily|%s|More|https://example.invalid/other", kFeed);
+    TEST_ASSERT_TRUE(cfg.save(fs));
+    char packet[4096];
+    const auto n = makeRssPacket(packet);
+    TEST_ASSERT_TRUE(publish(fs, packet, n));
+}
+
+template <uint16_t W, uint16_t H>
+void checkRssReading(uint8_t locale, services::FileManagerMode mode) {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash, false));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    rt.config().locale = locale;
+    rt.config().fileManagerMode = static_cast<uint8_t>(mode);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 100;
+    rt.start(canvas.bounds(), now);
+    auto check = [&]() {
+        rt.tick(++now);
+        rt.render(canvas, font, panel);
+        rt.compositor().invalidateFull(false);
+        rt.render(full, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+        return core::checksum32(canvas.data(), canvas.bufferBytes());
+    };
+    using core::Action;
+    auto act = [&](Action a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        return check();
+    };
+    check();
+    act(Action::kConfirm);
+    const auto root = act(Action::kPrev);
+    const auto empty = act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.arena().rss());
+    TEST_ASSERT_EQUAL_UINT(0, rt.arena().rss()->count);
+    TEST_ASSERT_EQUAL_UINT32(root, act(Action::kBack));
+    seedRss(fs);
+    const auto feeds = act(Action::kConfirm);
+    TEST_ASSERT_NOT_EQUAL(empty, feeds);
+    TEST_ASSERT_NOT_EQUAL(feeds, act(Action::kNext));
+    TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kPrev));
+    const auto list = act(Action::kConfirm);
+    auto& ws = *rt.arena().rss();
+    TEST_ASSERT_EQUAL_UINT(2, ws.index.count);
+    TEST_ASSERT_EQUAL_STRING("First", ws.index.title(0));
+    TEST_ASSERT_EQUAL_STRING("12-25", ws.index.date(0));
+    TEST_ASSERT_EQUAL_UINT(1, ws.list.selected());
+    const auto first = act(Action::kConfirm);
+    TEST_ASSERT_TRUE(ws.reading);
+    TEST_ASSERT_FALSE(ws.font.isOpen());
+    TEST_ASSERT_GREATER_THAN_UINT(0, ws.page.lineCount);
+    TEST_ASSERT_NOT_EQUAL(list, first);
+    TEST_ASSERT_EQUAL_UINT32(first, act(Action::kPrev));
+    const auto second = act(Action::kNext);
+    TEST_ASSERT_NOT_EQUAL(first, second);
+    TEST_ASSERT_EQUAL_UINT32(first, act(Action::kPrev));
+    uikit::ConfirmDialog dialog(99, "RSS", "Test");
+    rt.compositor().setOverlay(&dialog);
+    TEST_ASSERT_NOT_EQUAL(first, check());
+    TEST_ASSERT_EQUAL_UINT32(first, act(Action::kBack));
+    rt.compositor().showToast("Test", now, 5);
+    TEST_ASSERT_NOT_EQUAL(first, check());
+    now += 10;
+    TEST_ASSERT_EQUAL_UINT32(first, check());
+    TEST_ASSERT_EQUAL_UINT32(list, act(Action::kBack));
+    act(Action::kConfirm);
+    for (unsigned i = 0; i < 60 && ws.list.selected() == 1; ++i) act(Action::kNext);
+    TEST_ASSERT_TRUE(ws.reading);
+    TEST_ASSERT_EQUAL_UINT(2, ws.list.selected());
+    TEST_ASSERT_EQUAL_UINT(ws.index.offsets[2], ws.next);
+    const auto selected2 = act(Action::kNext);
+    TEST_ASSERT_FALSE(ws.reading);
+    TEST_ASSERT_EQUAL_UINT32(list, act(Action::kPrev));
+    TEST_ASSERT_NOT_EQUAL(first, selected2);
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(selected2, act(Action::kBack));
+    TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kBack));
+    std::strcpy(rt.config().wifiSsid, "sim");
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(ws.phase == runtime::RssPhase::kRequested);
+    TEST_ASSERT_EQUAL_UINT32(list, act(Action::kBack));
+    act(Action::kPrev);
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(ws.phase == runtime::RssPhase::kRequested);
+    ws.phase = runtime::RssPhase::kWaiting;
+    check();
+    ws.phase = runtime::RssPhase::kDownloading;
+    TEST_ASSERT_TRUE(ws.update.begin(fs, kFeed));
+    const auto zero = check();
+    TEST_ASSERT_TRUE(ws.update.append(reinterpret_cast<const uint8_t*>("bad"), 3));
+    TEST_ASSERT_NOT_EQUAL(zero, check());
+    TEST_ASSERT_EQUAL_UINT(1u, ws.shownKb);
+    TEST_ASSERT_EQUAL_UINT32(list, act(Action::kBack));
+    TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+    TEST_ASSERT_EQUAL_UINT32(first, act(Action::kConfirm));
+    TEST_ASSERT_EQUAL_STRING("", rt.config().lastBookPath);
+    TEST_ASSERT_EQUAL_UINT(0, rt.config().lastBookOffset);
+    const auto gen = rt.arena().generation();
+    rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    check();
+    TEST_ASSERT_NULL(rt.arena().rss());
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_NOT_EQUAL(feeds, check());  // Entry refresh is visible in the feed list.
+    TEST_ASSERT_TRUE(rt.arena().rss()->phase == runtime::RssPhase::kRequested);
+    rt.arena().rss()->phase = runtime::RssPhase::kSuccess;
+    TEST_ASSERT_EQUAL_UINT32(feeds, check());
+    TEST_ASSERT_NOT_EQUAL(gen, rt.arena().generation());
+    TEST_ASSERT_EQUAL_UINT32(root, act(Action::kBack));
+    act(Action::kConfirm);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.arena().rss()->phase == runtime::RssPhase::kRequested);
+    TEST_ASSERT_EQUAL_UINT(1, rt.arena().rss()->slot);
+    TEST_ASSERT_TRUE(rt.arena().rss()->update.begin(fs, kFeed));
+    act(Action::kHome);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+}
+}  // namespace
+
+void test_rss_offline_reading_navigation_and_redraw() {
+    checkRssReading<296, 128>(0, services::FileManagerMode::kSimple);
+    checkRssReading<400, 300>(1, services::FileManagerMode::kDirectory);
+}
+
+void test_rss_download_shares_writer_with_deferred_last_app_and_sleep() {
+    for (bool sleepDuringDownload : {false, true}) {
+        SimBackend flash;
+        vfs::MountTable fs;
+        TEST_ASSERT_TRUE(fs.mount("/", &flash, false));
+        seedRss(fs);
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapWifi);
+        apps::registerAllApps(rt);
+        rt.config().startupScreen = static_cast<uint8_t>(services::StartupScreen::kLast);
+        std::strcpy(rt.config().wifiSsid, "sim");
+        rt.start({0, 0, 296, 128}, 100);
+        using core::Action;
+        for (auto action : {Action::kConfirm, Action::kPrev, Action::kConfirm,
+                            Action::kConfirm, Action::kPrev, Action::kConfirm}) {
+            rt.dispatchEvent(core::Event::makeAction(action, 200));
+        }
+        auto* ws = rt.arena().rss();
+        TEST_ASSERT_NOT_NULL(ws);
+        TEST_ASSERT_TRUE(ws->phase == runtime::RssPhase::kRequested);
+        ws->phase = runtime::RssPhase::kDownloading;
+        TEST_ASSERT_TRUE(ws->update.begin(fs, kFeed));
+        char packet[4096];
+        const auto n = makeRssPacket(packet, 1);
+        const auto* data = reinterpret_cast<const uint8_t*>(packet);
+        TEST_ASSERT_TRUE(ws->update.append(data, 80));
+        if (sleepDuringDownload) {
+            flash.failRename = true;
+            TEST_ASSERT_FALSE(rt.prepareForSleep(core::SleepReason::kManual));
+            TEST_ASSERT_FALSE(rt.sleepRequested());
+            TEST_ASSERT_TRUE(ws->phase == runtime::RssPhase::kIdle);
+            TEST_ASSERT_EQUAL_UINT(2, ws->index.count);
+            flash.failRename = false;
+            TEST_ASSERT_TRUE(rt.prepareForSleep(core::SleepReason::kManual));
+        } else {
+            rt.tick(5200);  // Files has been pending for five seconds.
+            TEST_ASSERT_EQUAL_UINT(0, rt.config().lastApp);
+            TEST_ASSERT_TRUE(ws->update.append(data + 80, n - 80));
+            TEST_ASSERT_TRUE(ws->update.finish(kFeed, ws->index));
+            ws->phase = runtime::RssPhase::kChecking;
+            rt.tick(5300);
+            TEST_ASSERT_TRUE(ws->update.verifyStep(ws->index, 0, packet, sizeof(packet)) ==
+                             services::RssUpdate::Result::kPublished);
+            ws->phase = runtime::RssPhase::kSuccess;
+            rt.tick(5400);
+            TEST_ASSERT_EQUAL_UINT(1, ws->index.count);
+        }
+        TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+        services::Config loaded{};
+        TEST_ASSERT_TRUE(services::ConfigStore::load(fs, loaded));
+        TEST_ASSERT_EQUAL_UINT(static_cast<uint8_t>(core::AppId::kFiles), loaded.lastApp);
+    }
+}
+
+void test_rss_update_validation_preserves_previous_feed() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash, false));
+    seedRss(fs);
+    char path[24], packet[4096];
+    services::rssCachePath(0, path);
+    services::RssIndex index{};
+    TEST_ASSERT_FALSE(index.open(fs, path, "https://example.invalid/changed"));
+    TEST_ASSERT_FALSE(vfs::isUserVisiblePath(path));
+    TEST_ASSERT_FALSE(vfs::isUserVisiblePath(vfs::kRssStatePath));
+    const auto n = makeRssPacket(packet);
+    uint8_t original[4096], current[4096];
+    const size_t size = fs.readAt(path, 0, original, sizeof(original));
+    auto unchanged = [&]() {
+        TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+        TEST_ASSERT_EQUAL_UINT(size, fs.readAt(path, 0, current, sizeof(current)));
+        TEST_ASSERT_EQUAL_MEMORY(original, current, size);
+    };
+    TEST_ASSERT_FALSE(publish(fs, packet, n - 1));
+    for (int pos : {0, 7, 10, 79, 80, 87, 99, 159, 160, 240, int(n - 1)}) {
+        const char saved = packet[pos];
+        packet[pos] = static_cast<char>(0xff);
+        TEST_ASSERT_FALSE(publish(fs, packet, n));
+        packet[pos] = saved;
+        unchanged();
+    }
+    services::RssUpdate update;
+    TEST_ASSERT_TRUE(update.begin(fs, kFeed));
+    TEST_ASSERT_FALSE(update.append(original, sizeof(original))); // Full storage
+    unchanged();
+    flash.failRename = true;
+    TEST_ASSERT_FALSE(publish(fs, packet, n));
+    flash.failRename = false;
+    unchanged();
+    const size_t zero = makeRssPacket(packet, 0);
+    TEST_ASSERT_FALSE(publish(fs, packet, zero));
+    unchanged();
+    const size_t maxItems = makeRssPacket(packet, 20);
+    TEST_ASSERT_TRUE(publish(fs, packet, maxItems));
+    TEST_ASSERT_TRUE(index.open(fs, path, kFeed));
+    TEST_ASSERT_EQUAL_UINT(20, index.count);
+}
+
+void test_rss_config_validation_backup_and_write_only_key() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash, false));
+    services::RssConfig cfg{};
+    TEST_ASSERT_TRUE(services::parseRssJson(
+        R"({"relay":"http://example.invalid/","feeds":"Test|https://example.invalid/feed","key":"sample"})", cfg));
+    TEST_ASSERT_TRUE(cfg.save(fs));
+    TEST_ASSERT_TRUE(services::parseRssJson(
+        R"({"relay":"http://example.invalid/","feeds":"Daily|https://example.invalid/feed","key":""})", cfg));
+    TEST_ASSERT_EQUAL_STRING("sample", cfg.key);
+    TEST_ASSERT_TRUE(cfg.save(fs));
+    services::ChunkedJsonWriter<128> json;
+    char result[128]{};
+    json.begin([](void* out, const char* data, size_t n) {
+        if (n >= 128) return false;
+        std::memcpy(out, data, n);
+        return true;
+    }, result);
+    services::writeRssJson(cfg, json);
+    TEST_ASSERT_TRUE(json.finish());
+    TEST_ASSERT_EQUAL_STRING(R"({"relay":"http://example.invalid/","feeds":"Daily|https://example.invalid/feed"})", result);
+    TEST_ASSERT_TRUE(services::parseRssJson(
+        R"({"relay":"http://new.invalid/","feeds":"New|https://example.invalid/"})", cfg));
+    TEST_ASSERT_EQUAL_STRING("", cfg.key);
+    TEST_ASSERT_FALSE(services::parseRssJson(R"({"relay":"http://bad/?","feeds":"x|http://a"})", cfg));
+    TEST_ASSERT_FALSE(services::parseRssJson(R"({"relay":"http://ok/","feeds":"x|file:///path"})", cfg));
+    TEST_ASSERT_FALSE(services::parseRssJson(R"({"relay":"http://ok/","feeds":"x|http://a","key":"a\nb"})", cfg));
+    TEST_ASSERT_FALSE(services::parseRssJson(R"({"relay":"","relay":"","feeds":""})", cfg));
+    TEST_ASSERT_TRUE(fs.writeAll(vfs::kRssStatePath, reinterpret_cast<const uint8_t*>("bad"), 3));
+    TEST_ASSERT_TRUE(cfg.load(fs));
+    TEST_ASSERT_EQUAL_STRING("Test|https://example.invalid/feed", cfg.feeds);
+}
+
+void test_all_8_apps_navigation_and_standby_on_dual_viewports() {
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
@@ -256,7 +577,7 @@ void test_all_7_apps_navigation_and_standby_on_dual_viewports() {
     runtime::AppRuntime rt;
     rt.init(&vfs, core::kCapWifi | core::kCapRtc | core::kCapTempHumi);
     apps::registerAllApps(rt);
-    TEST_ASSERT_EQUAL_UINT(7u, rt.registry().count());
+    TEST_ASSERT_EQUAL_UINT(8u, rt.registry().count());
 
     static gfx::StaticFramebuffer<400, 300> fb42;
     gfx::Canvas c42 = fb42.makeCanvas();
@@ -318,6 +639,26 @@ void test_all_7_apps_navigation_and_standby_on_dual_viewports() {
         }
     }
     TEST_ASSERT_GREATER_THAN_INT(100, ink);
+
+    // A7-compatible legacy BMP fallback remains available when the configured
+    // wallpaper raw frame is absent. The source is centered in the full panel
+    // and decoded without adding a second framebuffer.
+    uint8_t bmp[78]{};
+    bmp[0] = 'B'; bmp[1] = 'M'; bmp[2] = sizeof(bmp);
+    bmp[10] = 54; bmp[14] = 40; bmp[18] = 3; bmp[22] = 2;
+    bmp[26] = 1; bmp[28] = 24;
+    for (unsigned i = 0; i < 6; ++i) bmp[54 + i] = 255;
+    bmp[54 + 8] = bmp[54 + 9] = bmp[54 + 10] = 0;
+    bmp[66] = bmp[67] = bmp[68] = 0;
+    bmp[69] = bmp[70] = bmp[71] = 255;
+    bmp[72] = bmp[73] = bmp[74] = 255;
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kLegacyWallpaperBmpPath, bmp, sizeof(bmp)));
+    rt.config().standbyMode = static_cast<uint8_t>(services::StandbyMode::kWallpaper);
+    c29.clear(true);
+    apps::renderStandbyScreen(c29, font, rt.config(), rt.state(), vfs, core::SleepReason::kManual);
+    TEST_ASSERT_TRUE(c29.getPixel(146, 63));
+    TEST_ASSERT_TRUE(c29.getPixel(148, 64));
+    TEST_ASSERT_FALSE(c29.getPixel(147, 63));
 }
 
 void test_i18n_ui_switching_and_reader_experience_features() {
@@ -466,6 +807,114 @@ void test_i18n_ui_switching_and_reader_experience_features() {
                             static_cast<uint8_t>(checkState.preference()));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(reader::TextEncoding::kUtf16LE),
                             static_cast<uint8_t>(checkDoc.encoding()));
+}
+
+template <uint16_t W, uint16_t H>
+void checkSavedWifi() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash, false));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<W, H> fb, full;
+    auto canvas = fb.makeCanvas();
+    auto reference = full.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 100;
+    rt.start(canvas.bounds(), now);
+    using A = core::Action;
+    auto act = [&](A a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        rt.render(canvas, font, panel);
+        rt.compositor().invalidateFull(false);
+        rt.render(reference, font, panel);
+        char step[32];
+        std::snprintf(step, sizeof(step), "%u at %u", unsigned(W), unsigned(now));
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(reference.data(), canvas.data(), canvas.bufferBytes(), step);
+    };
+    rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
+    rt.processCommands();
+    for (auto a : {A::kPrev, A::kConfirm, A::kPrev, A::kPrev, A::kConfirm}) act(a);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+    rt.compositor().dismissToast();
+    services::WifiHistory history;
+    for (const char* name : {"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+                             "TestNetwork-12345678901234567890", "TestNetwork-12345678901234567891"}) {
+        TEST_ASSERT_TRUE(history.remember(fs, name, name));
+    }
+    std::strcpy(rt.config().wifiSsid, "One");
+    std::strcpy(rt.config().wifiPassword, "One");
+    rt.compositor().invalidateFull(false);
+    TEST_ASSERT_TRUE(services::ConfigStore::save(fs, rt.config()));
+    act(A::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    act(A::kBack);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    auto choose = [&]() {
+        act(A::kConfirm);
+        act(A::kPrev);
+        act(A::kConfirm);
+        TEST_ASSERT_EQUAL_UINT32(1, rt.arena().wifi()->history.number);
+        act(A::kPrev);
+        act(A::kPrev);
+        act(A::kConfirm);
+        TEST_ASSERT_EQUAL_UINT32(2, rt.arena().wifi()->history.number);
+        act(A::kNext);
+        act(A::kConfirm);
+        TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    };
+    flash.failRename = true;
+    choose();
+    TEST_ASSERT_EQUAL_STRING("One", rt.config().wifiSsid);
+    services::Config saved{};
+    TEST_ASSERT_TRUE(services::ConfigStore::load(fs, saved));
+    TEST_ASSERT_EQUAL_STRING("One", saved.wifiSsid);
+    flash.failRename = false;
+    choose();
+    TEST_ASSERT_TRUE(services::ConfigStore::load(fs, saved));
+    TEST_ASSERT_EQUAL_STRING("TestNetwork-12345678901234567891", saved.wifiSsid);
+    TEST_ASSERT_EQUAL_STRING(saved.wifiSsid, saved.wifiPassword);
+    TEST_ASSERT_EQUAL_STRING(saved.wifiSsid, rt.config().wifiSsid);
+    act(A::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(2, rt.arena().wifi()->history.number);
+    act(A::kNext);
+    act(A::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(1, rt.arena().wifi()->history.number);
+    rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+
+    // Forgetting whole pages must not hide later networks or leave an empty
+    // navigation-only picker after the last network is removed.
+    rt.config().wifiSsid[0] = rt.config().wifiPassword[0] = 0;
+    rt.compositor().invalidateFull(false);
+    auto clearPage = [&](uint32_t page) {
+        TEST_ASSERT_TRUE(history.load(fs, page));
+        while (history.page.count) TEST_ASSERT_TRUE(history.erase(fs, 0));
+    };
+    clearPage(0);
+    clearPage(1);
+    act(A::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.arena().wifi());
+    TEST_ASSERT_EQUAL_UINT32(2, rt.arena().wifi()->history.number);
+    act(A::kBack);
+    clearPage(2);
+    act(A::kConfirm);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+}
+
+void test_settings_wifi_pages_and_failed_save() {
+    checkSavedWifi<296, 128>();
+    checkSavedWifi<400, 300>();
 }
 
 void test_settings_screen_exposes_all_configurable_options() {
@@ -899,114 +1348,498 @@ void test_clock_regions_manual_sync_and_refresh() {
     TEST_ASSERT_EQUAL_UINT16(rt.config().fullCleanIntervalPages, rt.compositor().scheduler().fullCleanInterval());
 }
 
-void test_weather_r1_layout_and_partial_redraw_consistency() {
+template <uint16_t W, uint16_t H>
+void checkClockLayout(bool minimal, core::BoardCaps caps) {
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
-    auto runProfile = [&](uint16_t w, uint16_t h, uint16_t caps) {
-        runtime::AppRuntime rt;
-        rt.init(&vfs, caps);
-        apps::registerAllApps(rt);
-        services::configInitDefaults(rt.config());
-        rt.config().locale = 0;  // zh-CN
-        auto& st = rt.mutableState();
-        st.timeValid = true;
-        st.utcSeconds = 1700000000u;  // ~22:13 UTC+8
-        st.boardCaps = caps;
+    runtime::AppRuntime rt;
+    rt.init(&vfs, caps);
+    apps::registerAllApps(rt);
+    rt.config().locale = 0;
+    rt.config().clockMinimalEnabled = minimal;
+    rt.config().clock12HourEnabled = true;
+    rt.config().utcOffsetMinutes = 480;
+    auto& st = rt.mutableState();
+    st.batteryValid = true;
+    st.batteryPct = 81;
+    st.utcSeconds = telemetry::DateTime{2026, 2, 16, 15, 58, 0}.seconds();
 
-        static gfx::StaticFramebuffer<400, 300> fbInc;
-        static gfx::StaticFramebuffer<400, 300> fbFull;
-        // Clear backing storage
-        auto cInc = fbInc.makeCanvas();
-        auto cFull = fbFull.makeCanvas();
-        for (size_t i = 0; i < cInc.bufferBytes(); ++i) cInc.data()[i] = 0xFF;
-        for (size_t i = 0; i < cFull.bufferBytes(); ++i) cFull.data()[i] = 0xFF;
-        core::Rect vp{0, 0, static_cast<int16_t>(w), static_cast<int16_t>(h)};
-        gfx::EmergencyFont emergency;
-        gfx::FontRenderer font(&emergency);
-        NullPanel pInc, pFull;
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::pushApp(core::AppId::kClock));
+    rt.processCommands();
 
-        // Case A: full sensor + wind + pop
-        st.weather = services::WeatherSnapshot::empty();
-        st.weather.tempTenths = 225;
-        st.weather.minTenths = 160;
-        st.weather.maxTenths = 240;
-        st.weather.humidityPct = 58;
-        st.weather.windScale = 12;
-        st.weather.condCode = static_cast<uint8_t>(services::WeatherCondCode::kCloudy);
-        st.weather.forecastCount = 3;
-        std::snprintf(st.weather.city, sizeof(st.weather.city), "上海");
-        st.weather.updatedUtcSec = st.utcSeconds - 600u;
-        for (uint8_t i = 0; i < 3; ++i) {
-            st.weather.dayCondCodes[i] = i == 0 ? 2 : (i == 1 ? 4 : 6);
-            st.weather.dayLabelSlots[i] = i + 1;
-            st.weather.days[i].lowC = static_cast<int8_t>(16 + i);
-            st.weather.days[i].highC = static_cast<int8_t>(23 + i);
-            st.weather.dayPopPct[i] = i == 0 ? 20u : 0xFFu;
+    auto render = [&]() {
+        rt.tick(++now);
+        const auto mode = rt.render(canvas, font, panel);
+        rt.compositor().invalidateFull(false);
+        rt.render(full, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+        return mode;
+    };
+    auto checkBox = [&](int x, int y, int width, int height) {
+        for (int row = y; row < y + height; ++row) {
+            for (int col = x; col < x + width; ++col) {
+                TEST_ASSERT_EQUAL(full.getPixel(col, row), canvas.getPixel(col, row));
+            }
         }
-        st.indoorValid = true;
-        st.indoorTempC = 23.4f;
-        st.indoorHumiPct = 48.0f;
-        st.indoorRange.observe(st.utcSeconds, 23.4f, 48.0f);
+    };
+    constexpr bool large = H >= 200;
+    const int16_t top = compositor::SystemBar::heightFor(canvas.bounds());
+    const int16_t bottom = H - (large ? 32 : 18);
+    const int16_t mid = (top + bottom) / 2;
+    using Size = gfx::DisplayNumeralSize;
+    auto checkTime = [&](const char* hh, const char* mm, const char* horizontal) {
+        full.clear();
+        const auto size = large ? Size::kLarge200 : (minimal ? Size::kLarge150 : Size::kLarge);
+        const int16_t height = gfx::displayNumeralsHeight(size);
+        auto draw = [&](const char* text, int16_t y) {
+            const int16_t x = static_cast<int16_t>((W - gfx::measureDisplayNumerals(text, size)) / 2);
+            gfx::drawDisplayNumerals(full, x, y, text, size);
+        };
+        if (minimal) {
+            draw(horizontal, mid - height / 2);
+            checkBox(0, top, W, bottom - top);
+        } else {
+            draw(hh, mid - height - (large ? 6 : 1));
+            draw(mm, mid + (large ? 6 : 1));
+            const int width = large ? 140 : 70;
+            checkBox((W - width) / 2, top, width, bottom - top);
+        }
+    };
+    render();
+    TEST_ASSERT_EQUAL_STRING("时钟", rt.topScreen()->barTitle());
+    checkTime("--", "--", "--:--");
+    st.utcSeconds += 60u;
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kNone);
+    st.utcSeconds -= 60u;
+    st.timeValid = true;
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+    TEST_ASSERT_EQUAL_STRING("时钟 - UTC+08:00  PM", rt.topScreen()->barTitle());
+    checkTime("11", "58", "11:58");
 
-        rt.start(vp, 1000u);
-        rt.commands().push(core::Command::pushApp(core::AppId::kWeather));
+    const bool showIndoor = !minimal && (caps & core::kCapTempHumi);
+    rt.recordIndoorReading(true, -0.25f, 48.5f);
+    TEST_ASSERT_TRUE(render() == (showIndoor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
+    if (showIndoor) {
+        const int16_t iconY = large ? 79 : 28;
+        const int16_t cx = large ? 63 : 51;
+        full.clear();
+        full.drawBitmap1BppProgmem(cx - 8, iconY, gfx::icons::kThermometer16, 16, 16);
+        full.drawBitmap1BppProgmem(W - cx - 8, iconY, gfx::icons::kDroplet16, 16, 16);
+        checkBox(0, iconY, cx * 2 - 12, 16);
+        checkBox(W - cx * 2 + 12, iconY, cx * 2 - 12, 16);
+        const int16_t valueY = iconY + 16 + (large ? 14 : 5);
+        font.setTargetPixelSize(large ? 16 : 12);
+        auto reading = [&](int center, const char* value, const char* unit) {
+            const int width = gfx::measureDisplayNumerals(value, Size::kMedium) + 2 + font.measureText(unit);
+            const int left = center - width / 2;
+            const int digits = gfx::drawDisplayNumerals(full, left, valueY, value, Size::kMedium);
+            font.drawText(full, left + digits + 2, valueY + 20 - font.pixelSize(), unit, true);
+            checkBox(left, valueY, width, 20);
+        };
+        reading(cx, "-0.3", "°C");
+        reading(W - cx, "49", "%");
+        font.setTargetPixelSize(12);
+    }
+    rt.recordIndoorReading(true, -40.0f, 100.0f);
+    render();
+    for (int i = 0; i < 3; ++i) rt.recordIndoorReading(false, 0, 0);
+    TEST_ASSERT_TRUE(render() == (showIndoor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
+
+    st.utcSeconds += 60u;
+    rt.tick(++now);
+    const auto minuteDamage = rt.compositor().pendingDamage();
+    TEST_ASSERT_TRUE(minuteDamage.y >= top && minuteDamage.bottom() <= bottom);
+    if (!minimal) TEST_ASSERT_LESS_THAN_INT(W / 2, minuteDamage.w);
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+    checkTime("11", "59", "11:59");
+    st.utcSeconds += 60u;
+    render();
+    TEST_ASSERT_EQUAL_STRING("时钟 - UTC+08:00  AM", rt.topScreen()->barTitle());
+    checkTime("12", "00", "12:00");
+    if (!minimal) {
+        // Date and weekday must follow local midnight, even without sensor hardware.
+        const int16_t side = large ? 106 : 90;
+        const int16_t margin = large ? 10 : 6;
+        const int16_t row = showIndoor ? top + (bottom - top) * 2 / 3 : top;
+        font.setTargetPixelSize(large ? 16 : 12);
+        const int16_t y = row + (bottom - row - font.pixelSize()) / 2;
+        full.clear();
+        font.drawTextCentered(full, margin, y, side, "周二", true);
+        font.drawTextCentered(full, W - margin - side, y, side, "2026-02-17", true);
+        checkBox(margin, y, side, font.pixelSize());
+        checkBox(W - margin - side, y, side, font.pixelSize());
+        font.setTargetPixelSize(12);
+    }
+    auto checkFooter = [&](const char* expected) {
+        full.clear();
+        font.setTargetPixelSize(large ? 16 : 12);
+        const int16_t y = bottom + (H - bottom - font.pixelSize()) / 2;
+        font.drawTextCentered(full, 0, y, W, expected, true);
+        checkBox(0, bottom + 1, W, H - bottom - 1);
+        font.setTargetPixelSize(12);
+    };
+    checkFooter(minimal ? "2026-02-17  周二  春节" : "春节  确认切换天气");
+
+    st.weather.tempTenths = -12;
+    std::snprintf(st.weather.condition, sizeof(st.weather.condition), "Snow");
+    st.weather.updatedUtcSec = st.utcSeconds - 21599u;
+    ++st.weatherGen;
+    const auto weatherMode = minimal ? core::RefreshMode::kNone : core::RefreshMode::kPartialRect;
+    TEST_ASSERT_TRUE(render() == weatherMode);
+    if (!minimal) checkFooter("春节  室外  -1.2°C  Snow");
+    ++st.utcSeconds;  // The cache can expire between minute ticks.
+    TEST_ASSERT_TRUE(render() == weatherMode);
+    if (!minimal) checkFooter("春节  已过期  -1.2°C  Snow");
+
+    uikit::ConfirmDialog dialog(1, "Clock", "Test");
+    rt.compositor().setOverlay(&dialog);
+    render();
+    rt.compositor().setOverlay(nullptr);
+    render();
+    rt.compositor().showToast("Test", now, 5);
+    render();
+    now += 6;
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+
+    auto confirm = [&]() {
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm, ++now));
         rt.processCommands();
-        char barTitleBuf[32]{};
-        rt.topScreen()->formatBarTitle(barTitleBuf, sizeof(barTitleBuf));
-        TEST_ASSERT_EQUAL_STRING("天气 - 上海", barTitleBuf);
-        rt.render(cInc, font, pInc);
-        rt.render(cFull, font, pFull);
+        render();
+    };
+    confirm();
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kWeather);
+    rt.config().clock12HourEnabled = false;
+    rt.config().locale = 1;
+    confirm();
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kClock);
+    TEST_ASSERT_EQUAL_STRING("Clock - UTC+08:00", rt.topScreen()->barTitle());
+    checkTime("00", "00", "00:00");
+    checkFooter(minimal ? "2026-02-17  Tue" : "Stale  -1.2°C  Snow");
+}
 
-        // Step to indoor-only update (partial bottom band when sensor present, or no damage otherwise).
-        st.indoorTempC = 24.1f;
-        ++st.indoorSampleGen;
-        rt.tick(1100u);
-        rt.render(cInc, font, pInc);
+void test_clock_layouts_and_partial_redraw() {
+    checkClockLayout<296, 128>(false, core::kCapTempHumi);
+    checkClockLayout<400, 300>(false, core::kCapTempHumi);
+    checkClockLayout<296, 128>(true, core::kCapTempHumi);
+    checkClockLayout<400, 300>(true, core::kCapTempHumi);
+    checkClockLayout<296, 128>(false, core::kCapNone);
+    checkClockLayout<400, 300>(false, core::kCapNone);
+}
 
-        // Step to syncing state -> invalidates full content (incl. inverted tag)
-        st.weatherSync.state = services::WeatherSyncState::kSyncing;
-        rt.tick(1200u);
-        rt.render(cInc, font, pInc);
+void test_utility_screen_numeric_formatting() {
+    char temp[apps::detail::kTempDigitsCapacity];
+    services::WeatherStore::formatTenths(INT16_MIN, temp, sizeof(temp));
+    TEST_ASSERT_EQUAL_STRING("-3276.8", temp);
+    apps::detail::formatTempDigits(-0.25f, temp, sizeof(temp));
+    TEST_ASSERT_EQUAL_STRING("-0.3", temp);
+    TEST_ASSERT_EQUAL_UINT(0u, apps::detail::roundedHumidityPct(-0.5f));
+    TEST_ASSERT_EQUAL_UINT(49u, apps::detail::roundedHumidityPct(48.5f));
+    TEST_ASSERT_EQUAL_UINT(100u, apps::detail::roundedHumidityPct(101.0f));
 
-        // Step to stale weather -> inverted stale tag
-        st.weatherSync.state = services::WeatherSyncState::kOk;
-        st.weather.updatedUtcSec = st.utcSeconds - 7u * 3600u;
-        rt.tick(1300u);
-        rt.render(cInc, font, pInc);
+    char text[16]{};
+    apps::detail::formatTenthsMb(text, sizeof(text), 0u);
+    TEST_ASSERT_EQUAL_STRING("0.0 MB", text);
+    apps::detail::formatTenthsMb(text, sizeof(text), 1536u);
+    TEST_ASSERT_EQUAL_STRING("1.5 MB", text);
+    apps::detail::formatTenthsMb(text, sizeof(text), 1023u);
+    TEST_ASSERT_EQUAL_STRING("1.0 MB", text);
+    apps::detail::formatTenthsMb(text, sizeof(text), UINT32_MAX);
+    TEST_ASSERT_EQUAL_STRING("4194304.0 MB", text);
+}
 
-        // Full redraw from a fresh AppRuntime at identical final state must match byte-for-byte.
-        runtime::AppRuntime rtFull;
-        rtFull.init(&vfs, caps);
-        apps::registerAllApps(rtFull);
-        services::configInitDefaults(rtFull.config());
-        rtFull.config().locale = rt.config().locale;
-        rtFull.mutableState() = rt.state();
-        rtFull.start(vp, 1000u);
-        rtFull.commands().push(core::Command::pushApp(core::AppId::kWeather));
-        rtFull.processCommands();
-        for (size_t i = 0; i < cFull.bufferBytes(); ++i) cFull.data()[i] = 0xFF;
-        for (size_t i = 0; i < cInc.bufferBytes(); ++i) {
-            // cInc buffer was sized for 400x300 stride when w==296? StaticFramebuffer<400,300> stride is 50.
+template <uint16_t W, uint16_t H>
+void checkWeatherLayout(core::BoardCaps caps) {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    unsigned syncs = 0;
+    runtime::RuntimeHooks hooks{};
+    hooks.userData = &syncs;
+    hooks.onRequestWeatherSync = [](void* data, bool manual) {
+        TEST_ASSERT_TRUE(manual);
+        ++*static_cast<unsigned*>(data);
+    };
+    runtime::AppRuntime rt;
+    rt.init(&vfs, caps, hooks);
+    apps::registerAllApps(rt);
+    auto& cfg = rt.config();
+    cfg.locale = 0;
+    cfg.utcOffsetMinutes = 480;
+    auto& st = rt.mutableState();
+    st.timeValid = true;
+    st.utcSeconds = telemetry::DateTime{2026, 12, 21, 13, 25, 0}.seconds();
+    auto& w = st.weather;
+    w = services::WeatherSnapshot::empty();
+    w.tempTenths = 225;
+    w.minTenths = 160;
+    w.maxTenths = 240;
+    w.humidityPct = 58;
+    w.windScale = 12;
+    w.condCode = static_cast<uint8_t>(services::WeatherCondCode::kCloudy);
+    w.forecastCount = 3;
+    std::snprintf(w.city, sizeof(w.city), "上海");
+    w.updatedUtcSec = st.utcSeconds - 600u;
+    for (uint8_t i = 0; i < 3; ++i) {
+        w.dayCondCodes[i] = i == 0 ? 2 : (i == 1 ? 4 : 6);
+        w.dayLabelSlots[i] = i + 1;
+        w.days[i].lowC = static_cast<int8_t>(16 + i);
+        w.days[i].highC = static_cast<int8_t>(23 + i);
+        w.dayPopPct[i] = i == 0 ? 20u : (i == 1 ? 0u : 100u);
+    }
+    const auto snapshot = w;
+    rt.recordIndoorReading(true, 23.4f, 48.0f);
+
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel, fullPanel;
+    uint32_t now = 1000;
+    const auto vp = canvas.bounds();
+    constexpr bool large = H >= 200;
+    const bool sensor = caps & core::kCapTempHumi;
+    const int16_t px = large ? 16 : 12;
+    const int16_t margin = compositor::SystemBar::marginXFor(vp);
+    const int16_t top = compositor::SystemBar::heightFor(vp);
+    const int16_t lower = large ? 178 : 74;
+    const int16_t band = lower - (large ? 34 : 18);
+    const int16_t bandY = band + (lower - band - px) / 2;
+    const int16_t split = W - margin - (large ? 116 : 68);
+    rt.start(vp, now);
+    rt.commands().push(core::Command::pushApp(core::AppId::kWeather));
+    rt.processCommands();
+
+    // Each transition gets its own independent redraw, including removal of old pixels.
+    auto render = [&]() {
+        rt.tick(++now);
+        const auto mode = rt.render(canvas, font, panel);
+        rt.compositor().invalidateFull(false);
+        rt.render(full, font, fullPanel);
+        TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+        return mode;
+    };
+    auto checkBox = [&](int x, int y, int width, int height) {
+        for (int row = y; row < y + height; ++row) {
+            for (int col = x; col < x + width; ++col) {
+                if (full.getPixel(col, row) != canvas.getPixel(col, row)) {
+                    char msg[100];
+                    std::snprintf(msg, sizeof(msg), "%ux%u at %d,%d in (%d,%d %dx%d), tick %u",
+                                  W, H, col, row, x, y, width, height, static_cast<unsigned>(now));
+                    TEST_FAIL_MESSAGE(msg);
+                }
+            }
         }
-        rtFull.render(cFull, font, pFull);
-        // Compare active width rows (StaticFramebuffer<400,300> has a fixed 50 B stride).
-        for (int y = 0; y < h; ++y) {
-            const size_t rowOff = static_cast<size_t>(y) * ((400u + 7u) / 8u);
-            TEST_ASSERT_EQUAL_MEMORY(cInc.data() + rowOff, cFull.data() + rowOff, (w + 7u) / 8u);
+    };
+    auto checkText = [&](const char* text, int x, int y) {
+        full.clear();
+        const auto width = font.drawText(full, x, y, text, true);
+        TEST_ASSERT_GREATER_THAN_UINT16(0u, width);
+        checkBox(x, y, width, px);
+    };
+    auto checkBand = [&](const char* text, const char* tag = nullptr) {
+        const int tw = font.measureText(text);
+        const int bw = tag ? font.measureText(tag) + 8 : 0;
+        const int x = (W - tw - bw - (tw && tag ? px : 0)) / 2;
+        if (tw) checkText(text, x, bandY);
+        if (tag) {
+            const int tx = x + tw + (tw ? px : 0);
+            full.clear();
+            full.fillRect(tx, bandY - 1, bw, px + 2, true);
+            font.drawText(full, tx + 4, bandY, tag, false);
+            checkBox(tx, bandY - 1, bw, px + 2);
         }
-
-        // Confirm still replaces WeatherScreen with ClockScreen.
-        rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm, 1400u));
+    };
+    auto checkDigits = [&](const char* digits) {
+        const auto size = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium150;
+        const int width = gfx::measureDisplayNumerals(digits, size);
+        const int height = large ? 40 : 30;
+        const int x = (W - width - 2 - font.measureText("°C") - (large ? 58 : 29)) / 2;
+        const int y = (top + band - height) / 2;
+        full.clear();
+        gfx::drawDisplayNumerals(full, x, y, digits, size);
+        checkBox(x, y, width, height);
+        checkText("°C", x + width + 2, y);
+    };
+    auto action = [&](core::Action a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
         rt.processCommands();
-        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kClock),
-                                static_cast<uint8_t>(rt.topScreen()->appId()));
+        render();
     };
 
-    runProfile(296, 128, core::kCapTempHumi);
-    runProfile(296, 128, core::kCapNone);
-    runProfile(400, 300, core::kCapTempHumi);
-    runProfile(400, 300, core::kCapNone);
+    render();
+    char title[32]{};
+    rt.topScreen()->formatBarTitle(title, sizeof(title));
+    TEST_ASSERT_EQUAL_STRING("天气 - 上海", title);
+    font.setTargetPixelSize(px);
+    checkDigits("22.5");
+    checkBand("更新 21:15");
+    const int end = sensor ? split - margin : W - margin;
+    for (int i = 0; i < 3; ++i) {
+        const int y = lower + (2 * i + 1) * (H - lower) / 6 - px / 2;
+        const char* range = i == 0 ? "16/23°C" : (i == 1 ? "17/24°C" : "18/25°C");
+        const char* pop = i == 0 ? "雨 20%" : (i == 1 ? "雨 0%" : "雨 100%");
+        const int x = end - font.measureText(range);
+        checkText(range, x, y);
+        checkText(pop, x - (large ? 8 : 4) - font.measureText(pop), y);
+    }
+
+    rt.recordIndoorReading(true, 24.1f, 48.0f);
+    TEST_ASSERT_TRUE(render() == (sensor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
+    if (sensor) {
+        TEST_ASSERT_TRUE(panel.lastDirty.x >= split - 7 && panel.lastDirty.y >= lower - 7);
+        TEST_ASSERT_TRUE(panel.lastDirty.w < W / 2 && panel.lastDirty.h < H / 2);
+    }
+    rt.recordIndoorReading(true, -0.25f, 48.5f);
+    render();
+    if (sensor) {
+        const int step = (H - lower) / (large ? 4 : 3);
+        const int y = lower + (step - px) / 2;
+        auto reading = [&](int row, int lines, const char* text) {
+            const int rowH = (H - lower) / lines;
+            const int x = split + (W - margin - split - 18 - font.measureText(text)) / 2 + 18;
+            checkText(text, x, lower + row * rowH + (rowH - px) / 2);
+        };
+        checkText("室内", split + (W - margin - split - font.measureText("室内")) / 2, y);
+        reading(1, large ? 4 : 3, "-0.3°C");
+        reading(2, large ? 4 : 3, "49%");
+        if (large) {
+            const char* range = "-0.3/24.1°C";
+            const int x = split + 2 + (W - margin - split - 2 - font.measureText(range)) / 2;
+            checkText(range, x, y + 3 * step);
+        }
+        for (int i = 0; i < 3; ++i) rt.recordIndoorReading(false, 0, 0);
+        render();
+        reading(1, 3, "--");
+        reading(2, 3, "--");
+        rt.recordIndoorReading(true, -40.0f, 100.0f);
+        render();
+    }
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kNone);
+
+    action(core::Action::kNext);
+    TEST_ASSERT_EQUAL_UINT(1, syncs);
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kWeather);
+    st.weatherSync.state = services::WeatherSyncState::kSyncing;
+    render();
+    checkBand("更新 21:15", "同步中");
+    st.weatherSync.state = services::WeatherSyncState::kError;
+    st.utcSeconds = w.updatedUtcSec + 21599u;
+    render();
+    checkBand("更新 21:15");
+    ++st.utcSeconds;
+    render();
+    checkBand("更新 21:15", "已过期");
+    checkDigits("22.5");
+    st.weatherSync.state = services::WeatherSyncState::kSyncing;
+    render();
+    checkBand("更新 21:15", "同步中");
+    st.weatherSync.state = services::WeatherSyncState::kOk;
+    st.timeValid = false;
+    render();
+    checkBand("更新 --:--");
+    st.utcSeconds = w.updatedUtcSec + 60;
+    st.timeValid = true;
+    render();
+    checkBand("更新 21:15");
+
+    uikit::ConfirmDialog dialog(1, "Weather", "Test");
+    rt.compositor().setOverlay(&dialog);
+    render();
+    rt.compositor().setOverlay(nullptr);
+    render();
+    rt.compositor().showToast("Test", now, 5);
+    render();
+    now += 6;
+    render();
+
+    action(core::Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kClock);
+    cfg.locale = 1;
+    cfg.clock12HourEnabled = true;
+    action(core::Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kWeather);
+    checkBand("Upd 09:15 PM");
+    w.tempTenths = -600;
+    w.windScale = w.humidityPct = services::WeatherSnapshot::kMetricUnknown;
+    w.dayPopPct[0] = services::WeatherSnapshot::kMetricUnknown;
+    w.updatedUtcSec = 0;
+    w.forecastCount = 1;
+    w.dayLabelSlots[0] = w.dayCondCodes[0] = 0;
+    std::snprintf(w.days[0].label, sizeof(w.days[0].label), "12/21");
+    std::snprintf(w.days[0].cond, sizeof(w.days[0].cond), "Heavy rain");
+    ++st.weatherGen;
+    render();
+    checkDigits("-60.0");
+    checkBand("Upd --:--");
+    full.clear();
+    checkBox(W - margin - (large ? 80 : 54), top, large ? 80 : 54, band - top);
+    checkText("12/21", margin, lower + (H - lower) / 2 - px / 2);
+
+    w.condCode = 0;
+    std::snprintf(w.condition, sizeof(w.condition), "Light rain");
+    w.minTenths = w.maxTenths = services::WeatherSnapshot::kTempUnset;
+    w.tempTenths = -5;
+    ++st.weatherGen;
+    render();
+    const int side = (W - 2 * margin - (large ? 110 : 82) - 2 - font.measureText("°C")) / 2;
+    const int left = margin + (side - (large ? 10 : 5) - font.measureText("Light rain")) / 2;
+    checkText("Light rain", left, (top + band - px) / 2);
+
+    w.forecastCount = 0;
+    ++st.weatherGen;
+    render();
+    w = services::WeatherSnapshot::empty();
+    ++st.weatherGen;
+    render();
+    rt.topScreen()->formatBarTitle(title, sizeof(title));
+    TEST_ASSERT_EQUAL_STRING("Weather", title);
+    if (sensor) checkBand("Press Next to sync weather");
+    st.weatherSync.state = services::WeatherSyncState::kSyncing;
+    render();
+    if (sensor) checkBand("", "Syncing");
+
+    // A new snapshot replaces the empty prompt and restores the forecast and sensor split.
+    cfg.locale = 0;
+    cfg.clock12HourEnabled = false;
+    w = snapshot;
+    st.weatherSync.state = services::WeatherSyncState::kOk;
+    st.utcSeconds = w.updatedUtcSec + 7u * 3600u;
+    ++st.weatherGen;
+    render();
+    checkBand("更新 21:15", "已过期");
+
+    // Compare with a fresh runtime at the same state, including its own SystemBar.
+    runtime::AppRuntime fresh;
+    fresh.init(&vfs, caps);
+    apps::registerAllApps(fresh);
+    fresh.config() = cfg;
+    fresh.mutableState() = st;
+    fresh.start(vp, 1000u);
+    fresh.commands().push(core::Command::pushApp(core::AppId::kWeather));
+    fresh.processCommands();
+    full.clear();
+    fresh.render(full, font, fullPanel);
+    TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+    fresh.dispatchEvent(core::Event::makeAction(core::Action::kBack, ++now));
+    fresh.processCommands();
+    TEST_ASSERT_TRUE(fresh.topScreen()->appId() == core::AppId::kLauncher);
+}
+
+void test_weather_layout_and_partial_redraw_consistency() {
+    checkWeatherLayout<296, 128>(core::kCapTempHumi);
+    checkWeatherLayout<296, 128>(core::kCapNone);
+    checkWeatherLayout<400, 300>(core::kCapTempHumi);
+    checkWeatherLayout<400, 300>(core::kCapNone);
 }
 
 void test_jump_chapters_and_cancel_incremental_pagination() {
@@ -1261,6 +2094,438 @@ void test_ui_font_default_uses_system_external_and_falls_back() {
     TEST_ASSERT_NULL(rt.uiFontSource());
 }
 
+namespace {
+
+void makePreviewBmp(uint8_t (&bmp)[78], uint8_t pattern) {
+    // 8x4, one white and one black palette entry. Each line is DWORD-aligned.
+    bmp[0] = 'B'; bmp[1] = 'M'; bmp[2] = sizeof(bmp); bmp[10] = 62;
+    bmp[14] = 40; bmp[18] = 8; bmp[22] = 4; bmp[26] = bmp[28] = 1;
+    bmp[54] = bmp[55] = bmp[56] = 255;
+    for (size_t i = 62; i < sizeof(bmp); i += 4) bmp[i] = pattern;
+}
+
+template <uint16_t W, uint16_t H>
+void checkBmpNavigation() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    TEST_ASSERT_TRUE(vfs.mkdir("/books"));
+    uint8_t bmp[78]{};
+    makePreviewBmp(bmp, 0xf0);
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/a.BmP", bmp, sizeof(bmp)));
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/b.txt", bmp, 2));
+    makePreviewBmp(bmp, 0x0f);
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/c.bmp", bmp, sizeof(bmp)));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    std::snprintf(rt.config().lastBookPath, sizeof(rt.config().lastBookPath), "/books/b.txt");
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    auto act = [&](core::Action action) {
+        rt.dispatchEvent(core::Event::makeAction(action, ++now));
+        rt.tick(++now);
+        rt.render(canvas, font, panel);
+    };
+    auto checkRedraw = [&]() {
+        rt.compositor().invalidateFull(false);
+        rt.render(full, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+    };
+    auto finish = [&]() {
+        for (int i = 0; i < 4 && rt.tasks().hasPendingWork(); ++i) rt.tick(++now);
+        TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+        TEST_ASSERT_TRUE(rt.arena().files()->preview.ready());
+        TEST_ASSERT_FALSE(rt.arena().files()->previewStream.isOpen());
+        rt.render(canvas, font, panel);
+        checkRedraw();
+    };
+    using core::Action;
+    for (int i = 0; i < 4; ++i) act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    act(Action::kConfirm);
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+    TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_EQUAL_STRING("a.BmP", rt.topScreen()->barTitle());
+    checkRedraw();
+    finish();
+    const auto content = rt.compositor().contentRect();
+    const int x = content.w / 2, y = content.y + content.h / 2;
+    TEST_ASSERT_TRUE(canvas.getPixel(x - 4, y));
+    TEST_ASSERT_FALSE(canvas.getPixel(x, y));
+    rt.compositor().showToast("Test", now, 5);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+    now += 6;
+    rt.tick(now);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+
+    act(Action::kNext);  // skip b.txt
+    TEST_ASSERT_EQUAL_STRING("c.bmp", rt.topScreen()->barTitle());
+    finish();
+    TEST_ASSERT_FALSE(canvas.getPixel(x - 4, y));
+    TEST_ASSERT_TRUE(canvas.getPixel(x, y));
+    act(Action::kNext);  // wrap, then replace an in-flight decode
+    TEST_ASSERT_EQUAL_STRING("a.BmP", rt.topScreen()->barTitle());
+    act(Action::kPrev);
+    TEST_ASSERT_EQUAL_STRING("c.bmp", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_UINT(1, rt.tasks().activeCount());
+    act(Action::kBack);
+    TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    checkRedraw();
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("c.bmp", rt.topScreen()->barTitle());
+    rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().files());
+    TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("c.bmp", rt.topScreen()->barTitle());
+    act(Action::kHome);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    TEST_ASSERT_NULL(rt.arena().files());
+    TEST_ASSERT_EQUAL_STRING("/books/b.txt", rt.config().lastBookPath);
+}
+
+}  // namespace
+
+void test_files_bmp_navigation_cancellation_and_redraw() {
+    checkBmpNavigation<296, 128>();
+    checkBmpNavigation<400, 300>();
+}
+
+void test_files_recent_image_persists_only_successful_previews() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    TEST_ASSERT_TRUE(fs.mkdir("/books"));
+    uint8_t bmp[78]{};
+    makePreviewBmp(bmp, 0xf0);
+    TEST_ASSERT_TRUE(fs.writeAll("/books/a.bmp", bmp, sizeof(bmp)));
+    TEST_ASSERT_TRUE(fs.writeAll("/books/b.bmp", bmp, sizeof(bmp)));
+    TEST_ASSERT_TRUE(fs.writeAll("/books/c.bmp", bmp, 2u));
+    using core::Action;
+    {
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapNone);
+        apps::registerAllApps(rt);
+        rt.start({0, 0, 296, 128}, 1000u);
+        auto act = [&](Action action) { rt.dispatchEvent(core::Event::makeAction(action)); };
+        const auto& path = vfs::kRecentImageStatePath;
+        for (int i = 0; i < 5; ++i) act(Action::kConfirm);
+        for (uint32_t now = 1001u; now <= 1004u; ++now) rt.tick(now);
+        TEST_ASSERT_TRUE(rt.arena().files()->preview.ready());
+        TEST_ASSERT_FALSE(fs.exists(path));
+        rt.tick(3004u);
+        TEST_ASSERT_TRUE(fs.exists(path));
+        act(Action::kNext);
+        act(Action::kPrev);
+        act(Action::kNext);
+        for (uint32_t now = 3005u; now <= 3008u; ++now) rt.tick(now);
+        TEST_ASSERT_EQUAL_STRING("b.bmp", rt.topScreen()->barTitle());
+        TEST_ASSERT_TRUE(rt.arena().files()->preview.ready());
+        TEST_ASSERT_TRUE(fs.setReadOnly("/", true));
+        rt.tick(5008u);
+        TEST_ASSERT_FALSE(rt.prepareForSleep(core::SleepReason::kIdleTimeout));
+        TEST_ASSERT_TRUE(rt.arena().files()->preview.ready());
+        TEST_ASSERT_TRUE(fs.setReadOnly("/", false));
+        // The corrupt third image must never replace the successful second one.
+        act(Action::kNext);
+        TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+        act(Action::kHome);
+    }
+    auto reopen = [&](bool simple, const char* name) {
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapNone);
+        rt.config().fileManagerMode = static_cast<uint8_t>(
+            simple ? services::FileManagerMode::kSimple : services::FileManagerMode::kDirectory);
+        apps::registerAllApps(rt);
+        rt.start({0, 0, 400, 300}, 1000u);
+        auto act = [&](Action action) { rt.dispatchEvent(core::Event::makeAction(action)); };
+        act(Action::kConfirm);
+        act(Action::kPrev);
+        act(Action::kPrev);
+        act(Action::kConfirm);
+        if (name) {
+            TEST_ASSERT_EQUAL_STRING(name, rt.topScreen()->barTitle());
+            for (uint32_t now = 1001u; now <= 1004u; ++now) rt.tick(now);
+            TEST_ASSERT_TRUE(rt.arena().files()->preview.ready());
+        } else {
+            TEST_ASSERT_EQUAL_STRING("/", rt.arena().files()->currentDir);
+            TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+        }
+        act(Action::kHome);
+    };
+    reopen(true, "b.bmp");
+    reopen(false, "b.bmp");
+    TEST_ASSERT_TRUE(fs.rename("/books/b.bmp", "/books/renamed.bmp"));
+    reopen(false, nullptr);
+    makePreviewBmp(bmp, 0x0f);
+    TEST_ASSERT_TRUE(fs.writeAll("/books/b.bmp", bmp, sizeof(bmp)));
+    reopen(true, "b.bmp");
+    TEST_ASSERT_TRUE(fs.writeAll(vfs::kRecentImageStatePath, bmp, sizeof(bmp)));
+    reopen(false, "a.bmp");  // The corrupt primary falls back to the last valid backup.
+}
+
+template <uint16_t W, uint16_t H>
+void checkJpegNavigation() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    TEST_ASSERT_TRUE(vfs.mkdir("/books"));
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/a.jpg", kJpegSample, kJpegSampleSize));
+    uint8_t bmp[78]{};
+    makePreviewBmp(bmp, 0xf0);
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/b.bmp", bmp, sizeof(bmp)));
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/c.JpEg", kJpegSample, kJpegSampleSize - 1));
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000u;
+    rt.start(canvas.bounds(), now);
+    using core::Action;
+    auto act = [&](Action action) {
+        rt.dispatchEvent(core::Event::makeAction(action, ++now));
+        rt.tick(++now);
+        rt.render(canvas, font, panel);
+    };
+    auto checkRedraw = [&]() {
+        rt.compositor().invalidateFull(false);
+        rt.render(full, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+    };
+    auto finish = [&]() {
+        const uint32_t before = panel.flushes;
+        for (unsigned i = 0u; i < 128u && rt.tasks().hasPendingWork(); ++i) {
+            rt.tick(++now);
+            rt.render(canvas, font, panel);
+        }
+        TEST_ASSERT_EQUAL_UINT(0u, rt.tasks().activeCount());
+        TEST_ASSERT_FALSE(rt.arena().files()->previewStream.isOpen());
+        TEST_ASSERT_EQUAL_UINT32(before + 1, panel.flushes);
+        checkRedraw();
+    };
+    for (int i = 0; i < 4; ++i) act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    act(Action::kConfirm);
+    auto& ws = *rt.arena().files();
+    TEST_ASSERT_TRUE(ws.previewStream.isOpen());
+    TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_EQUAL_STRING("a.jpg", rt.topScreen()->barTitle());
+    checkRedraw();
+    finish();
+    TEST_ASSERT_TRUE(ws.preview.ready());
+    const core::Rect content = rt.compositor().contentRect();
+    TEST_ASSERT_TRUE(canvas.getPixel(W / 2 - 100, content.y + content.h / 2 - 50));
+    TEST_ASSERT_FALSE(canvas.getPixel(W / 2 + 99, content.y + content.h / 2 + 49));
+
+    uikit::ConfirmDialog overlay(1, "Preview", "Test");
+    rt.compositor().setOverlay(&overlay);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+    rt.compositor().setOverlay(nullptr);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+    rt.compositor().showToast("Test", now, 5);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+    now += 6;
+    rt.tick(now);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+    TEST_ASSERT_FALSE(ws.previewStream.isOpen());
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+
+    act(Action::kNext);
+    TEST_ASSERT_EQUAL_STRING("b.bmp", rt.topScreen()->barTitle());
+    finish();
+    TEST_ASSERT_TRUE(ws.preview.ready());
+    act(Action::kNext);
+    TEST_ASSERT_EQUAL_STRING("c.JpEg", rt.topScreen()->barTitle());
+    finish();  // Missing EOI after the final MCU must restore the whole list.
+    TEST_ASSERT_FALSE(ws.previewActive());
+    act(Action::kPrev);
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("b.bmp", rt.topScreen()->barTitle());
+    act(Action::kPrev);
+    TEST_ASSERT_EQUAL_STRING("a.jpg", rt.topScreen()->barTitle());
+    TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
+    act(Action::kNext);
+    act(Action::kPrev);
+    TEST_ASSERT_EQUAL_UINT(1u, rt.tasks().activeCount());
+    act(Action::kBack);
+    TEST_ASSERT_FALSE(ws.previewActive());
+    TEST_ASSERT_EQUAL_UINT(0u, rt.tasks().activeCount());
+    checkRedraw();
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("a.jpg", rt.topScreen()->barTitle());
+    rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().files());
+    TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("a.jpg", rt.topScreen()->barTitle());
+    act(Action::kHome);
+    TEST_ASSERT_EQUAL_UINT(0u, rt.tasks().activeCount());
+    TEST_ASSERT_NULL(rt.arena().files());
+}
+
+void test_files_jpeg_preview_navigation_and_cancel() {
+    checkJpegNavigation<296, 128>();
+    checkJpegNavigation<400, 300>();
+}
+
+void test_files_jpeg_removed_sd_and_retry() {
+    SimBackend flash, card;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    TEST_ASSERT_TRUE(card.writeAll("/card.jpeg", kJpegSample, kJpegSampleSize));
+    FakeSdStorage sd;
+    sd.count = 1;
+    sd.parts[0].number = 1;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    std::snprintf(sd.parts[0].path, sizeof(sd.parts[0].path), "/mnt/mmcblk0p1");
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapSd);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+    rt.start({0, 0, 296, 128}, 1000u);
+    using core::Action;
+    auto act = [&](Action action) { rt.dispatchEvent(core::Event::makeAction(action)); };
+    auto openCard = [&]() {
+        act(Action::kNext);
+        for (int i = 0; i < 3; ++i) act(Action::kConfirm);
+        TEST_ASSERT_EQUAL_STRING("card.jpeg", rt.topScreen()->barTitle());
+        TEST_ASSERT_EQUAL_UINT(1u, rt.tasks().activeCount());
+    };
+    act(Action::kConfirm);
+    openCard();
+    uint32_t now = 1000;
+    rt.tick(++now);
+    auto& ws = *rt.arena().files();
+    TEST_ASSERT_TRUE(ws.previewStream.isOpen());
+    TEST_ASSERT_TRUE(vfs.unmount("/mnt/mmcblk0p1"));
+    sd.parts[0].state = core::PartitionState::kMountFailed;
+    // The current entropy buffer can cover several MCUs before the next read.
+    for (int i = 0; i < 91 && rt.tasks().hasPendingWork(); ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    TEST_ASSERT_FALSE(ws.previewActive());
+    TEST_ASSERT_EQUAL_STRING("文件", rt.topScreen()->barTitle());
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    sd.parts[0].state = core::PartitionState::kMounted;
+    openCard();
+    for (int i = 0; i < 91 && rt.tasks().hasPendingWork(); ++i) rt.tick(++now);
+    TEST_ASSERT_TRUE(ws.preview.ready());
+    TEST_ASSERT_FALSE(ws.previewStream.isOpen());
+    TEST_ASSERT_TRUE(vfs.isReadOnly("/mnt/mmcblk0p1"));
+    act(Action::kConfirm);
+    TEST_ASSERT_FALSE(ws.previewActive());
+    act(Action::kHome);
+    // Keep an internal file at the identical VFS path. A missing SD partition
+    // must neither open this file nor remove the history needed after reinsertion.
+    TEST_ASSERT_TRUE(flash.writeAll("/mnt/mmcblk0p1/card.jpeg", kJpegSample, kJpegSampleSize));
+    TEST_ASSERT_TRUE(vfs.unmount("/mnt/mmcblk0p1"));
+    sd.parts[0].state = core::PartitionState::kMountFailed;
+    act(Action::kConfirm);
+    act(Action::kPrev);
+    act(Action::kPrev);
+    act(Action::kConfirm);
+    TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+    TEST_ASSERT_EQUAL_STRING("/", rt.arena().files()->currentDir);
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    sd.parts[0].state = core::PartitionState::kMounted;
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.arena().files()->previewStream.isOpen());
+    TEST_ASSERT_EQUAL_STRING("card.jpeg", rt.topScreen()->barTitle());
+}
+
+void test_files_bmp_bad_file_removed_sd_and_retry() {
+    SimBackend flash, card;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    uint8_t bmp[78]{};
+    makePreviewBmp(bmp, 0xaa);
+    TEST_ASSERT_TRUE(card.writeAll("/a.bmp", bmp, 2));
+    FakeSdStorage sd;
+    sd.count = 1;
+    sd.parts[0].number = 1;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    std::snprintf(sd.parts[0].path, sizeof(sd.parts[0].path), "/mnt/mmcblk0p1");
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapSd);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+    rt.start({0, 0, 296, 128}, 1000u);
+    auto confirm = [&]() { rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm)); };
+    auto openCard = [&]() {
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kNext));
+        confirm(); confirm(); confirm();
+    };
+    confirm();
+    openCard();
+    auto* ws = rt.arena().files();
+    TEST_ASSERT_NOT_NULL(ws);
+    TEST_ASSERT_FALSE(ws->previewActive());
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    TEST_ASSERT_TRUE(card.writeAll("/a.bmp", bmp, sizeof(bmp)));
+    gfx::BmpPreview occupied[core::TaskRunner::kMaxSlots];
+    for (auto& task : occupied) TEST_ASSERT_TRUE(rt.tasks().schedule(&task));
+    confirm(); confirm();
+    TEST_ASSERT_FALSE(ws->previewActive());
+    TEST_ASSERT_EQUAL_UINT(core::TaskRunner::kMaxSlots, rt.tasks().activeCount());
+    rt.tasks().cancelAll();
+    confirm(); confirm();
+    rt.tick(1010);
+    TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_TRUE(vfs.unmount("/mnt/mmcblk0p1"));
+    sd.parts[0].state = core::PartitionState::kMountFailed;
+    rt.tick(1020);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    TEST_ASSERT_FALSE(ws->previewActive());
+    TEST_ASSERT_EQUAL_STRING("文件", rt.topScreen()->barTitle());
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    sd.parts[0].state = core::PartitionState::kMounted;
+    openCard();
+    for (int i = 0; i < 4; ++i) rt.tick(1030 + i);
+    TEST_ASSERT_TRUE(ws->preview.ready());
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kPrev));
+    TEST_ASSERT_TRUE(ws->preview.ready());  // one file, no redundant reload
+    confirm();
+    TEST_ASSERT_FALSE(ws->previewActive());
+    TEST_ASSERT_TRUE(vfs.isReadOnly("/mnt/mmcblk0p1"));
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kHome));
+}
+
 void test_files_screen_assigns_reading_and_ui_fonts_independently() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -1383,7 +2648,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     const int16_t rowH = uikit::ListView::defaultRowHeightFor(canvas.bounds());
     uikit::ListView refList;
     refList.configure({0, barH, static_cast<int16_t>(canvas.width()),
-                       static_cast<int16_t>(canvas.height() - barH)}, 4u, rowH);
+                       static_cast<int16_t>(canvas.height() - barH)}, 6u, rowH);
     refList.setSelected(0u);
     const core::Rect row0 = refList.rowRect(0u);
     refList.render(expectedCanvas, font, row0, [](uint16_t idx) -> uikit::ListItemView {
@@ -1456,7 +2721,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p2", ws->entries[2].name);
     expectedCanvas.clear(true);
     refList.configure({0, barH, static_cast<int16_t>(canvas.width()),
-                       static_cast<int16_t>(canvas.height() - barH)}, 4u, rowH);
+                       static_cast<int16_t>(canvas.height() - barH)}, 6u, rowH);
     refList.setSelected(0u);
     const core::Rect row2 = refList.rowRect(2u);
     refList.render(expectedCanvas, font, row2, [](uint16_t idx) -> uikit::ListItemView {
@@ -1613,7 +2878,7 @@ void runHwSwInfoProfile(int profile) {
     rt.processCommands();
     for (int i = 0; i < 4; ++i) act(core::Action::kNext);  // System group (index 4)
     act(core::Action::kConfirm);
-    groupCount = 14;        // 14 items in System group
+    groupCount = 15;        // includes saved Wi-Fi
     cursor = 0;
     const uint32_t callsBefore = sd.refreshStorageStatsCalls;
     enterItem(11, "硬件信息");  // item 11 = Hardware Info
@@ -1656,12 +2921,19 @@ void test_settings_hw_and_sw_info_pages_replace_device_info_dialog() {
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_all_7_apps_navigation_and_standby_on_dual_viewports);
+    RUN_TEST(test_rss_offline_reading_navigation_and_redraw);
+    RUN_TEST(test_rss_download_shares_writer_with_deferred_last_app_and_sleep);
+    RUN_TEST(test_rss_update_validation_preserves_previous_feed);
+    RUN_TEST(test_rss_config_validation_backup_and_write_only_key);
+    RUN_TEST(test_all_8_apps_navigation_and_standby_on_dual_viewports);
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
+    RUN_TEST(test_settings_wifi_pages_and_failed_save);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);
     RUN_TEST(test_clock_regions_manual_sync_and_refresh);
-    RUN_TEST(test_weather_r1_layout_and_partial_redraw_consistency);
+    RUN_TEST(test_clock_layouts_and_partial_redraw);
+    RUN_TEST(test_utility_screen_numeric_formatting);
+    RUN_TEST(test_weather_layout_and_partial_redraw_consistency);
     RUN_TEST(test_jump_chapters_and_cancel_incremental_pagination);
     RUN_TEST(test_jump_rebuilds_old_window_and_preserves_position_on_read_failure);
     RUN_TEST(test_reader_menu_redraw_and_freeze);
@@ -1669,6 +2941,11 @@ int main() {
     RUN_TEST(test_ui_font_and_reading_font_are_independent_with_fallbacks);
     RUN_TEST(test_ui_font_default_uses_system_external_and_falls_back);
     RUN_TEST(test_files_screen_assigns_reading_and_ui_fonts_independently);
+    RUN_TEST(test_files_bmp_navigation_cancellation_and_redraw);
+    RUN_TEST(test_files_recent_image_persists_only_successful_previews);
+    RUN_TEST(test_files_jpeg_preview_navigation_and_cancel);
+    RUN_TEST(test_files_jpeg_removed_sd_and_retry);
+    RUN_TEST(test_files_bmp_bad_file_removed_sd_and_retry);
     RUN_TEST(test_files_simple_mode_and_multi_partition_navigation);
     RUN_TEST(test_list_scroll_at_view_edges_stays_partial_refresh);
     return UNITY_END();

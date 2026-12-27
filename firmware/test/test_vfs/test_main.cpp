@@ -261,6 +261,40 @@ void test_mount_table_longest_prefix_and_readonly_sd() {
     TEST_ASSERT_TRUE(vfs.exists("/books/a.txt"));
 }
 
+void test_sd_image_path_never_reads_internal_file_when_card_is_absent() {
+    MemoryVfsBackend flash, card;
+    vfs::MountTable vfs;
+    constexpr char path[] = "/mnt/mmcblk0p1/pics/a.bmp";
+    const uint8_t internal[] = {0x11, 0x22};
+    const uint8_t external[] = {0x33, 0x44};
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    // Seed the same absolute path directly on LittleFS to expose accidental root fallback.
+    TEST_ASSERT_TRUE(flash.writeAll(path, internal, sizeof(internal)));
+    TEST_ASSERT_TRUE(card.writeAll("/pics/a.bmp", external, sizeof(external)));
+
+    vfs::VfsReadStream stream;
+    TEST_ASSERT_FALSE(stream.open(vfs, path));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    TEST_ASSERT_TRUE(stream.open(vfs, path));
+    uint8_t data[sizeof(external)]{};
+    TEST_ASSERT_EQUAL_UINT(1u, stream.readAt(0u, data, 1u));
+    TEST_ASSERT_EQUAL_UINT8(external[0], data[0]);
+
+    card.mounted = false;
+    TEST_ASSERT_EQUAL_UINT(0u, stream.readAt(1u, data, 1u));
+    TEST_ASSERT_TRUE(vfs.unmount("/mnt/mmcblk0p1"));
+    TEST_ASSERT_EQUAL_UINT(0u, stream.readAt(1u, data, 1u));
+    stream.close();
+    TEST_ASSERT_FALSE(stream.open(vfs, path));
+
+    card.mounted = true;
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
+    TEST_ASSERT_TRUE(stream.open(vfs, path));
+    TEST_ASSERT_EQUAL_UINT(sizeof(data), stream.readAt(0u, data, sizeof(data)));
+    TEST_ASSERT_EQUAL_MEMORY(external, data, sizeof(data));
+    TEST_ASSERT_TRUE(vfs.isReadOnly("/mnt/mmcblk0p1"));
+}
+
 namespace {
 
 class FakeSectorReader final : public vfs::ISectorReader {
@@ -712,6 +746,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_fhs_path_normalization_and_isolation);
     RUN_TEST(test_mount_table_longest_prefix_and_readonly_sd);
+    RUN_TEST(test_sd_image_path_never_reads_internal_file_when_card_is_absent);
     RUN_TEST(test_partition_table_mbr_ebr_superfloppy_gpt_and_limit);
     RUN_TEST(test_fat32_and_fat16_volume_labels);
     RUN_TEST(test_file_browser_lists_mounted_partitions_in_lba_order);

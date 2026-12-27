@@ -1,14 +1,20 @@
 #include <unity.h>
 
 #include <cstring>
+#include <initializer_list>
 
+#include "bmp_preview.h"
+#include "bmp_wallpaper.h"
 #include "canvas.h"
+#include "display_numerals.h"
 #include "emergency_font.h"
 #include "font_renderer.h"
 #include "icons.h"
+#include "jpeg_preview.h"
 #include "qr_code.h"
 #include "stream_rfnt_font.h"
 #include "utf8.h"
+#include "../fixtures/jpeg_sample.h"
 
 namespace {
 
@@ -96,6 +102,295 @@ size_t buildTestRfnt(uint8_t* out, size_t cap) {
 
 void setUp() {}
 void tearDown() {}
+
+void test_bmp_padded_rows_palette_bitfields_and_orientation() {
+    // 3x2 with black only at the upper left and lower right. Palette
+    // index zero is white. All rows include padding, even the last one.
+    for (unsigned depth : {1u, 4u, 8u, 16u, 24u}) {
+        for (bool topDown : {false, true}) {
+            const bool masks = depth == 16 && topDown;
+            const unsigned start = depth <= 8 ? 62 : masks ? 66 : 54;
+            const unsigned stride = (3 * depth + 31) / 32 * 4;
+            uint8_t data[96]{};
+            data[0] = 'B'; data[1] = 'M'; data[2] = start + 2 * stride;
+            data[10] = start; data[14] = 40; data[18] = 3; data[22] = 2;
+            data[26] = 1; data[28] = depth;
+            if (topDown) {
+                data[22] = 0xfe;
+                data[23] = data[24] = data[25] = 0xff;
+            }
+            if (depth <= 8) {
+                data[46] = 2;
+                data[54] = data[55] = data[56] = 255;
+            } else if (masks) {
+                data[30] = 3;
+                data[55] = 0xf8; data[58] = 0xe0; data[59] = 7; data[62] = 31;
+            }
+            for (unsigned y = 0; y < 2; ++y) {
+                auto* row = data + start + (topDown ? y : 1 - y) * stride;
+                const unsigned blackX = y * 2;
+                if (depth == 1) row[0] = 0x80 >> blackX;
+                if (depth == 4) row[blackX / 2] = 0x10;
+                if (depth == 8) row[blackX] = 1;
+                if (depth > 8) {
+                    std::memset(row, 255, stride);
+                    std::memset(row + blackX * (depth / 8), 0, depth / 8);
+                }
+                row[stride - 1] = 0xab;
+            }
+
+            MemoryReadStream source(data, data[2]);
+            gfx::BmpPreview preview;
+            gfx::StaticFramebuffer<16, 12> fb;
+            auto canvas = fb.makeCanvas();
+            canvas.clear(true);
+            const core::Rect area{3, 1, 9, 8};
+            TEST_ASSERT_TRUE(preview.begin(source, area).ok());
+            core::TaskProgress progress{};
+            for (unsigned i = 0; i < stride * 2; ++i) {
+                TEST_ASSERT_FALSE(preview.isDone());
+                TEST_ASSERT_TRUE(preview.step({1u, 0u}, progress).ok());
+                TEST_ASSERT_EQUAL_UINT32((i + 1) / stride, progress.done);
+            }
+            TEST_ASSERT_TRUE(preview.ready());
+            TEST_ASSERT_TRUE(preview.isDone());
+            preview.draw(canvas, area);
+            for (int y = 0; y < 12; ++y)
+                for (int x = 0; x < 16; ++x)
+                    TEST_ASSERT_EQUAL((x == 6 && y == 4) || (x == 8 && y == 5), canvas.getPixel(x, y));
+
+            gfx::StaticFramebuffer<16, 12> wallFb;
+            auto wallCanvas = wallFb.makeCanvas();
+            wallCanvas.clear(true);
+            TEST_ASSERT_TRUE(gfx::renderBmpWallpaper(wallCanvas, source, wallCanvas.bounds()).ok());
+            TEST_ASSERT_TRUE(wallCanvas.getPixel(6, 5));
+            TEST_ASSERT_TRUE(wallCanvas.getPixel(8, 6));
+            TEST_ASSERT_FALSE(wallCanvas.getPixel(7, 5));
+        }
+    }
+}
+
+void test_bmp_invalid_headers_short_row_and_retry() {
+    uint8_t data[66]{};
+    data[0] = 'B'; data[1] = 'M'; data[2] = sizeof(data);
+    data[10] = 62; data[14] = 40; data[18] = 1; data[22] = 1;
+    data[26] = 1; data[28] = 8; data[46] = 2;
+    ShortReadMemoryStream source(data, sizeof(data));
+    gfx::BmpPreview preview;
+    const core::Rect area{0, 0, 16, 16};
+    auto reject = [&](size_t pos, uint8_t bad) {
+        const uint8_t original = data[pos];
+        data[pos] = bad;
+        TEST_ASSERT_FALSE(preview.begin(source, area).ok());
+        TEST_ASSERT_TRUE(preview.isDone());
+        TEST_ASSERT_FALSE(preview.ready());
+        data[pos] = original;
+    };
+    reject(0, 0); reject(2, 65); reject(10, 61); reject(13, 255);
+    reject(14, 12); reject(18, 0); reject(19, 2); reject(25, 128);
+    reject(26, 2); reject(28, 32); reject(30, 1); reject(46, 3);
+    core::TaskProgress progress{};
+    source.shortReadOnceAt(62u);
+    TEST_ASSERT_TRUE(preview.begin(source, area).ok());
+    TEST_ASSERT_TRUE(preview.step({4096, 0}, progress).code == core::ErrorCode::kIoError);
+    TEST_ASSERT_FALSE(preview.ready());
+    data[62] = 2;  // missing palette entry
+    TEST_ASSERT_TRUE(preview.begin(source, area).ok());
+    TEST_ASSERT_TRUE(preview.step({4096, 0}, progress).code == core::ErrorCode::kCorrupted);
+    TEST_ASSERT_FALSE(preview.ready());
+    data[62] = 0;
+    TEST_ASSERT_TRUE(preview.begin(source, area).ok());
+    TEST_ASSERT_TRUE(preview.step({4096, 0}, progress).ok());
+    TEST_ASSERT_TRUE(preview.ready());
+    preview.cancel();
+    TEST_ASSERT_FALSE(preview.ready());
+}
+
+void test_bmp_large_image_is_bounded_and_clipped() {
+    // Max-size monochrome image. White top half and black bottom half.
+    static uint8_t data[62 + 64 * 500]{};
+    data[0] = 'B'; data[1] = 'M'; data[2] = sizeof(data) & 255; data[3] = sizeof(data) >> 8;
+    data[10] = 62; data[14] = 40; data[18] = data[22] = 244;
+    data[19] = data[23] = 1; data[26] = data[28] = 1;
+    data[58] = data[59] = data[60] = 255;
+    std::memset(data + 62 + 64 * 250, 255, 64 * 250);
+    MemoryReadStream source(data, sizeof(data));
+    gfx::BmpPreview preview;
+    gfx::StaticFramebuffer<400, 300> fb;
+    auto canvas = fb.makeCanvas();
+    TEST_ASSERT_TRUE(preview.begin(source, canvas.bounds()).ok());
+    core::TaskProgress progress{};
+    for (int i = 0; !preview.isDone() && i < 300; ++i)
+        TEST_ASSERT_TRUE(preview.step({4096, 8}, progress).ok());
+    TEST_ASSERT_TRUE(preview.ready());
+    TEST_ASSERT_EQUAL_UINT32(progress.total, progress.done);
+    canvas.clear(true);
+    canvas.setClip({0, 0, 197, 300});
+    preview.draw(canvas, canvas.bounds());
+    TEST_ASSERT_FALSE(canvas.getPixel(49, 200));
+    TEST_ASSERT_FALSE(canvas.getPixel(50, 100));
+    TEST_ASSERT_TRUE(canvas.getPixel(50, 200));
+    TEST_ASSERT_TRUE(canvas.getPixel(196, 299));
+    TEST_ASSERT_FALSE(canvas.getPixel(197, 299));
+}
+
+void test_bmp_wallpaper_streams_centered_rows_and_rejects_short_reads() {
+    // 3x2 bottom-up 24-bit BMP. The logical top-left and bottom-right pixels
+    // are black, with white pixels between them. Rows include BMP padding.
+    uint8_t data[78]{};
+    data[0] = 'B'; data[1] = 'M'; data[2] = sizeof(data);
+    data[10] = 54; data[14] = 40; data[18] = 3; data[22] = 2;
+    data[26] = 1; data[28] = 24; data[30] = 0;
+    const unsigned stride = 12;
+    // File row 0 is logical bottom: white, white, black.
+    for (unsigned i = 0; i < 6; ++i) data[54 + i] = 255;
+    data[54 + 8] = 0; data[54 + 9] = 0; data[54 + 10] = 0;
+    data[54 + stride + 0] = 0; data[54 + stride + 1] = 0; data[54 + stride + 2] = 0;
+    data[54 + stride + 3] = 255; data[54 + stride + 4] = 255; data[54 + stride + 5] = 255;
+    data[54 + stride + 6] = 255; data[54 + stride + 7] = 255; data[54 + stride + 8] = 255;
+
+    MemoryReadStream source(data, sizeof(data));
+    gfx::StaticFramebuffer<16, 12> fb;
+    auto canvas = fb.makeCanvas();
+    canvas.clear(false);  // A smaller wallpaper must cover the previous screen.
+    TEST_ASSERT_TRUE(gfx::renderBmpWallpaper(canvas, source, canvas.bounds()).ok());
+    TEST_ASSERT_TRUE(canvas.getPixel(6, 5));
+    TEST_ASSERT_TRUE(canvas.getPixel(8, 6));
+    TEST_ASSERT_FALSE(canvas.getPixel(7, 5));
+    TEST_ASSERT_FALSE(canvas.getPixel(7, 6));
+    TEST_ASSERT_FALSE(canvas.getPixel(0, 0));
+
+    ShortReadMemoryStream shortSource(data, sizeof(data));
+    shortSource.shortReadOnceAt(54u);
+    canvas.clear(false);
+    TEST_ASSERT_FALSE(gfx::renderBmpWallpaper(canvas, shortSource, canvas.bounds()).ok());
+    TEST_ASSERT_TRUE(canvas.getPixel(6, 5));
+    TEST_ASSERT_TRUE(canvas.getPixel(0, 0));
+}
+
+void test_jpeg_preview_incremental_blocks_and_bounds() {
+    MemoryReadStream source(kJpegSample, kJpegSampleSize);
+    gfx::JpegPreview preview;
+    gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    canvas.clear(true);
+    const core::Rect area{0, 16, 296, 112};
+    TEST_ASSERT_TRUE(preview.begin(source, area).ok());
+
+    core::TaskProgress progress{};
+    TEST_ASSERT_TRUE(preview.step({0u, 0u}, progress).ok());
+    TEST_ASSERT_EQUAL_UINT32(0, progress.done);
+    TEST_ASSERT_EQUAL_UINT32(13 * 7, progress.total);
+    for (uint32_t i = 1; i <= 91; ++i) {
+        TEST_ASSERT_FALSE(preview.ready());
+        TEST_ASSERT_FALSE(preview.isDone());
+        TEST_ASSERT_TRUE(preview.step({4096u, 0u}, progress).ok());
+        TEST_ASSERT_EQUAL_UINT32(i, progress.done);
+        if (i == 90) {
+            preview.draw(canvas, area);
+            for (size_t j = 0; j < canvas.bufferBytes(); ++j)
+                TEST_ASSERT_EQUAL_HEX8(0xff, canvas.data()[j]);
+        }
+    }
+    TEST_ASSERT_TRUE(preview.ready());
+    TEST_ASSERT_TRUE(preview.isDone());
+    TEST_ASSERT_EQUAL_UINT32(progress.total, progress.done);
+    preview.draw(canvas, area);
+    const core::Rect target{48, 22, 200, 100};
+    unsigned ink = 0u;
+    for (int y = 0; y < 128; ++y) {
+        for (int x = 0; x < 296; ++x) {
+            if (!canvas.getPixel(x, y)) continue;
+            TEST_ASSERT_TRUE(x >= target.x && x < target.right() && y >= target.y && y < target.bottom());
+            ++ink;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_UINT(6000u, ink);
+    TEST_ASSERT_LESS_THAN_UINT(14000u, ink);
+    TEST_ASSERT_TRUE(canvas.getPixel(48, 22));
+    TEST_ASSERT_FALSE(canvas.getPixel(247, 121));
+    preview.cancel();
+    TEST_ASSERT_FALSE(preview.ready());
+}
+
+void test_jpeg_preview_rejects_truncated_and_progressive_inputs() {
+    const core::Rect area{0, 0, 296, 112};
+    MemoryReadStream truncated(kJpegSample, 16u);
+    gfx::JpegPreview preview;
+    TEST_ASSERT_FALSE(preview.begin(truncated, area).ok());
+    TEST_ASSERT_TRUE(preview.failed());
+
+    // A progressive SOF2 frame marker must be rejected as unsupported.
+    uint8_t header[256];
+    std::memcpy(header, kJpegSample, sizeof(header));
+    size_t sof = 1;
+    while (sof < sizeof(header) && (header[sof - 1] != 0xff || header[sof] != 0xc0)) ++sof;
+    TEST_ASSERT_TRUE(sof + 7 < sizeof(header));
+    header[sof] = 0xc2;
+    MemoryReadStream unsupported(header, sizeof(header));
+    TEST_ASSERT_TRUE(preview.begin(unsupported, area).code == core::ErrorCode::kUnsupported);
+    TEST_ASSERT_TRUE(preview.failed());
+    header[sof] = 0xc0;
+    header[sof + 2] = 3;  // truncated component table
+    TEST_ASSERT_TRUE(preview.begin(unsupported, area).code == core::ErrorCode::kCorrupted);
+
+    MemoryReadStream oversized(nullptr, gfx::JpegPreview::kMaxBytes + 1);
+    TEST_ASSERT_TRUE(preview.begin(oversized, area).code == core::ErrorCode::kUnsupported);
+    core::TaskProgress progress{};
+    for (size_t len : {kJpegSampleSize / 2, kJpegSampleSize - 1}) {
+        MemoryReadStream partial(kJpegSample, len);
+        TEST_ASSERT_TRUE(preview.begin(partial, area).ok());
+        core::Status result = core::Status::Ok();
+        for (unsigned i = 0; i < 91 && !preview.isDone(); ++i)
+            result = preview.step({1, 0}, progress);
+        TEST_ASSERT_FALSE(result.ok());
+        TEST_ASSERT_TRUE(preview.failed());
+        TEST_ASSERT_FALSE(preview.ready());
+        TEST_ASSERT_TRUE(preview.isDone());
+    }
+    ShortReadMemoryStream retry(kJpegSample, kJpegSampleSize);
+    retry.shortReadOnceAt(1024);
+    TEST_ASSERT_TRUE(preview.begin(retry, area).ok());
+    for (unsigned i = 0; i < 91 && !preview.isDone(); ++i) preview.step({1, 0}, progress);
+    TEST_ASSERT_TRUE(preview.failed());
+    TEST_ASSERT_TRUE(preview.begin(retry, area).ok());
+    for (unsigned i = 0; i < 91; ++i) TEST_ASSERT_TRUE(preview.step({1, 0}, progress).ok());
+    TEST_ASSERT_TRUE(preview.ready());
+    TEST_ASSERT_FALSE(preview.failed());
+}
+
+void test_jpeg_preview_bounds_metadata_and_mcu_count() {
+    static uint8_t input[kJpegSampleSize + 64 * 5];
+    const core::Rect area{0, 0, 296, 112};
+    gfx::JpegPreview preview;
+    // Each APP15 segment contains one byte, skipped via the cursor.
+    std::memcpy(input, kJpegSample, 2);
+    const uint8_t app15[] = {0xff, 0xef, 0, 3, 0};
+    for (unsigned i = 0; i < 64; ++i)
+        std::memcpy(input + 2 + i * sizeof(app15), app15, sizeof(app15));
+    std::memcpy(input + 2 + 64 * sizeof(app15), kJpegSample + 2, kJpegSampleSize - 2);
+    MemoryReadStream metadata(input, sizeof(input));
+    TEST_ASSERT_TRUE(preview.begin(metadata, area).code == core::ErrorCode::kUnsupported);
+    TEST_ASSERT_TRUE(preview.isDone());
+
+    std::memcpy(input, kJpegSample, kJpegSampleSize);
+    size_t sof = 1;
+    while (sof < kJpegSampleSize && (input[sof - 1] != 0xff || input[sof] != 0xc0)) ++sof;
+    TEST_ASSERT_TRUE(sof + 7 < kJpegSampleSize);
+    // A 4096x4096 4:2:0 header declares exactly 256x256 MCUs.
+    input[sof + 4] = input[sof + 6] = 0x10;
+    input[sof + 5] = input[sof + 7] = 0;
+    MemoryReadStream large(input, kJpegSampleSize);
+    TEST_ASSERT_TRUE(preview.begin(large, area).ok());
+    core::TaskProgress progress{};
+    TEST_ASSERT_TRUE(preview.step({0, 0}, progress).ok());
+    TEST_ASSERT_EQUAL_UINT32(gfx::JpegPreview::kMaxMcus, progress.total);
+    preview.cancel();
+    input[sof + 7] = 1;
+    TEST_ASSERT_TRUE(preview.begin(large, area).code == core::ErrorCode::kUnsupported);
+    TEST_ASSERT_TRUE(preview.isDone());
+    TEST_ASSERT_FALSE(preview.ready());
+}
 
 void test_canvas_dual_viewports_and_clipping() {
     // 2.9" viewport (296x128)
@@ -255,6 +550,77 @@ void test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph() {
     TEST_ASSERT_EQUAL_UINT8(0x80u, glyph.bitmap[1]);
 }
 
+void test_scaled_clock_glyphs_use_the_same_grid_under_clipping() {
+    using Size = gfx::DisplayNumeralSize;
+    gfx::StaticFramebuffer<160, 48> source;
+    gfx::StaticFramebuffer<320, 96> scaled;
+    auto base = source.makeCanvas();
+    auto canvas = scaled.makeCanvas();
+    base.clear();
+    const int width = gfx::drawDisplayNumerals(base, 0, 0, "08:25", Size::kLarge);
+    TEST_ASSERT_EQUAL_INT(158, width);
+    canvas.clear();
+    for (int x = 0; x < 320; x += 13) {
+        canvas.setClip({static_cast<int16_t>(x), 0, 13, 96});
+        TEST_ASSERT_EQUAL_INT(width * 2, gfx::drawDisplayNumerals(canvas, 2, 3, "08:25", Size::kLarge200));
+    }
+    canvas.resetClip();
+    for (int y = 0; y < 88; ++y) {
+        for (int x = 0; x < 2 * width; ++x) {
+            TEST_ASSERT_EQUAL(base.getPixel(x / 2, y / 2), canvas.getPixel(x + 2, y + 3));
+        }
+    }
+    canvas.clear();
+    canvas.setClip({11, 7, 33, 39});
+    const auto drawn = gfx::drawDisplayNumerals(canvas, 0, 0, "08:25", Size::kLarge150);
+    TEST_ASSERT_EQUAL_UINT16(gfx::measureDisplayNumerals("08:25", Size::kLarge150), drawn);
+    for (int y = 0; y < 66; ++y) {
+        for (int x = 0; x < 52; ++x) {
+            const bool ink = x >= 11 && x < 44 && y >= 7 && y < 46 && base.getPixel(x * 35 / 52, y * 44 / 66);
+            TEST_ASSERT_EQUAL(ink, canvas.getPixel(x, y));
+        }
+    }
+}
+
+void test_scaled_temperatures_keep_sign_and_decimal_under_clipping() {
+    using Size = gfx::DisplayNumeralSize;
+    gfx::StaticFramebuffer<80, 24> source;
+    gfx::StaticFramebuffer<160, 48> scaled;
+    auto base = source.makeCanvas();
+    auto canvas = scaled.makeCanvas();
+    base.clear();
+    TEST_ASSERT_EQUAL_INT(71, gfx::drawDisplayNumerals(base, 0, 0, "-60.5", Size::kMedium));
+    for (auto size : {Size::kMedium150, Size::kMedium200}) {
+        const bool twice = size == Size::kMedium200;
+        const int height = twice ? 40 : 30;
+        const int width = twice ? 142 : 106;
+        TEST_ASSERT_EQUAL_INT(height, gfx::displayNumeralsHeight(size));
+        TEST_ASSERT_EQUAL_INT(width, gfx::measureDisplayNumerals("-60.5", size));
+        canvas.resetClip();
+        canvas.clear();
+        for (int16_t x = 0; x < width; x += 7) {
+            canvas.setClip({x, 0, 7, 48});
+            TEST_ASSERT_EQUAL_INT(width, gfx::drawDisplayNumerals(canvas, 0, 0, "-60.5", size));
+        }
+        canvas.resetClip();
+        if (twice) {
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    TEST_ASSERT_EQUAL(base.getPixel(x / 2, y / 2), canvas.getPixel(x, y));
+                }
+            }
+        } else {
+            // The 13 px minus advances 19 px. The decimal starts after two 24 px digits.
+            for (int y = 0; y < 7; ++y) {
+                for (int x = 0; x < 12; ++x) {
+                    TEST_ASSERT_EQUAL(base.getPixel(45 + x * 8 / 12, 15 + y * 5 / 7),
+                                      canvas.getPixel(67 + x, 22 + y));
+                }
+            }
+        }
+    }
+}
+
 void test_lucide_icons_and_qr_and_utf8() {
     static gfx::StaticFramebuffer<296, 128> fb;
     gfx::Canvas canvas = fb.makeCanvas();
@@ -342,9 +708,18 @@ void test_draw_text_ellipsis_keep_ext() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_canvas_dual_viewports_and_clipping);
+    RUN_TEST(test_bmp_padded_rows_palette_bitfields_and_orientation);
+    RUN_TEST(test_bmp_invalid_headers_short_row_and_retry);
+    RUN_TEST(test_bmp_large_image_is_bounded_and_clipped);
+    RUN_TEST(test_bmp_wallpaper_streams_centered_rows_and_rejects_short_reads);
+    RUN_TEST(test_jpeg_preview_incremental_blocks_and_bounds);
+    RUN_TEST(test_jpeg_preview_rejects_truncated_and_progressive_inputs);
+    RUN_TEST(test_jpeg_preview_bounds_metadata_and_mcu_count);
     RUN_TEST(test_stream_rfnt_and_font_renderer_fallback);
     RUN_TEST(test_stream_rfnt_punct_probe_near_table_tail);
     RUN_TEST(test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph);
+    RUN_TEST(test_scaled_clock_glyphs_use_the_same_grid_under_clipping);
+    RUN_TEST(test_scaled_temperatures_keep_sign_and_decimal_under_clipping);
     RUN_TEST(test_lucide_icons_and_qr_and_utf8);
     RUN_TEST(test_draw_text_ellipsis_keep_ext);
     return UNITY_END();

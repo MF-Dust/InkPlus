@@ -453,6 +453,17 @@ void test_config_patch_validates_types_access_and_ranges() {
     // Empty patch is valid
     TEST_ASSERT_TRUE(applyConfigPatchJson("{}", scratch));
 
+    // Changing SSID without a password reuses only the target's saved entry.
+    // An explicit empty password requests an open network.
+    bool supplied = true;
+    TEST_ASSERT_TRUE(applyConfigPatchJson(R"({"wifiSsid":"Other"})", scratch, &supplied));
+    TEST_ASSERT_FALSE(supplied);
+    TEST_ASSERT_TRUE(applyConfigPatchJson(R"({"wifiPassword":""})", scratch, &supplied));
+    TEST_ASSERT_TRUE(supplied);
+    TEST_ASSERT_EQUAL_STRING("", scratch.wifiPassword);
+    TEST_ASSERT_TRUE(applyConfigPatchJson("{}", scratch, &supplied));
+    TEST_ASSERT_FALSE(supplied);
+
     // Reject internal fields, unknown keys, wrong types, out-of-range values
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"lastBookPath\":\"/books/x.txt\"}", scratch));
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"lastBookOffset\":12}", scratch));

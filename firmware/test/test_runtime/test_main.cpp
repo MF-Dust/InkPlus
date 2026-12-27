@@ -295,17 +295,30 @@ void test_runtime_screen_stack_work_arena_and_idle_sleep() {
     TEST_ASSERT_EQUAL_UINT32(1u, reader.suspendCount);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(runtime::ArenaMode::kTransfer),
                             static_cast<uint8_t>(rt.arena().mode()));
+    // TransferMode stays up even after the configured Reader idle timeout.
+    constexpr uint32_t transferIdleAt = 1200u + 600001u;
+    rt.tick(transferIdleAt);
+    TEST_ASSERT_FALSE(rt.sleepRequested());
+    TEST_ASSERT_TRUE(rt.state().transferActive);
 
     // Home shortcut while in TransferMode exits transfer back to Launcher
-    rt.dispatchEvent(core::Event::makeAction(core::Action::kHome, 2000u));
+    const uint32_t homeAt = transferIdleAt + 1000u;
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kHome, homeAt));
     TEST_ASSERT_EQUAL_PTR(&launcher, rt.topScreen());
     TEST_ASSERT_FALSE(rt.state().transferActive);
     TEST_ASSERT_EQUAL_UINT32(1u, transfer.exitCount);
     TEST_ASSERT_EQUAL_UINT32(1u, reader.exitCount);
     TEST_ASSERT_EQUAL_UINT32(1u, launcher.resumeCount);
 
-    // Idle timeout on Launcher (menu policy caps 10 min -> 3 min = 180,000 ms)
-    rt.tick(2000u + 180000u);
+    // A button press just below the Launcher deadline starts a new 3-minute window.
+    constexpr uint32_t menuTimeoutMs = 180000u;
+    const uint32_t pressedAt = homeAt + menuTimeoutMs - 1u;
+    rt.tick(pressedAt);
+    TEST_ASSERT_FALSE(rt.sleepRequested());
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, pressedAt));
+    rt.tick(pressedAt + menuTimeoutMs - 1u);
+    TEST_ASSERT_FALSE(rt.sleepRequested());
+    rt.tick(pressedAt + menuTimeoutMs);
     TEST_ASSERT_TRUE(rt.sleepRequested());
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::SleepReason::kIdleTimeout),
                             static_cast<uint8_t>(rt.requestedSleepReason()));
