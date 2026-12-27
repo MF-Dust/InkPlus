@@ -41,7 +41,7 @@ struct WeatherForecastDay {
 };
 
 struct WeatherSnapshot {
-    static constexpr uint16_t kVersion = 3;
+    static constexpr uint16_t kVersion = 4;
     static constexpr int16_t kTempUnset = -32768;
     static constexpr uint8_t kMetricUnknown = 0xFF;
 
@@ -54,7 +54,7 @@ struct WeatherSnapshot {
     int16_t tempTenths = 0;
     int16_t minTenths = 0;
     int16_t maxTenths = 0;
-    uint32_t updatedUtcSec = 0;  // telemetry::DateTime::seconds()
+    uint64_t updatedUtcSec = 0;  // Unix UTC seconds since 1970-01-01 (0 = unknown)
     char city[24]{};
     char condition[20]{};
     WeatherForecastDay days[3]{};
@@ -86,9 +86,9 @@ struct WeatherSnapshot {
     bool hasData() const {
         return tempTenths != kTempUnset && (condition[0] != '\0' || condCode != 0u);
     }
-    bool isStale(uint32_t nowUtcSec, uint32_t maxAgeSec = 21600u) const {
-        if (!hasData() || updatedUtcSec == 0 || nowUtcSec < updatedUtcSec) return false;
-        return (nowUtcSec - updatedUtcSec) >= maxAgeSec;
+    bool isStale(uint64_t nowUtcSec, uint32_t maxAgeSec = 21600u) const {
+        if (!hasData() || updatedUtcSec == 0u || nowUtcSec < updatedUtcSec) return false;
+        return (nowUtcSec - updatedUtcSec) >= static_cast<uint64_t>(maxAgeSec);
     }
 };
 #pragma pack(pop)

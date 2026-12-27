@@ -84,7 +84,7 @@ private:
 
     void publishWorkspace();
 
-    void beginJson(uint16_t status);
+    void beginJson(uint16_t status, JsonWriter& w);
     static bool sink(void* ctx, const char* data, size_t len);
     void endJson(JsonWriter& w);
     void sendErrorRaw(const char* code, uint16_t status, uint32_t retryAfterMs = 0u);

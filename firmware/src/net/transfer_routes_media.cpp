@@ -47,9 +47,8 @@ void TransferServer::handleFontsList() {
             }
         }
     }
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelFontsListResponseActivePath));
     w.str(rt_.config().readingFontPath);
@@ -248,9 +247,8 @@ void TransferServer::handleWeatherGet() {
                                       : (st.indoorHumiPct > 100.0f
                                              ? 100u
                                              : static_cast<uint8_t>(st.indoorHumiPct + 0.5f));
-    beginJson(200u);
     JsonWriter w;
-    w.begin(sink, this);
+    beginJson(200u, w);
     (void)services::writeWeatherStatusJson(st.weather, stale, indoorSupported, st.indoorValid,
                                            indoorTempTenths, indoorHumiPct, st.indoorRange,
                                            st.weatherSync, w);
@@ -301,9 +299,8 @@ void TransferServer::handleMemoGet() {
         sendError(api::kErrNotFound, api::kErrNotFoundStatus);
         return;
     }
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     (void)services::writeMemoSlipJson(slip, w);
     endJson(w);
 }

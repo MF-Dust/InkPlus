@@ -15,6 +15,7 @@
 #include <time.h>
 #endif
 
+#include "api_codecs.h"
 #include "app_runtime.h"
 #include "fhs_paths.h"
 #include "net/transfer_server.h"
@@ -60,7 +61,6 @@ namespace {
 constexpr uint32_t kWifiConnectTimeoutMs = 15000u;
 constexpr uint32_t kHttpStepTimeoutMs = 10000u;
 constexpr uint32_t kSntpIntervalMs = 86400000u;  // 24 hours
-constexpr uint32_t kUnixEpoch2020 = 1577836800u;
 constexpr size_t kMaxHttpBodyBytes = 2048u;
 
 enum class Phase : uint8_t {
@@ -117,9 +117,8 @@ void releaseSession(bool turnOffWifi) {
 
 void pollOpportunisticSntp(runtime::AppRuntime& rt, uint32_t nowMs) {
     if (!gSync.session || !gSync.session->sntpStarted) return;
-    const time_t nowEpoch = ::time(nullptr);
-    if (nowEpoch >= static_cast<time_t>(kUnixEpoch2020)) {
-        const uint32_t utcSec = static_cast<uint32_t>(nowEpoch - static_cast<time_t>(kUnixEpoch2020));
+    uint64_t utcSec = 0u;
+    if (services::runtimeUtcSeconds(static_cast<int64_t>(::time(nullptr)), utcSec)) {
         if (rt.syncUtcSeconds(utcSec)) {
             rt.mutableState().timeValid = true;
             rt.mutableState().utcSeconds = utcSec;
@@ -136,15 +135,8 @@ void startOpportunisticSntp(const runtime::AppRuntime& rt) {
     const bool needSntp = !rt.state().timeValid || gSync.lastSntpMs == 0u ||
                           (rt.state().nowMs - gSync.lastSntpMs) >= kSntpIntervalMs;
     if (!needSntp) return;
-    const char* server = cfg.ntpServer[0] ? cfg.ntpServer : nullptr;
-    if (server) {
-        ::configTime(0, 0, server);
-    } else {
-        char srv1[16];
-        INKSLIP_PGM_STRNCPY(srv1, INKSLIP_PSTR("pool.ntp.org"), sizeof(srv1) - 1u);
-        srv1[sizeof(srv1) - 1u] = '\0';
-        ::configTime(0, 0, srv1);
-    }
+    // Both server strings outlive SNTP DNS resolution (lwIP stores the pointer without copying).
+    ::configTime(0, 0, cfg.ntpServer[0] ? cfg.ntpServer : "pool.ntp.org");
     gSync.session->sntpStarted = true;
 }
 
@@ -171,7 +163,7 @@ void finishSuccess(runtime::AppRuntime& rt, uint32_t nowMs) {
     }
     pollOpportunisticSntp(rt, nowMs);
     const bool manual = gSync.session->manual;
-    const uint32_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0u;
+    const uint64_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0ULL;
     if (!services::finalizeSyncedWeather(gSync.session->staged, utcSec)) {
         finishFailure(rt, services::WeatherSyncError::kParseFailed, nowMs);
         return;
@@ -341,7 +333,7 @@ bool parseCompletedStep(runtime::AppRuntime& rt, uint32_t nowMs) {
         ok = (s->step == 0u) ? services::parseAmapLive(s->body, s->staged)
                              : services::parseAmapForecast(s->body, s->staged);
     } else if (provider == services::WeatherProvider::kCustomHttp) {
-        const uint32_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0u;
+        const uint64_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0ULL;
         ok = services::parseCustomHttpWeather(s->body, utcSec, s->staged);
     }
     if (!ok) {

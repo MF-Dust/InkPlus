@@ -27,7 +27,7 @@ struct RuntimeHooks {
     void (*onExitTransfer)(void* userData) = nullptr;
     uint32_t (*microsNow)() = nullptr;
     void (*onReboot)(void* userData) = nullptr;
-    bool (*onSyncUtcSeconds)(void* userData, uint32_t utcSeconds) = nullptr;
+    bool (*onSyncUtcSeconds)(void* userData, uint64_t utcSeconds) = nullptr;
     bool (*onScreenSnapshot)(void* userData, const uint8_t*& data, size_t& bytes,
                              uint16_t& width, uint16_t& height) = nullptr;
     void (*onConfigChanged)(void* userData) = nullptr;
@@ -110,7 +110,7 @@ public:
         }
     }
     bool loadedConfig() const { return loadedConfig_; }
-    bool syncUtcSeconds(uint32_t utcSeconds);
+    bool syncUtcSeconds(uint64_t utcSeconds);
     void recordIndoorReading(bool ok, float tempC, float humiPct);
     void requestWeatherSync(bool manual);
     void notifyWeatherUpdated();

@@ -152,10 +152,11 @@ void TransferServer::publishWorkspace() {
     rt_.compositor().invalidate(rt_.compositor().contentRect());
 }
 
-void TransferServer::beginJson(uint16_t status) {
+void TransferServer::beginJson(uint16_t status, JsonWriter& w) {
     server_.sendHeader(String(F("Cache-Control")), api::kHeaderCacheControl);
     server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server_.send(status, String(F("application/json")), String());
+    w.begin(sink, &server_);
 }
 
 bool TransferServer::sink(void* ctx, const char* data, size_t len) {
@@ -169,9 +170,8 @@ void TransferServer::endJson(JsonWriter& w) {
 }
 
 void TransferServer::sendErrorRaw(const char* code, uint16_t status, uint32_t retryAfterMs) {
-    beginJson(status);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(status, w);
     w.objectStart();
     w.key(PGM_C(api::kModelErrorBodyError));
     w.str(code);
@@ -286,9 +286,8 @@ void TransferServer::handleAuth() {
     char token[services::AuthService::kTokenBufBytes];
     switch (auth_.authenticate(pin, now, token)) {
         case services::AuthService::Result::kOk: {
-            beginJson(200);
             JsonWriter w;
-            w.begin(sink, &server_);
+            beginJson(200, w);
             w.objectStart();
             w.key(PGM_C(api::kModelAuthResponseToken));
             w.str(token);
@@ -347,8 +346,8 @@ void TransferServer::pollTimeSync(uint32_t nowMs) {
 #endif
     if (!ready && nowMs - syncStart_ < 20000u) return;
     stopTimeSync();
-    uint32_t utc;
-    const bool ok = ready && services::runtimeUtcSeconds(time(nullptr), utc) && rt_.syncUtcSeconds(utc);
+    uint64_t utc = 0u;
+    const bool ok = ready && services::runtimeUtcSeconds(static_cast<int64_t>(time(nullptr)), utc) && rt_.syncUtcSeconds(utc);
     using namespace services::i18n;
     rt_.compositor().showToast(tr(langFromConfig(cfg.locale),
                                   ok ? StrId::kSettingsSynced : StrId::kSettingsSyncFailed),
@@ -356,9 +355,8 @@ void TransferServer::pollTimeSync(uint32_t nowMs) {
 }
 
 void TransferServer::sendOk() {
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelOkResponseOk));
     w.boolean(true);

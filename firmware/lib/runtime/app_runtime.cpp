@@ -10,7 +10,7 @@
 
 namespace runtime {
 
-bool AppRuntime::syncUtcSeconds(uint32_t utcSeconds) {
+bool AppRuntime::syncUtcSeconds(uint64_t utcSeconds) {
     if (!hooks_.onSyncUtcSeconds) return false;
     return hooks_.onSyncUtcSeconds(hooks_.userData, utcSeconds);
 }

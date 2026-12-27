@@ -564,9 +564,10 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             case kDlgMinute: {
                 editUtc_.minute = v;
                 editUtc_.second = 0;
+                const uint64_t utcSec = services::localToUtcSeconds(ctx.config, editUtc_);
                 auto command = core::Command::simple(core::CommandType::kSetUtc);
-                if (editUtc_.valid()) command.utcSeconds = editUtc_.seconds();
-                if (!editUtc_.valid() || !ctx.commands.push(command)) {
+                command.utcSeconds = utcSec;
+                if (utcSec == 0ULL || !ctx.commands.push(command)) {
                     ctx.compositor.showToast(tr(lang, StrId::kSettingsSyncFailed), ctx.state.nowMs);
                 }
                 break;
@@ -881,11 +882,14 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 case SettingId::kWeatherStatus:
                     ctx.commands.push(core::Command::simple(core::CommandType::kSyncWeather));
                     break;
-                case SettingId::kManualTime:
-                    editUtc_ = ctx.state.timeValid ? telemetry::DateTime::fromSeconds(ctx.state.utcSeconds)
-                                                    : telemetry::DateTime{2026, 1, 1};
+                case SettingId::kManualTime: {
+                    const telemetry::DateTime local =
+                        ctx.state.timeValid ? services::localTime(ctx.config, ctx.state.utcSeconds)
+                                            : telemetry::DateTime{2026, 1, 1};
+                    editUtc_ = local.valid() ? local : telemetry::DateTime{2026, 1, 1};
                     stepper(kDlgYear, StrId::kSettingsYear, editUtc_.year, 2020, 2099);
                     break;
+                }
                 case SettingId::kTurnCustom:
                     stepper(kDlgTurnCustom, StrId::kSettingsTurnCustom,
                             ctx.config.autoTurnIntervalSeconds ? ctx.config.autoTurnIntervalSeconds : 15, 10, 120, 5, "s");

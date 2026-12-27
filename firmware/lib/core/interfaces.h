@@ -141,7 +141,7 @@ public:
 class IClock {
 public:
     virtual ~IClock() = default;
-    virtual uint32_t nowUtcSeconds() const = 0;
+    virtual uint64_t nowUtcSeconds() const = 0;
     virtual uint32_t uptimeMs() const = 0;
     virtual bool isTimeValid() const = 0;
     virtual bool isRtcBacked() const = 0;

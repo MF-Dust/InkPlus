@@ -39,7 +39,7 @@ struct Command {
     uint16_t arg16;
     union {
         char text[kTextCap];
-        uint32_t utcSeconds;
+        uint64_t utcSeconds;
     };
 
     static Command simple(CommandType t) {

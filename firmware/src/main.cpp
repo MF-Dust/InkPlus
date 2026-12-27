@@ -479,7 +479,7 @@ void handleExitTransfer(void*) {
     gTransferStopPending = true;
 }
 
-bool syncUtcSeconds(void*, uint32_t utcSeconds) {
+bool syncUtcSeconds(void*, uint64_t utcSeconds) {
     const telemetry::DateTime utc = telemetry::DateTime::fromSeconds(utcSeconds);
     if (!utc.valid()) return false;
     const bool rtcOk = gSensors.writeRtcUtc(utc);

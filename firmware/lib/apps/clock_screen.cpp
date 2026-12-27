@@ -87,7 +87,7 @@ void ClockScreen::onEnter(runtime::ScreenContext& ctx) {
     state_ = &ctx.state;
     config_ = &ctx.config;
     validTime_ = ctx.state.timeValid;
-    lastCleanMinute_ = lastMinute_ = ctx.state.utcSeconds / 60u;
+    lastCleanMinute_ = lastMinute_ = static_cast<uint32_t>(ctx.state.utcSeconds / 60ULL);
     lastIndoorGen_ = ctx.state.indoorSampleGen;
     lastWeatherGen_ = ctx.state.weatherGen;
     refreshHeaderTitle();
@@ -97,13 +97,14 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     state_ = &ctx.state;
     config_ = &ctx.config;
     if (ev.type == core::EventType::kTick) {
-        const uint32_t minute = ctx.state.utcSeconds / 60u;
+        const uint32_t minute = static_cast<uint32_t>(ctx.state.utcSeconds / 60ULL);
         if (minute != lastMinute_ || validTime_ != ctx.state.timeValid) {
             validTime_ = ctx.state.timeValid;
             lastMinute_ = minute;
             lastIndoorGen_ = ctx.state.indoorSampleGen;
             lastWeatherGen_ = ctx.state.weatherGen;
-            const bool clean = minute - lastCleanMinute_ >= ctx.config.clockFullCleanMinutes;
+            const bool clean = minute < lastCleanMinute_ ||
+                               (minute - lastCleanMinute_) >= ctx.config.clockFullCleanMinutes;
             if (clean) lastCleanMinute_ = minute;
             refreshHeaderTitle();
             ctx.compositor.invalidateFull(clean);
@@ -138,11 +139,16 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     const int16_t splitX = minimal ? viewport.w : static_cast<int16_t>((viewport.w * 56) / 100);
 
     char timeStr[9] = "--:--";
-    int16_t offset = config_ ? config_->utcOffsetMinutes : 0;
-    if (state_ && state_->timeValid && config_) {
-        services::formatTime(*config_, state_->utcSeconds, timeStr);
-        timeStr[5] = '\0'; // AM/PM is drawn using the small font below the digits.
-        offset = services::displayOffset(*config_, telemetry::DateTime::fromSeconds(state_->utcSeconds));
+    int16_t offset = 0;
+    if (config_) {
+        const telemetry::DateTime utc =
+            (state_ && state_->timeValid) ? telemetry::DateTime::fromSeconds(state_->utcSeconds)
+                                          : telemetry::DateTime{};
+        offset = services::displayOffset(*config_, utc);
+        if (state_ && state_->timeValid) {
+            services::formatTime(*config_, state_->utcSeconds, timeStr);
+            timeStr[5] = '\0'; // AM/PM is drawn using the small font below the digits.
+        }
     }
 
     // Left hero clock zone: centered 44px numerals + dotted rule + UTC & Weather switch hint

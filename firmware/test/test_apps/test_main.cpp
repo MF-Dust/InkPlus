@@ -838,14 +838,26 @@ void test_clock_regions_manual_sync_and_refresh() {
     checkTime({2026, 3, 29, 1, 0}, "03:00");
     checkTime({2026, 10, 25, 0, 59}, "02:59");
     checkTime({2026, 10, 25, 1, 0}, "02:00");
+    // localToUtcSeconds reverses displayOffset for fixed, Shanghai, and Berlin DST.
+    const DateTime berlinSummer{2026, 7, 1, 14, 0, 0};
+    const DateTime berlinSummerUtc{2026, 7, 1, 12, 0, 0};
+    TEST_ASSERT_TRUE(services::localToUtcSeconds(cfg, berlinSummer) == berlinSummerUtc.seconds());
+    const DateTime berlinWinter{2026, 1, 15, 14, 0, 0};
+    const DateTime berlinWinterUtc{2026, 1, 15, 13, 0, 0};
+    TEST_ASSERT_TRUE(services::localToUtcSeconds(cfg, berlinWinter) == berlinWinterUtc.seconds());
+    cfg.timeRegion = static_cast<uint8_t>(services::TimeRegion::kShanghai);
+    cfg.utcOffsetMinutes = 0;
+    const DateTime shanghaiLocal{2026, 12, 28, 1, 0, 0};
+    const DateTime shanghaiUtc{2026, 12, 27, 17, 0, 0};
+    TEST_ASSERT_TRUE(services::localToUtcSeconds(cfg, shanghaiLocal) == shanghaiUtc.seconds());
 
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
-    struct Probe { unsigned calls = 0; uint32_t utc = 0; bool ready = true; } probe;
+    struct Probe { unsigned calls = 0; uint64_t utc = 0; bool ready = true; } probe;
     runtime::RuntimeHooks hooks{};
     hooks.userData = &probe;
-    hooks.onSyncUtcSeconds = [](void* ptr, uint32_t seconds) {
+    hooks.onSyncUtcSeconds = [](void* ptr, uint64_t seconds) {
         auto& p = *static_cast<Probe*>(ptr);
         ++p.calls;
         p.utc = seconds;
@@ -876,8 +888,8 @@ void test_clock_regions_manual_sync_and_refresh() {
     for (int i = 0; i < 4; ++i) act(A::kConfirm);
     TEST_ASSERT_EQUAL_UINT(1, probe.calls);
     const auto expected = DateTime{2024, 2, 29, 10, 20, 0}.seconds();
-    TEST_ASSERT_EQUAL_UINT32(expected, probe.utc);
-    TEST_ASSERT_EQUAL_UINT32(expected, state.utcSeconds);
+    TEST_ASSERT_TRUE(expected == probe.utc);
+    TEST_ASSERT_TRUE(expected == state.utcSeconds);
     probe.ready = false;
     for (int i = 0; i < 6; ++i) act(A::kConfirm);
     TEST_ASSERT_EQUAL_UINT(2, probe.calls);
