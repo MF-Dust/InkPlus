@@ -1,10 +1,13 @@
 #include "partition_table.h"
+#include "progmem.h"
 
 #include <cstring>
 
 namespace vfs {
 
 namespace {
+
+#include "gb2312_table_data.inc"
 
 constexpr uint16_t u16le(const uint8_t* p) {
     return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8u);
@@ -103,7 +106,9 @@ bool isNoNameLabel(const uint8_t* raw, size_t len) {
     return true;
 }
 
-bool isValidPrintableUtf8(const uint8_t* raw, size_t len) {
+bool inspectPrintableUtf8(const uint8_t* raw, size_t len, bool& hasNonAscii, bool& has3Plus) {
+    hasNonAscii = false;
+    has3Plus = false;
     size_t i = 0u;
     while (i < len) {
         const uint8_t b0 = raw[i];
@@ -115,6 +120,7 @@ bool isValidPrintableUtf8(const uint8_t* raw, size_t len) {
             const uint8_t b1 = raw[i + 1u];
             if ((b1 & 0xC0u) != 0x80u) return false;
             if (b0 == 0xC2u && b1 < 0xA0u) return false;  // C1 control characters
+            hasNonAscii = true;
             i += 2u;
         } else if (b0 >= 0xE0u && b0 <= 0xEFu) {
             if (i + 2u >= len) return false;
@@ -123,6 +129,8 @@ bool isValidPrintableUtf8(const uint8_t* raw, size_t len) {
             if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u) return false;
             if (b0 == 0xE0u && b1 < 0xA0u) return false;   // overlong
             if (b0 == 0xEDu && b1 >= 0xA0u) return false;  // UTF-16 surrogates
+            hasNonAscii = true;
+            has3Plus = true;
             i += 3u;
         } else if (b0 >= 0xF0u && b0 <= 0xF4u) {
             if (i + 3u >= len) return false;
@@ -134,6 +142,8 @@ bool isValidPrintableUtf8(const uint8_t* raw, size_t len) {
             }
             if (b0 == 0xF0u && b1 < 0x90u) return false;   // overlong
             if (b0 == 0xF4u && b1 >= 0x90u) return false;  // > U+10FFFF
+            hasNonAscii = true;
+            has3Plus = true;
             i += 4u;
         } else {
             return false;
@@ -142,17 +152,98 @@ bool isValidPrintableUtf8(const uint8_t* raw, size_t len) {
     return true;
 }
 
-bool formatFatLabel11(const uint8_t* raw11, char* out, size_t cap, bool ignoreNoName) {
-    if (!raw11 || !out || cap < 2u) return false;
-    size_t n = 11u;
-    while (n > 0u && raw11[n - 1u] == ' ') --n;
-    if (n == 0u) return false;
-    if (!isValidPrintableUtf8(raw11, n)) return false;
-    if (ignoreNoName && isNoNameLabel(raw11, n)) return false;
-    if (n >= cap) return false;
-    std::memcpy(out, raw11, n);
-    out[n] = '\0';
+uint16_t lookupGb2312Unicode(uint8_t lead, uint8_t trail) {
+    if (trail < 0xA1u || trail > 0xFEu) return 0u;
+    uint16_t row = 0u;
+    if (lead >= 0xA1u && lead <= 0xA9u) {
+        row = static_cast<uint16_t>(lead - 0xA1u);
+    } else if (lead >= 0xB0u && lead <= 0xF7u) {
+        row = static_cast<uint16_t>(9u + (lead - 0xB0u));
+    } else {
+        return 0u;
+    }
+    const uint16_t idx = static_cast<uint16_t>(row * 94u + (trail - 0xA1u));
+    return INKSLIP_PGM_READ_U16(&kGb2312ToUnicode[idx]);
+}
+
+bool appendUtf8Bmp(uint16_t cp, char* out, size_t cap, size_t& pos) {
+    if (cp < 0x20u || cp == 0x7Fu || (cp >= 0x80u && cp <= 0x9Fu) ||
+        (cp >= 0xD800u && cp <= 0xDFFFu)) {
+        return false;
+    }
+    if (cp < 0x80u) {
+        if (pos + 1u >= cap) return false;
+        out[pos++] = static_cast<char>(cp);
+        return true;
+    }
+    if (cp < 0x800u) {
+        if (pos + 2u >= cap) return false;
+        out[pos++] = static_cast<char>(0xC0u | (cp >> 6u));
+        out[pos++] = static_cast<char>(0x80u | (cp & 0x3Fu));
+        return true;
+    }
+    if (pos + 3u >= cap) return false;
+    out[pos++] = static_cast<char>(0xE0u | (cp >> 12u));
+    out[pos++] = static_cast<char>(0x80u | ((cp >> 6u) & 0x3Fu));
+    out[pos++] = static_cast<char>(0x80u | (cp & 0x3Fu));
     return true;
+}
+
+bool decodeGb2312Label(const uint8_t* raw, size_t len, char* out, size_t cap) {
+    size_t pos = 0u;
+    size_t i = 0u;
+    while (i < len) {
+        const uint8_t b0 = raw[i];
+        if (b0 < 0x80u) {
+            if (b0 < 0x20u || b0 == 0x7Fu || pos + 1u >= cap) return false;
+            out[pos++] = static_cast<char>(b0);
+            ++i;
+        } else {
+            if (i + 1u >= len) return false;
+            const uint16_t cp = lookupGb2312Unicode(b0, raw[i + 1u]);
+            if (cp == 0u || !appendUtf8Bmp(cp, out, cap, pos)) return false;
+            i += 2u;
+        }
+    }
+    if (pos == 0u || pos >= cap) return false;
+    out[pos] = '\0';
+    return true;
+}
+
+bool formatFatLabel11(const uint8_t* raw11, char* out, size_t cap, bool ignoreNoName,
+                      bool isRootEntry) {
+    if (!raw11 || !out || cap < 2u) return false;
+    uint8_t buf[11];
+    std::memcpy(buf, raw11, 11u);
+    if (isRootEntry && buf[0] == 0x05u) {
+        buf[0] = 0xE5u;  // FAT 8.3 lead-byte escape for literal 0xE5
+    }
+    size_t n = 11u;
+    while (n > 0u && buf[n - 1u] == ' ') --n;
+    if (n == 0u) return false;
+    if (ignoreNoName && isNoNameLabel(buf, n)) return false;
+
+    bool hasNonAscii = false;
+    bool has3Plus = false;
+    const bool validUtf8 = inspectPrintableUtf8(buf, n, hasNonAscii, has3Plus);
+    if (validUtf8 && (!hasNonAscii || has3Plus)) {
+        if (n >= cap) return false;
+        std::memcpy(out, buf, n);
+        out[n] = '\0';
+        return true;
+    }
+    // Prefer GB2312/CP936 over 2-byte UTF-8 because Windows FAT OEM Chinese labels
+    // (e.g. "小说" D0 A1 CB B5, "学习" D1 A7 CF B0) collide with valid 2-byte UTF-8.
+    if (decodeGb2312Label(buf, n, out, cap)) {
+        return true;
+    }
+    if (validUtf8) {
+        if (n >= cap) return false;
+        std::memcpy(out, buf, n);
+        out[n] = '\0';
+        return true;
+    }
+    return false;
 }
 
 // Scans bounded root-directory entries for the 11-byte FAT volume label,
@@ -163,14 +254,14 @@ bool readFatVolumeLabel(const ISectorReader& reader, uint8_t* sector, const Part
     if (!labelOut || labelCap < 2u) return false;
     labelOut[0] = '\0';
 
-    char bpbFallback[12]{};
+    char bpbFallback[20]{};
     if (bpb.fs == PartitionFsKind::kFat32) {
         if (sector[66] == 0x29u) {
-            (void)formatFatLabel11(sector + 71, bpbFallback, sizeof(bpbFallback), true);
+            (void)formatFatLabel11(sector + 71, bpbFallback, sizeof(bpbFallback), true, false);
         }
     } else {
         if (sector[38] == 0x29u) {
-            (void)formatFatLabel11(sector + 43, bpbFallback, sizeof(bpbFallback), true);
+            (void)formatFatLabel11(sector + 43, bpbFallback, sizeof(bpbFallback), true, false);
         }
     }
 
@@ -199,7 +290,7 @@ bool readFatVolumeLabel(const ISectorReader& reader, uint8_t* sector, const Part
                     const uint8_t attr = e[11];
                     if ((attr & 0x0Fu) == 0x0Fu) continue;  // skip LFN entry
                     if ((attr & 0x18u) != 0x08u) continue;  // require VOLUME_ID, not DIRECTORY
-                    if (formatFatLabel11(e, labelOut, labelCap, false)) {
+                    if (formatFatLabel11(e, labelOut, labelCap, false, true)) {
                         foundInRoot = true;
                         break;
                     }
@@ -236,7 +327,7 @@ bool readFatVolumeLabel(const ISectorReader& reader, uint8_t* sector, const Part
                 const uint8_t attr = e[11];
                 if ((attr & 0x0Fu) == 0x0Fu) continue;  // skip LFN entry
                 if ((attr & 0x18u) != 0x08u) continue;  // require VOLUME_ID, not DIRECTORY
-                if (formatFatLabel11(e, labelOut, labelCap, false)) {
+                if (formatFatLabel11(e, labelOut, labelCap, false, true)) {
                     foundInRoot = true;
                     break;
                 }

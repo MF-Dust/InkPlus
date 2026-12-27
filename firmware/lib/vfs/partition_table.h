@@ -37,7 +37,7 @@ struct PartitionDescriptor {
     uint32_t sectorCount = 0;
     PartitionFsKind fs = PartitionFsKind::kUnknown;
     uint16_t fsInfoSector = 0;  // FAT32 BPB_FSInfo relative sector (0 if non-FAT32 or invalid)
-    char label[16]{};
+    char label[20]{};
 };
 
 // Four supported data partitions plus the first over-limit descriptor for UI/API reporting.

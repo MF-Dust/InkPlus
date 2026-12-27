@@ -61,7 +61,7 @@ const char* FilesScreen::barTitle() const {
                               services::i18n::tr(lang, services::i18n::StrId::kFilesSdPartitionFmt),
                               static_cast<unsigned>(num));
                 if (info.state == core::PartitionState::kMounted && info.label[0] != '\0') {
-                    INKSLIP_SNPRINTF_P(simpleTitle_, sizeof(simpleTitle_), INKSLIP_PSTR("%.20s - %.11s"), base, info.label);
+                    INKSLIP_SNPRINTF_P(simpleTitle_, sizeof(simpleTitle_), INKSLIP_PSTR("%s - %s"), base, info.label);
                 } else {
                     INKSLIP_SNPRINTF_P(simpleTitle_, sizeof(simpleTitle_), INKSLIP_PSTR("%s"), base);
                 }
@@ -272,7 +272,7 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
             if (parts[i].info.state == core::PartitionState::kMounted &&
                 parts[i].info.label[0] != '\0') {
                 std::snprintf(ws->entries[row].name, sizeof(ws->entries[row].name),
-                              "%s - %.11s", base, parts[i].info.label);
+                              "%s - %s", base, parts[i].info.label);
             } else {
                 std::snprintf(ws->entries[row].name, sizeof(ws->entries[row].name), "%s", base);
             }
@@ -732,7 +732,7 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     if (findSimplePartition(partNum, info) &&
                         info.state == core::PartitionState::kMounted &&
                         info.label[0] != '\0') {
-                        std::snprintf(capBuf, sizeof(capBuf), "%.11s", info.label);
+                        std::snprintf(capBuf, sizeof(capBuf), "%s", info.label);
                         return {e.name, capBuf, gfx::icons::kHardDrive16, false, true};
                     }
                     return {e.name, tr(lang, StrId::kFilesDirTag), gfx::icons::kHardDrive16, false, true};

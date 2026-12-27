@@ -1349,7 +1349,8 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     sd.parts[1].totalBytes = 2u * 1024u * 1024u;
     sd.parts[1].freeBytes = 512u * 1024u;
     std::snprintf(sd.parts[1].path, sizeof(sd.parts[1].path), "/mnt/mmcblk0p2");
-    std::snprintf(sd.parts[1].label, sizeof(sd.parts[1].label), "Books");
+    // 5-CJK + 1-ASCII UTF-8 label (16 bytes) verifies no 11-byte UTF-8 truncation.
+    std::snprintf(sd.parts[1].label, sizeof(sd.parts[1].label), "我的电子书1");
     sd.parts[2] = {};
     sd.parts[2].number = 3u;
     sd.parts[2].startLba = 1500u;
@@ -1421,9 +1422,12 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     TEST_ASSERT_EQUAL_STRING("文件", rt.topScreen()->barTitle());
 
     // First SD entry is partition 2 because its start LBA is lower.
+    ws = rt.arena().files();
+    TEST_ASSERT_NOT_NULL(ws);
+    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", ws->entries[1].name);
     act(core::Action::kNext);
     act(core::Action::kConfirm);
-    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - Books", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", rt.topScreen()->barTitle());
     ws = rt.arena().files();
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
     TEST_ASSERT_EQUAL_STRING("books", ws->entries[0].name);
@@ -1460,7 +1464,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     refList.setSelected(0u);
     const core::Rect row2 = refList.rowRect(2u);
     refList.render(expectedCanvas, font, row2, [](uint16_t idx) -> uikit::ListItemView {
-        if (idx == 2u) return {"mnt/mmcblk0p2", "Books", gfx::icons::kHardDrive16, false, true};
+        if (idx == 2u) return {"mnt/mmcblk0p2", "我的电子书1", gfx::icons::kHardDrive16, false, true};
         return {"", nullptr, nullptr, false, false};
     });
     for (int16_t y = row2.y; y < row2.bottom(); ++y) {

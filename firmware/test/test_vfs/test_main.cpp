@@ -416,21 +416,71 @@ void test_fat32_and_fat16_volume_labels() {
         TEST_ASSERT_EQUAL_STRING("", scan.parts[1].label);
     }
 
-    // 4. UTF-8 label accepted; invalid raw non-UTF-8 bytes rejected cleanly.
+    // 4. UTF-8 and Windows GBK/CP936 Chinese labels (including 2-byte UTF-8 collisions
+    //    like "小说"/"学习", max 5-CJK+1-ASCII 11-byte GBK, and 0x05 lead-byte escape);
+    //    invalid raw bytes are still rejected cleanly.
     {
         FakeSectorReader r;
         r.mbrEntry(0u, 0u, 0x0Cu, 2048u, 70000u);
         r.fat32Boot(2048u, "\xE4\xB9\xA6\xE5\xBA\x93");  // "书库" in UTF-8 (6 bytes)
+
         r.mbrEntry(0u, 1u, 0x0Cu, 75000u, 70000u);
         r.fat32Boot(75000u, nullptr);
-        uint8_t* badRoot = r.sector(75000u + 32u + 2u * 600u);
+        uint8_t* gbkRoot1 = r.sector(75000u + 32u + 2u * 600u);
+        std::memset(gbkRoot1, ' ', 11);
+        // "我的电子书1" in GBK (11 raw bytes -> 16 UTF-8 bytes)
+        const uint8_t gbkMax[11] = {0xCEu, 0xD2u, 0xB5u, 0xC4u, 0xB5u, 0xE7u,
+                                    0xD7u, 0xD3u, 0xCAu, 0xE9u, '1'};
+        std::memcpy(gbkRoot1, gbkMax, 11);
+        gbkRoot1[11] = 0x08u;
+
+        r.mbrEntry(0u, 2u, 0x0Cu, 150000u, 70000u);
+        r.fat32Boot(150000u, nullptr);
+        uint8_t* gbkRoot2 = r.sector(150000u + 32u + 2u * 600u);
+        std::memset(gbkRoot2, ' ', 11);
+        // "小说学习" in GBK: D0 A1 CB B5 D1 A7 CF B0 (also valid 2-byte UTF-8, must decode as GBK)
+        const uint8_t gbkCollide[8] = {0xD0u, 0xA1u, 0xCBu, 0xB5u, 0xD1u, 0xA7u, 0xCFu, 0xB0u};
+        std::memcpy(gbkRoot2, gbkCollide, 8);
+        gbkRoot2[11] = 0x08u;
+
+        r.mbrEntry(0u, 3u, 0x0Cu, 225000u, 70000u);
+        r.fat32Boot(225000u, nullptr);
+        uint8_t* badRoot = r.sector(225000u + 32u + 2u * 600u);
         std::memset(badRoot, ' ', 11);
-        badRoot[0] = 0xCAu; badRoot[1] = 0xE9u; badRoot[2] = 0xBFu; badRoot[3] = 0xE2u;  // raw GBK
+        badRoot[0] = 0xFFu; badRoot[1] = 0xFEu; badRoot[2] = 0x80u; badRoot[3] = 0x81u;
         badRoot[11] = 0x08u;
+
         vfs::PartitionScan scan{};
         TEST_ASSERT_TRUE(vfs::scanPartitionTable(r, scratch, scan));
+        TEST_ASSERT_EQUAL_UINT8(4u, scan.count);
         TEST_ASSERT_EQUAL_STRING("\xE4\xB9\xA6\xE5\xBA\x93", scan.parts[0].label);
-        TEST_ASSERT_EQUAL_STRING("", scan.parts[1].label);
+        TEST_ASSERT_EQUAL_STRING("\xE6\x88\x91\xE7\x9A\x84\xE7\x94\xB5\xE5\xAD\x90\xE4\xB9\xA6" "1",
+                                 scan.parts[1].label);
+        TEST_ASSERT_EQUAL_STRING("\xE5\xB0\x8F\xE8\xAF\xB4\xE5\xAD\xA6\xE4\xB9\xA0",
+                                 scan.parts[2].label);
+        TEST_ASSERT_EQUAL_STRING("", scan.parts[3].label);
+    }
+
+    // 4b. FAT root 0x05 lead-byte escape (literal 0xE5) and GBK BPB fallback.
+    {
+        FakeSectorReader r;
+        r.mbrEntry(0u, 0u, 0x0Cu, 2048u, 70000u);
+        r.fat32Boot(2048u, nullptr);
+        uint8_t* root = r.sector(2048u + 32u + 2u * 600u);
+        std::memset(root, ' ', 11);
+        // UTF-8 "图书" = E5 9B BE E4 B9 A6, stored with FAT 0x05 escape for byte 0
+        const uint8_t escaped[6] = {0x05u, 0x9Bu, 0xBEu, 0xE4u, 0xB9u, 0xA6u};
+        std::memcpy(root, escaped, 6);
+        root[11] = 0x08u;
+
+        r.mbrEntry(0u, 1u, 0x0Cu, 75000u, 70000u);
+        r.fat32Boot(75000u, nullptr, "\xCA\xE9\xBF\xE2");  // GBK "书库" in BPB BS_VolLab
+
+        vfs::PartitionScan scan{};
+        TEST_ASSERT_TRUE(vfs::scanPartitionTable(r, scratch, scan));
+        TEST_ASSERT_EQUAL_UINT8(2u, scan.count);
+        TEST_ASSERT_EQUAL_STRING("\xE5\x9B\xBE\xE4\xB9\xA6", scan.parts[0].label);
+        TEST_ASSERT_EQUAL_STRING("\xE4\xB9\xA6\xE5\xBA\x93", scan.parts[1].label);
     }
 
     // 5. FAT16 multi-sector root directory: label placed in sector 1 (entry #16).
