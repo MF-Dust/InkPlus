@@ -64,15 +64,48 @@ python ../tools/check_sim.py .pio/build/native_sim/program
 
 回归输出位于 `.pio/build/native_sim/sim_checks/`（并写入 `sim_preview.pbm`）。README 六张预览图（`docs/images/`）分别由同名前缀的 `launcher_296x128.pbm`、`reader_menu_296x128.pbm`、`clock_296x128.pbm`、`weather_296x128.pbm`、`reader_296x128.pbm` 和 `transfer_296x128.pbm` 无损转 PNG（1-bit 模式）得到。
 
+时钟回归经设置菜单切换“极简时钟”，检查两种布局的顶栏、分割线及往返天气后的帧一致性。每种尺寸的 `clock_*.pbm` 为默认纵排，`clock_minimal_*.pbm` 为极简横排，`clock_return_*.pbm` 为极简时钟从天气返回后的画面。
+
+天气回归使用带更新时间、风力和逐日降水概率的模拟快照。检查状态横条、三行预报和右侧室内分割线，并逐字节比较直接打开的 `weather_*.pbm` 和往返时钟后的 `weather_return_*.pbm`。原生测试另覆盖无快照、无预报、无传感器、失效读数、过期边界和同步状态。
+
 手动运行单帧脚本（`--viewport`、`--script` 逗号分隔无空格、`--out`）：
 
 ```powershell
 ./.pio/build/native_sim/program.exe --viewport 296x128 --script "confirm,confirm,confirm,confirm,confirm" --out reader.pbm
+./.pio/build/native_sim/program.exe --viewport 296x128 --script "app:settings,next,next,confirm,next,next,next,confirm,home,app:clock" --out clock_minimal.pbm
 ./.pio/build/native_sim/program.exe --viewport 296x128 --script "app:clock,confirm" --out weather.pbm
+./.pio/build/native_sim/program.exe --viewport 296x128 --bmp sample.bmp --script "confirm,confirm,confirm,confirm,confirm,wait" --out preview.pbm
+./.pio/build/native_sim/program.exe --viewport 400x300 --jpeg sample.jpg --script "confirm,confirm,confirm,confirm,confirm,wait" --out jpeg.pbm
 ```
 
-- **可用指令**：`prev`、`next`、`confirm`、`back`、`home`；快捷跳转 `app:clock`、`app:weather`、`app:transfer`、`app:settings`、`settings:hw`、`settings:sw`。
-- **JSON 字段**：`activeApp`（0–6 依次为首页、阅读、文件、时钟、天气、传书、设置）、`flushes`、`lastMode`、`lastDirty`、`inkPixels`、`frameHash`。模拟器使用内存文件系统，每次运行重置。
+Linux / macOS 使用 `program`。每次可用 `--bmp` 或 `--jpeg` 将一张本地图片以只读方式映射到 `/books/preview.bmp` 或 `/books/preview.jpg`，排序在样书之前。脚本中的 `wait` 等待协作任务结束。默认上限为 512 次 Tick，指定 `--jpeg` 后为 65,536 次，超时返回非零退出码。预览时 `activeApp` 为 2（文件）。双尺寸回归会逐像素检查 200×100 的 24 位 BMP 与 384×192 的灰度 JPEG，覆盖行序、缩放和居中位置。
+
+运行 `check_sim.py` 后，可通过 `--rss .pio/build/native_sim/sim_checks/sample.rss` 加载一份只读离线缓存。文件以完整订阅地址和一个零字节开头，其后为 A7RSS1 原包。脚本 `confirm,prev,confirm,confirm,confirm,next,prev,back` 从首页经文件根进入 RSS，打开第一篇并翻页返回。不传缓存时可测试空状态。主机模拟器不发出网络请求。仓库根的 `python tools/test_drivers.py` 通过模拟 STA 和 TCP 分片验证下载、上限、失败、取消和重试。
+
+- **可用指令**：`prev`、`next`、`confirm`、`back`、`home`、`wait`；快捷跳转 `app:clock`、`app:weather`、`app:transfer`、`app:settings`、`settings:hw`、`settings:sw`。
+- **JSON 字段**：`activeApp`（0–7 依次为首页、阅读、文件、时钟、天气、传书、设置、RSS）、`flushes`、`lastMode`、`lastDirty`、`inkPixels`、`frameHash`。模拟器使用内存文件系统，每次运行重置。
+
+### A7 LX106 模拟网络与传书
+
+在 Linux 上解出 A7 日用包 `A7-daily-v1.17.1-rc1` 到独立目录，保留包内的 `rom.bin`、`sim/` 和 `bin/a7-display`。从仓库根目录执行：
+
+```sh
+(cd firmware && python -m platformio run -e a7_sim)
+python tools/run_a7.py /path/to/A7-daily-v1.17.1-rc1 --transfer
+```
+
+模拟器进入传书后，用浏览器打开 `http://127.0.0.1:8080/`，输入模拟屏幕上的六位配对 PIN。在 Web 控制台的文件页打开 `/books/`，上传一本 TXT，再下载核对。退出传书后在模拟器的文件页打开该书并翻页。再次启动可从同一模拟 Flash 打开已上传的书。
+
+省略 `--transfer` 可从首页手动进入传书。左右方向键短按为上一项、下一项，按住约一秒松开为返回、确认。加 `--headless` 可通过 stdin 发送按键，stdout 输出 PBM。默认存档位于 `firmware/sim_out/a7-network/flash.json`，可用 `--state-dir` 选择独立实例。正常关窗或输入 `q` 保存模拟 Flash。若端口被占用，终端会显示错误，释放端口后重新进入传书。
+
+使用 `--sd` 挂载测试用 MicroSD 镜像。用同一个独立存档先挂载镜像并打开图片，再省略 `--sd` 冷启动以检查缺卡提示。再次携带同一个镜像启动，检查“最近图片”能否打开原图。
+
+```sh
+python tools/run_a7.py /path/to/A7-daily-v1.17.1-rc1 --headless \
+  --state-dir /tmp/inkslip-hw05-sim --sd /path/to/test-card.img
+```
+
+在 Web 控制台将 Wi-Fi 设置为开放网络 `InkSlip-Sim`。天气选择自定义 HTTP，地址填 `http://weather.sim/current`。RSS 中继填 `http://relay.sim/feed`，密钥填任意非空测试值，订阅源可填 `https://example.invalid/feed`。这两个主机返回固定样本，其他出站 HTTP 返回 502。模拟校时读取主机 Unix 秒。可另存多个模拟网络，从设备“系统与硬件”跨页切换，重启后检查网页选中项，再在时钟、天气和 RSS 中验证。模拟镜像仅供 A7 LX106 使用。
 
 ## 嵌入式构建与资源预算
 
@@ -88,6 +121,8 @@ python tools/check_budget.py esp32s3 --check --top 10
 ```
 
 预算脚本基于 `firmware.bin` 字节数与 ELF 段检查门禁，对比前后请保持环境与工具链一致，上限见[架构蓝图](architecture-v2.md#资源预算)。
+
+ESP32 系列通过 [PlatformIO 链接脚本](../firmware/scripts/link_flags.py) 选择 Newlib Nano，ESP32 和 ESP32-C3 还启用 LTO。C3 的寄存器保存与内联选项见 [ADR-0036](adr/0036-rss-reading.md)。主机测试的 libc 支持浮点格式化，无法据此确认设备也能显示 `%f`。新增小数显示时请复用定点格式化，例如 `WeatherStore::formatTenths`。变更工具链后按 [ADR-0031](adr/0031-esp32-flash-budget.md) 复核目标链接图及实机显示。
 
 ## Web 控制台
 

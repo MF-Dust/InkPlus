@@ -27,7 +27,7 @@
 - [ ] **13. 管理 MicroSD**（软件已实现，待 HW-05）：支持 `sdEnabled`、`sdMaxFrequency`、分区容量展示与阅读期只读。
   - [ ] **13.1 MicroSD 多分区**（软件已实现，待 HW-05）：按 Linux 分区号挂载 `/mnt/mmcblk0pN`（MBR/EBR/superfloppy，FAT12/16/32，最多 4 分区、2 卷 LRU 缓存）。
   - [ ] **13.2 文件管理器简易模式**（软件已实现，待 HW-05）：默认 `simple` 模式首层列出“内部存储”与各 SD 分区及卷标容量，支持切换 `directory` 与 `showSystemFilesEnabled`。
-- [ ] **14. Wi-Fi 历史管理**（软件已实现，待 HW-10）：最多保存 4 个网络，支持切换、`wifiAutoConnectEnabled`、忘记与旧配置迁移（[ADR-0028](adr/0028-wifi-history.md)）。
+- [ ] **14. Wi-Fi 历史管理**（软件已实现，待 HW-10）：保存数量取决于存储空间，支持设备端和 Web 切换、`wifiAutoConnectEnabled`、忘记与旧配置迁移（[ADR-0039](adr/0039-selected-wifi-sync.md)）。
 - [ ] **15. 按界面能力提供屏幕旋转选项**（待开发）：详见[旋转选项与验收](#旋转选项与验收)。
 - [ ] **16. 优化物理按键**（待开发）：评估列表/翻页按刷新节流连发，验证松手即停、无积压与无误触。
 - [ ] **17. 分离 UI 与阅读字库**（软件已实现，待 HW-06 / HW-20）：独立 `uiFontPath`/`readingFontPath`，常驻 8 槽 UI 缓存，双流上限，默认 `/usr/fonts/fusion12.rfnt` 并回退 Emergency Font（[ADR-0024](adr/0024-ui-and-reading-font-split.md)、[ADR-0025](adr/0025-default-ui-external-font.md)）。

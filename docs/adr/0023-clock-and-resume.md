@@ -4,7 +4,11 @@ status: accepted
 
 # 桌面时钟与上次功能恢复
 
+> [ADR-0039](0039-selected-wifi-sync.md) 更新了保存网络的容量、设备端选择和进入各页面时的联网规则。
+
 [ADR-0023](README.md) | [架构蓝图](../architecture-v2.md)
+
+桌面时钟的两种布局与显示字段见 [ADR-0034](0034-clock-layouts.md)。
 
 ## 决策
 

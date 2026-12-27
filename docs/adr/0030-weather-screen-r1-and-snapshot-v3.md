@@ -4,6 +4,8 @@ status: accepted
 
 # 天气界面 R1 精修与 WeatherSnapshot v3 可选风雨字段
 
+后续 [ADR-0035](0035-weather-layout.md) 调整页面布局，保留此处的快照格式、同步契约与交互。
+
 [ADR-0030](README.md) | [ADR-0029](0029-hardware-weather-system.md) | [架构蓝图](../architecture-v2.md)
 
 ## 背景

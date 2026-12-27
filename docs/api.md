@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) | [设备使用](user-guide.md) | [开发与验证](development.md) | [实机验证](hardware-validation.md)
 
-接口与配置契约以 [api.json](../schema/api.json) 和 [config.json](../schema/config.json) 为单一真源。固件在 [transfer_server.cpp](../firmware/src/net/transfer_server.cpp)（及分模块路由 `transfer_routes_{config,fs,media}.cpp`）中注册了 **30 条 API 路由**与内嵌离线 Web 控制台（`GET /`）。AP / STA 传输峰值、断线恢复与 OTA 仍为 `PENDING HARDWARE VALIDATION`（见 [HW-10 至 HW-12](hardware-validation.md)）；`native_sim` 不监听端口。
+接口与配置契约以 [api.json](../schema/api.json) 和 [config.json](../schema/config.json) 为单一真源。固件在 [transfer_server.cpp](../firmware/src/net/transfer_server.cpp)（及分模块路由 `transfer_routes_{config,fs,media}.cpp`）中注册了 **34 条 API 路由**与内嵌离线 Web 控制台（`GET /`）。AP / STA 传输峰值、断线恢复与 OTA 仍为 `PENDING HARDWARE VALIDATION`（见 [HW-10 至 HW-12](hardware-validation.md)）；`native_sim` 不监听端口。
 
 ## 连接、配对与请求约定
 
@@ -52,7 +52,7 @@ Invoke-RestMethod -Uri "$base/api/fs/file?path=$path" -Headers $headers -OutFile
 | `PATCH /api/config` | 局部更新配置（<= 512 B），仅接受 Schema v5 字段名与小写枚举值 |
 | `POST /api/config/reset` | 重置设置，保留语言、Wi-Fi 历史与当前选择、最近书籍记录 |
 | `GET /api/wifi/scan` | 扫描周边网络，最多返回 12 项 |
-| `GET /api/wifi/networks` | 已保存 Wi-Fi 列表（仅 `ssid` 与 `active`，不回显密码）与 `maxNetworks` |
+| `GET /api/wifi/networks` | 按页读取并流式返回全部已保存 Wi-Fi，仅含 `ssid` 与 `active`。返回 `maxNetworks: 0` 表示容量取决于可用存储 |
 | `PUT /api/wifi/active` | `{"ssid":"HomeNet"}`，切换当前 STA 目标网络 |
 | `DELETE /api/wifi/networks?ssid=…` | 忘记已保存网络；若为当前网络则同步清空 `wifiSsid` 与密码 |
 
@@ -74,6 +74,17 @@ Invoke-RestMethod -Uri "$base/api/fs/file?path=$path" -Headers $headers -OutFile
 | `PUT /api/fonts/active` | `{"path":"…","target":"reading"|"ui"}`（<= 220 B，`target` 默认 `reading`），校验后激活 |
 | `POST /api/fonts/system` | 离线安装系统字库（无请求体）：优先从已挂载分区的 `/fonts/fusion12.rfnt`，其次内部 `/fonts/fusion12.rfnt` 复制校验并原子发布到 `/usr/fonts/fusion12.rfnt` |
 
+### RSS 订阅
+
+| 路由 | 请求与返回 |
+| --- | --- |
+| `GET /api/rss` | 返回 `relay` 和 `feeds` 两个字符串。无记录时均为空。永不返回 `key` |
+| `PUT /api/rss` | 传入 `relay`、`feeds` 与可选的只写 `key`，最多 2,304 B。通过校验后整体保存，成功返回 `OkResponse` |
+
+`feeds` 为 `名称|URL|名称|URL`，最多八对，名称最多 30 个 UTF-8 字节，公开 HTTP(S) 地址最多 192 个 ASCII 字符。两个字段均不得含竖线。Web 表单每行一对。中继为最多 127 字节的 HTTP 地址，使用默认端口，不含查询串、片段或用户信息。密钥最多 64 个英文字母、数字、下划线或连字符。省略或留空只在中继地址相同时保留原密钥。清空所有字段取消订阅。未知字段、重复键、格式错误返回 400。接口遵循全局配对和写请求头要求，专用记录独立于通用配置重置。
+
+离开传书后，每次进入 RSS 阅读时都会用当前选择的 Wi-Fi 在后台更新第一个源，选择其他源或手动更新时请求对应源。沿用 A7 日用版的 `k` 和 `u` 查询参数。限可信网络，勿记录请求 URL。中继需返回状态 200 和未压缩的 A7RSS1，支持 Content-Length 或连接关闭定界。拒绝分块传输、重定向和空文章列表。详见 [ADR-0036](adr/0036-rss-reading.md)。
+
 ### 天气、待机与 OTA
 
 | 方法与路径 | 说明与限制 |
@@ -87,7 +98,7 @@ Invoke-RestMethod -Uri "$base/api/fs/file?path=$path" -Headers $headers -OutFile
 
 ## 配置 Schema v5 速查
 
-未知键、旧键名、内部字段（`lastBookPath`/`lastBookOffset`/`lastApp`）或非法值均会导致 `PATCH /api/config` 失败；`wifiPassword` 只写不回显。完整范围与默认值见 [schema/config.json](../schema/config.json) 与 [ADR-0027](adr/0027-config-naming-settings-ia.md)。
+未知键、旧键名、内部字段（`lastBookPath`/`lastBookOffset`/`lastApp`）或非法值均会导致 `PATCH /api/config` 失败；`wifiPassword` 只写不回显。切换 SSID 且省略密码时复用目标网络已保存的密码，新网络默认为开放网络。设备端和网页使用同一选择。当前传书会话会保持连接，切换网络后退出传书再发起联网请求。完整范围与默认值见 [schema/config.json](../schema/config.json) 与 [ADR-0027](adr/0027-config-naming-settings-ia.md)。
 
 | 分组 | 字段与主要取值 |
 | --- | --- |

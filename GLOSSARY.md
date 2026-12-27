@@ -26,7 +26,7 @@
 | AppModule（应用模块） | 由 AppRegistry 登记的顶层功能，`AppModuleDescriptor` 声明入口、图标、能力要求和回调 |
 | AppRuntime（应用运行时） | 主机和设备共用的事件分发、栈导航、工作区与任务调度主体 |
 | Event（事件） / Command（命令） | 事件向接收者传递输入、时钟或结果。命令请求运行时执行导航、保存、模式切换等操作 |
-| WorkArena（共享工作区） | Reader、Files 和 TransferMode 互斥使用的一块静态存储。切换所有者后，旧世代句柄失效 |
+| WorkArena（共享工作区） | Reader、Files、RSS 和 TransferMode 互斥使用的一块静态存储。切换所有者后，旧世代句柄失效 |
 | Capability Profile（能力档位） | 编译期资源预算和能力分层。具体板型还通过 BoardCaps 标明可用外设 |
 | BusManager（总线管理器） / BusGuard（总线守卫） | 前者仲裁共享引脚，后者通过作用域管理占用与归还，退出时恢复空闲状态 |
 

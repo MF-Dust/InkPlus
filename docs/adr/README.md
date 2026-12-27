@@ -36,3 +36,12 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0028 | 网络 | [Wi-Fi 网络历史与自动连接](0028-wifi-history.md) | 有界凭据历史、选择/忘记与旧配置迁移 |
 | 0029 | 天气 | [硬件天气系统](0029-hardware-weather-system.md) | 纯 HTTP 多源同步、短时 STA 状态机、室内传感与 Web 闭环 |
 | 0030 | 天气 | [天气界面 R1 精修与 WeatherSnapshot v3](0030-weather-screen-r1-and-snapshot-v3.md) | 保留左右骨架与小数温度，按能力收起室内底栏，扩展可选风力/降水字段（修订 0029 天气展示） |
+| 0031 | 资源 | [ESP32 系列的链接选项与数值格式化](0031-esp32-flash-budget.md) | ESP32 系列使用精简运行库和整数格式化，ESP32-C3 启用 LTO |
+| 0032 | 显示 | [A7 兼容的 BMP 待机回退](0032-bmp-standby-fallback.md) | 裸 1-bit 壁纸优先，缺失时流式居中解码内部 BMP |
+| 0033 | 显示 | [文件管理器中的基线 JPEG 预览](0033-jpeg-file-preview.md) | 固定解码池、单 MCU 协作任务和 BMP/JPEG 互斥复用 WorkArena |
+| 0034 | 时钟 | [桌面时钟的双布局](0034-clock-layouts.md) | 用极简开关选择纵排或横排时分，复用数字字形和 SystemBar |
+| 0035 | 天气 | [天气页的实况、状态横条与逐日预报](0035-weather-layout.md) | 实况居中，快照时间与同步状态共用横条，下方预报与室内读数并排（修订 0030 的布局） |
+| 0036 | RSS | [RSS 订阅、离线阅读与缓存发布](0036-rss-reading.md) | 文件根入口、双键翻页、私有订阅与按源校验的离线缓存 |
+| 0037 | 模拟 | [A7 LX106 的本机模拟网络](0037-a7-sim-network.md) | 仅在传书期间开放回环端口，复用固件配对、HTTP 路由和 LittleFS |
+| 0038 | 文件 | [最近图片](0038-recent-image.md) | 文件根入口、私有路径记录与离线恢复 |
+| 0039 | 网络 | [设备端选择 Wi-Fi 与按需同步](0039-selected-wifi-sync.md) | 时钟、天气与 RSS 使用当前选定的网络 |

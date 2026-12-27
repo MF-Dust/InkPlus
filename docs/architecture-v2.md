@@ -14,7 +14,7 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | [src/boards](../firmware/src/boards/)、[src/platform](../firmware/src/platform/) | 板型能力（BoardCaps）、引脚、视口、时钟、电源、遥测与 OTA 平台钩子 |
 | [src/drivers](../firmware/src/drivers/)、[src/panels](../firmware/src/panels/) | `BusManager`/HSPI/Soft-I2C/ADC 仲裁、LittleFS、多分区 MicroSD、自研 IL3820 驱动 |
 | [src/net](../firmware/src/net/) | `WifiManager`（AP/STA）、`TransferServer`（核心分发 + `transfer_routes_{config,fs,media}.cpp`）与 AP 强制门户 DNS；按传书会话分配的对象须单独测堆 |
-| [lib/apps](../firmware/lib/apps/) | 各 Screen 实现（`launcher_screen`、`files_screen`、`reader_{screen,render,menu}`、`clock_screen`、`weather_screen`、`transfer_screen`、`settings_screen`）、`apps_registry` 与 StandbyScreen 绘制 |
+| [lib/apps](../firmware/lib/apps/) | 各 Screen 实现（`launcher_screen`、`files_screen`、`reader_{screen,render,menu}`、`clock_screen`、`weather_screen`、`rss_screen`、`transfer_screen`、`settings_screen`）、`apps_registry` 与 StandbyScreen 绘制 |
 | [lib/runtime](../firmware/lib/runtime/) | `AppRuntime`（导航栈、命令队列、协作任务、WorkArena、配置与运行时状态），通过钩子请求平台副作用 |
 | [lib/compositor](../firmware/lib/compositor/)、[lib/uikit](../firmware/lib/uikit/)、[lib/gfx](../firmware/lib/gfx/) | 图层合成、RefreshScheduler、通用对话框/控件、Canvas、字体渲染、二维码与 Lucide 图标 |
 | [lib/reader](../firmware/lib/reader/)、[lib/vfs](../firmware/lib/vfs/) | `Document`、排版分页、`BookIdentity`/`BookRepository`/`BookState`/`PageIndex`；路径规整、挂载表、分区表、RecordStore 与 FileBrowser |
@@ -51,11 +51,33 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | 普通 Overlay | 保持下层 Screen 与工作区存活 | 关闭后结果交回原世代接收者 |
 | TransferMode | 保存后挂起并释放工作区 | `TransferScreen` 独占工作区，退出后恢复原界面 |
 
-`WorkArena` 由 `ReaderWorkspace`、`FilesWorkspace`（48 项）与 `TransferWorkspace`（2,048 B I/O 缓冲 + 16 项）**互斥共享**；释放前须停止借用任务并析构旧对象，再经 placement new 构造新对象，`ArenaHandle<T>` 按模式与世代防悬垂。
+`WorkArena` 由 `ReaderWorkspace`、`FilesWorkspace`（48 项）、`RssWorkspace`、`WifiWorkspace`（设置中的一页网络记录与保存校验所需配置）和 `TransferWorkspace`（2,048 B I/O 缓冲、16 项、RSS 订阅与配置暂存）**互斥共享**。释放前须停止借用任务并析构旧对象，再经 placement new 构造新对象。`ArenaHandle<T>` 按模式与世代防悬垂。设置关闭选择器后在保存完成、取消或挂起时释放工作区。
+
+`RssScreen` 从两种文件根列表进入，独占一代 WorkArena。源列表和文章列表共用 ListView。每次只读取当前文章的一个 1,792 B 窗口，TextPaginator 排版与合成器重绘消费同一段文字。阅读字库使用 8 槽缓存并沿用 Emergency Font 回退。回翻环形表保留最近 256 页的起点。打开普通浮层保留窗口，挂起时取消更新并释放工作区，恢复时回源列表重读订阅。RSS 不修改 BookState、PageIndex、续读和阅读统计（[ADR-0036](adr/0036-rss-reading.md)）。
+
+进入源列表后台更新首个源，改选时取消原任务，按所选源重新请求。`src/net/rss_sync.cpp` 在主循环中按工作区世代推进短时 STA，和时钟校时、天气同步、TransferMode 互斥。连接上限 15 秒，等待响应头 20 秒，正文 60 秒。每次最多处理 256 B 头、512 B 正文或 512 B 验证输入。连接和请求写入使用 SDK 同步调用，耗时需在设备测量。HTTP 会话只在下载期间分配。临时写流由工作区的 RssUpdate 持有，取消、错误和销毁时清理。发布前逐项验证连续偏移、完整长度和 UTF-8。重命名成功前原缓存始终可读。
+
+A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对、HTTP 路由和 LittleFS。监听仅在传书期间开放于 `127.0.0.1:8080`，出站天气与 RSS 使用本机样本，模拟 Flash 独立保存（[ADR-0037](adr/0037-a7-sim-network.md)）。
+
+内部 LittleFS 只提供一个流式写入器。RSS 写入临时文件期间，AppRuntime 延后保存“上次功能”，关闭写流后再补存。休眠前先取消未写完的下载并归还写流，再保存配置。若保存失败，用户仍可打开原缓存并重试休眠。
+
+`FilesScreen` 在目录内预览 BMP 和基线 JPEG。`FilesWorkspace` 保存目录项、只读流和 `gfx::ImagePreview`。带类型标记的联合体同时只保留一个解码任务和它的 1-bit 缩略图。两种任务共用等比缩放、有序抖动和裁剪绘制逻辑（[ADR-0033](adr/0033-jpeg-file-preview.md)）。
+
+最近图片从文件根列表显式打开。FilesWorkspace 通过目录项序号合并成功解码后的历史写入。重新打开时按完整 VFS 路径和当前可见目录切片定位目标（[ADR-0038](adr/0038-recent-image.md)）。
+
+- BMP 打开时读取 54 B 文件头及最多 1,024 B 调色板或 12 B 掩码。`TaskRunner` 每次最多读取一行（1,500 B），缩略图最多 2,500 B。
+- JPEG 使用 2,800 B 对齐的 TJpgDec 解码池，缩略图最多 1,280 B。文件上限 600,000 B，头部解析最多 64 段，整图最多 65,536 个 MCU。任务每次解码一个 MCU，末块后检查结束标记。
+- 解码完成后关闭只读流并使内容区失效。合成器只绘制完整缩略图，局刷、全绘、弹窗关闭和 Toast 到期都无需重读文件。失败时关闭流、重绘文件列表并提示错误。切图、退出或挂起时先取消任务再关闭流。释放工作区后恢复到文件列表和原有焦点。预览不创建 BookState 或写入持久缓存。
+
+`StandbyScreen` 在 `wallpaper` 模式下优先读取与当前帧缓冲大小一致的 `/var/state/wallpaper.bin`。缺失或尺寸不匹配时，`gfx::renderBmpWallpaper` 以最多 240 B 的输入片段流式验证并解码内部 `/休眠壁纸.bmp` 或 `/books/休眠壁纸.bmp`，按原图尺寸居中绘制。失败时保留原裸帧并回退 ProgressCard，BMP 解码不创建常驻帧缓冲。
 
 ## 显示合成与异步面板
 
 `Canvas` 持有单一 1-bit 帧缓冲，所有绘制基于逻辑视口 `Rect` 且无导航/持久化副作用。图层按 **L0 Screen -> L1 SystemBar（Reader 隐藏）-> L2 Overlay -> L3 Toast** 顺序在脏区裁剪下合成；同一状态与时间下局刷须与全绘逐字节一致（[ADR-0006](adr/0006-single-frame-viewport-canvas.md)、[ADR-0008](adr/0008-zero-buffer-zorder-compositor.md)、[ADR-0022](adr/0022-eink-ui-design-system-and-interaction.md)）。
+
+`ClockScreen` 的默认布局纵排时分，极简布局横排时分。两版共用 `SystemBar` 的电量与状态显示，时区只在显示层应用。分钟变化重绘数字区，跨本地日期或时间有效性改变时重绘整屏，定时全刷仍由 `clockFullCleanMinutes` 控制。默认布局根据 `kCapTempHumi` 绘制室内读数，按快照变化或过期更新底栏。极简布局隐藏两种读数。大数字复用 Flash 字形并按原点采样，裁剪不改变缩放位置（[ADR-0034](adr/0034-clock-layouts.md)）。
+
+`WeatherScreen` 从 `AppState` 读取室外快照、同步状态和室内读数。顶栏使用城市标题和系统时间。实况、状态横条、预报和室内区共用一套视口计算。快照世代变化时重绘内容区，单独跨过 6 小时过期边界时更新横条，单独改变室内读数时只更新室内区。无 `kCapTempHumi` 时预报占满下部宽度。手动同步经 `kSyncWeather` 和运行时回调交给平台层（[ADR-0035](adr/0035-weather-layout.md)）。
 
 `RefreshScheduler` 决策 `kPartialRect` / `kPartialFull` / `kFullClean`。自研 `PanelIl3820` 封装旋转、8 px 对齐、边框波形（`0x3C`：浅色 `0x33` / 深色 `0x30`）与双 RAM 同步：发出激活命令后立即释放 SPI，`Compositor` 通过 `pollComplete()` 异步完成第二 RAM 同步或在超时/失败时恢复待刷脏区（[ADR-0003](adr/0003-in-house-mit-panel-drivers.md)）。
 
@@ -70,6 +92,9 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | `/etc/config.cfg` | `ConfigStore` 逐行流式读写 + 临时文件与 `.bak` 回退 |
 | `/usr/fonts/fusion12.rfnt` | 默认系统 External Font，经资源镜像或 `/api/fonts/system` 校验后原子发布 |
 | `/var/state/{books,weather,memo,wifi}` | 持久记录，`RecordStore` 主/备（`.old` + `.bak`）防断电损坏；壁纸为独立裸帧 `wallpaper.bin` |
+| `/var/state/rss.bin` | RecordStore 保存校验和、版本、中继和最多 8 个源。仅配对后的专用接口读写 |
+| `/var/state/image.bin` | RecordStore 保存最后一张成功解码图片的绝对 VFS 路径 |
+| `/var/cache/rss0` 至 `rss7` | 逐槽保存完整源地址和 A7RSS1 文章包。同目录的 `rss.tmp` 通过校验后一次替换，清理分页索引不删除订阅文章 |
 | `/var/cache/idx/` | 可重建 `PageIndex`，损坏时独立丢弃 |
 | `/books/`、`/fonts/`、`/mnt/mmcblk0pN/` | 仅此三类对 `FileBrowser` 与 `/api/fs` 开放；阅读期 MicroSD 严格只读 |
 
@@ -83,8 +108,8 @@ MicroSD 支持 MBR 主分区、扩展/EBR 逻辑分区与 superfloppy（仅 FAT1
 
 ## 传书、配置与硬件电源
 
-- **配置与时间**：Schema v5 由 `tools/gen_schema.py` 单源生成（[ADR-0007](adr/0007-single-source-schema-codegen.md)、[ADR-0027](adr/0027-config-naming-settings-ia.md)）。RTC、软件时钟、SNTP 与 API 全程使用 UTC，仅显示层应用时区规则；SNTP 仅在传书 STA 连通且启用时尝试一次（20 秒超时）。
-- **传书会话**：`WifiHistory` 最多保存 4 个网络（[ADR-0028](adr/0028-wifi-history.md)）；AP 模式启用通配 DNS 强制门户重定向至内嵌离线 Preact Web 控制台（gzip < 60 KB，`enqueue()` 串行请求），`/api` 保持 JSON 与 PIN -> AuthToken 校验（[ADR-0026](adr/0026-ap-captive-portal.md)）。
+- **配置与时间**：Schema v5 由 `tools/gen_schema.py` 单源生成（[ADR-0007](adr/0007-single-source-schema-codegen.md)、[ADR-0027](adr/0027-config-naming-settings-ia.md)）。RTC、软件时钟、SNTP 与 API 全程使用 UTC，仅显示层应用时区规则；启用自动校时后，进入时钟和传书 STA 连通时分别尝试一次 SNTP。时钟可独立手动校时。TimeSync 等待新响应，20 秒超时。时钟与天气复用短时 STA，最后一个请求完成或取消后关闭。
+- **传书会话**：`WifiHistory` 按需创建四槽记录页。设备选择器与传书共用同一持久选择，校时、天气、RSS 从 Config 读取凭据（[ADR-0039](adr/0039-selected-wifi-sync.md)）；AP 模式启用通配 DNS 强制门户重定向至内嵌离线 Preact Web 控制台（gzip < 60 KB，`enqueue()` 串行请求），`/api` 保持 JSON 与 PIN -> AuthToken 校验（[ADR-0026](adr/0026-ap-captive-portal.md)）。
 - **总线与深睡**：ESP8266 的 HSPI、Soft-I2C 与 ADC 全经 RAII `BusGuard` 仲裁，错误退出也须归还 `kIdle`（保护共享 GPIO0/5/12/13/14）。电源状态机（`kActive` -> `kIdle` -> `kTransfer` -> `kPreparingSleep` -> `kDeepSleep`）在深睡前保存进度、停网、等刷屏完成、绘制 StandbyScreen 并使面板休眠；唤醒完全从 LittleFS 与 RTC 重建，不依赖 RAM 留存（[ADR-0019](adr/0019-power-state-machine-and-diagnostics.md)）。
 
 ## 资源预算
@@ -97,6 +122,7 @@ MicroSD 支持 MBR 主分区、扩展/EBR 逻辑分区与 superfloppy（仅 FAT1
 | `kCompactEsp32` | `esp32c3`（296×128） | 1,055,130 / 1,507,328 | 114,688 / 327,680 | 4,736 |
 | `kLargeEsp32` | `esp32`、`esp32s3`（400×300） | 1,055,130 / 1,507,328 | 114,688 / 327,680 | 15,000 |
 
+- **ESP32 系列**采用 `-fno-exceptions` 和 Newlib Nano，ESP32、ESP32-C3 启用 LTO。C3 另启用 `-msave-restore` 和 `-fno-inline-functions-called-once`（[ADR-0036](adr/0036-rss-reading.md)）。固件界面用整数和字符串格式化小数，避免依赖浮点 `printf`（[ADR-0031](adr/0031-esp32-flash-budget.md)）。
 - **共享与固定结构**：`WorkArena` <= 8,704 B（按最大独占成员含对齐仅计一次）、`OverlaySlot` <= 512 B、`CommandQueue<8>` <= 1,280 B；常驻 UI 字库缓存计入 `AppRuntime`。
 - **ESP8266 栈与段布局**：4 KiB 栈下单个局部缓冲 <= 256 B；只读表进 `PROGMEM`，> 128 B 静态缓冲零初始化进 `.bss`（预算脚本同时检查 > 1,024 B 的 `.data` 对象）。运行期堆/最大块/栈余量须通过 `IResourceTelemetry` 实机实测（[ADR-0013](adr/0013-resource-budget-and-telemetry.md)）。
 
@@ -105,6 +131,6 @@ MicroSD 支持 MBR 主分区、扩展/EBR 逻辑分区与 superfloppy（仅 FAT1
 | 阶段 | 已交付证据 | 待完成验收 |
 | --- | --- | --- |
 | M0 – M2.0 基础 | 目录分层、代码生成、核心运行时、生命周期、预算与故障注入全入主机测试/CI | 随改动持续回归 |
-| M2.1 – M2.3 应用与硬件 | 7 个 Screen、双视口模拟器回归、ESP8266 单板基础实测 | HW-01 至 HW-09 未测项与驱动修复后复测 |
-| M3 无线传书 | 30 条 API、强制门户、Wi-Fi 历史、离线字库恢复与内嵌 Web 控制台（ESP8266 OTA 禁用） | HW-10 至 HW-12 端到端实机联调与峰值测量 |
+| M2.1 – M2.3 应用与硬件 | 8 个 Screen、双视口模拟器回归、ESP8266 单板基础实测 | HW-01 至 HW-09 未测项与驱动修复后复测 |
+| M3 无线传书 | 34 条 API、强制门户、Wi-Fi 历史、离线字库恢复与内嵌 Web 控制台（ESP8266 OTA 禁用） | HW-10 至 HW-12 端到端实机联调与峰值测量 |
 | M4 发布准备 | 四芯片目标构建与静态预算检查通过 | 两代 ESP8266 回归、24 h 稳定性（HW-13）、ESP32 具体板卡引脚适配 |

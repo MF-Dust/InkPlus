@@ -4,6 +4,8 @@ status: accepted
 
 # Wi-Fi 网络历史与自动连接
 
+> [ADR-0039](0039-selected-wifi-sync.md) 更新了保存网络的容量、设备端选择和进入各页面时的联网规则。
+
 [ADR-0028](README.md) | [架构蓝图](../architecture-v2.md) | [HTTP API](../api.md)
 
 ## 背景
