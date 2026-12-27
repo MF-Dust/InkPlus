@@ -26,15 +26,6 @@ const char* localizedAppTitle(core::AppId id, const char* fallback, services::i1
 // Keep the permanent screen in .bss instead of storing its buffers in the image.
 LauncherScreen::LauncherScreen() = default;
 
-void LauncherScreen::refreshLabels() {
-    const auto lang = services::i18n::langFromConfig(cfg_ ? cfg_->locale : 0u);
-    for (uint16_t i = 0; i < count_; ++i) {
-        const char* label = localizedAppTitle(mods_[i]->id, mods_[i]->title, lang);
-        std::snprintf(tileLabels_[i], sizeof(tileLabels_[i]), "%s", label);
-        tiles_[i] = {tileLabels_[i], mods_[i]->icon24Pgm};
-    }
-}
-
 void LauncherScreen::refreshLastBook(runtime::ScreenContext& ctx) {
     lastRunSeconds_ = ctx.state.readingRunSeconds;
     lastRunPages_ = ctx.state.readingRunPages;
@@ -58,14 +49,12 @@ void LauncherScreen::onEnter(runtime::ScreenContext& ctx) {
     count_ = static_cast<uint16_t>(
         ctx.registry.listLauncherModules(ctx.state.boardCaps, mods_, runtime::AppRegistry::kMaxModules));
     focusIndex_ = 0u;
-    refreshLabels();
     refreshLastBook(ctx);
     syncLayout(ctx.compositor.viewport());
 }
 
 void LauncherScreen::onResume(runtime::ScreenContext& ctx) {
     cfg_ = &ctx.config;
-    refreshLabels();
     refreshLastBook(ctx);
     syncLayout(ctx.compositor.viewport());
 }
@@ -238,10 +227,12 @@ void LauncherScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     if (viewport != lastViewport_) {
         syncLayout(viewport);
     }
+    const auto lang = services::i18n::langFromConfig(cfg_ ? cfg_->locale : 0u);
     for (uint16_t i = 0; i < count_; ++i) {
         const core::Rect r = grid_.tileRect(i);
         if (!r.intersects(damage)) continue;
-        uikit::drawModeTile(canvas, font, r, tiles_[i].icon24Pgm, 24u, tiles_[i].label,
+        uikit::drawModeTile(canvas, font, r, mods_[i]->icon24Pgm, 24u,
+                            localizedAppTitle(mods_[i]->id, mods_[i]->title, lang),
                             i == focusIndex_);
     }
     if (resumeRect_.intersects(damage)) {

@@ -17,6 +17,7 @@ public:
     void onSuspend(runtime::ScreenContext& ctx) override;
     void onResume(runtime::ScreenContext& ctx) override;
     void onExit(runtime::ScreenContext& ctx) override;
+    bool persistBeforeModeChange(runtime::ScreenContext& ctx) override;
     void onEvent(const core::Event& ev, runtime::ScreenContext& ctx) override;
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 core::Rect viewport, core::Rect damage) override;
@@ -32,10 +33,15 @@ private:
     void reloadDir(runtime::ScreenContext& ctx, const char* dir);
     void reloadSimpleRoot(runtime::ScreenContext& ctx);
     void reloadSimpleInternal(runtime::ScreenContext& ctx);
-    void resetToRoot(runtime::ScreenContext& ctx, uint16_t focusRow);
+    void resetToRoot(runtime::ScreenContext& ctx);
     void syncList(core::Rect viewport);
     bool buildSelectedPath(char* out, size_t cap) const;
     void openFileActionSheet(runtime::ScreenContext& ctx);
+    void openRecentImage(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
+    void closePreview(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
+    void openPreview(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws, const char* path);
+    void previewFailed(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
+    void onPreviewEvent(const core::Event& ev, runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
     bool guardStorageDuringAction(runtime::ScreenContext& ctx);
     bool findSimplePartition(uint8_t number, core::PartitionInfo& out) const;
     const char* partitionStateText(core::PartitionState state, services::i18n::Lang lang) const;
@@ -50,7 +56,6 @@ private:
     uint8_t simpleView_ = kSimpleNone;
     uint8_t simpleRootRows_ = 0u;
     uint8_t simpleRootNumbers_[5]{};
-    mutable char simpleTitle_[36]{};
     uikit::ListView list_{};
     core::Rect lastViewport_{};
 };

@@ -1,4 +1,5 @@
 #include "apps_registry.h"
+#include "bmp_wallpaper.h"
 #include "fhs_paths.h"
 #include "files_screen.h"
 #include "i18n_generated.h"
@@ -6,6 +7,7 @@
 #include "launcher_screen.h"
 #include "memo_slip.h"
 #include "reader_screen.h"
+#include "rss_screen.h"
 #include "record_store.h"
 #include "system_bar.h"
 #include "utility_screens.h"
@@ -19,6 +21,7 @@ namespace {
 LauncherScreen gLauncher;
 ReaderScreen gReader;
 FilesScreen gFiles;
+RssScreen gRss;
 ClockScreen gClock;
 WeatherScreen gWeather;
 TransferScreen gTransfer;
@@ -28,6 +31,7 @@ SettingsScreen gSettings;
 void registerAllApps(runtime::AppRuntime& rt) {
     rt.registerApp({core::AppId::kLauncher, "Home", nullptr, core::kCapNone, false, &gLauncher});
     rt.registerApp({core::AppId::kFiles, "Files", gfx::icons::kFolder24, core::kCapNone, true, &gFiles});
+    rt.registerApp({core::AppId::kRss, "RSS", nullptr, core::kCapNone, false, &gRss});
     rt.registerApp({core::AppId::kReader, "Reader", gfx::icons::kBookOpen24, core::kCapNone, false, &gReader});
     rt.registerApp({core::AppId::kClock, "Clock", gfx::icons::kClock24, core::kCapNone, true, &gClock});
     rt.registerApp({core::AppId::kWeather, "Weather", gfx::icons::kWeather24, core::kCapNone, true, &gWeather});
@@ -158,6 +162,21 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (st.exists && !st.isDir && st.size == canvas.bufferBytes()) {
             if (vfs.readAt(vfs::kWallpaperStatePath, 0u, canvas.data(), canvas.bufferBytes()) ==
                 canvas.bufferBytes()) {
+                font.setTargetPixelSize(prevPx);
+                return;
+            }
+        }
+        // Keep the A7-compatible internal BMP fallback separate from the raw
+        // 1-bit API file. A failed or truncated BMP never replaces the saved
+        // raw wallpaper and falls through to the normal ProgressCard.
+        const char* const candidates[] = {
+            vfs::kLegacyWallpaperBmpPath,
+            vfs::kLegacyBooksWallpaperBmpPath,
+        };
+        for (const char* path : candidates) {
+            vfs::VfsReadStream bmp;
+            if (!bmp.open(vfs, path)) continue;
+            if (gfx::renderBmpWallpaper(canvas, bmp, canvas.bounds()).ok()) {
                 font.setTargetPixelSize(prevPx);
                 return;
             }
