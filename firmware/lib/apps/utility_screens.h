@@ -5,10 +5,6 @@
 
 namespace apps {
 
-// Height of the bottom indoor strip on WeatherScreen: 0 when the board lacks a
-// temperature/humidity sensor, so render() and onEvent() dirty rects stay in sync.
-int16_t weatherIndoorStripHeight(const runtime::AppState& state, core::Rect viewport);
-
 class ClockScreen final : public runtime::IScreen {
 public:
     core::AppId appId() const override { return core::AppId::kClock; }
@@ -23,7 +19,7 @@ public:
                 core::Rect viewport, core::Rect damage) override;
 
 private:
-    void refreshHeaderTitle();
+    void refreshCalendar();
 
     const runtime::AppState* state_ = nullptr;
     const services::Config* config_ = nullptr;
@@ -32,7 +28,10 @@ private:
     uint16_t lastIndoorGen_ = 0;
     uint16_t lastWeatherGen_ = 0;
     bool validTime_ = false;
-    char headerTitle_[48]{};
+    bool lastStale_ = false;
+    uint8_t lastDay_ = 0;
+    char headerTitle_[24]{};
+    char lunar_[16]{};
 };
 
 class WeatherScreen final : public runtime::IScreen {
@@ -53,7 +52,8 @@ private:
     const services::Config* config_ = nullptr;
     uint16_t lastIndoorGen_ = 0;
     uint16_t lastWeatherGen_ = 0;
-    uint8_t lastSyncState_ = 0;
+    bool lastSyncing_ = false;
+    bool validTime_ = false;
     bool lastStale_ = false;
 };
 
@@ -125,6 +125,7 @@ public:
         kRtcChip,
         kSdEnabled,
         kSdMaxFreq,
+        kWifiNetwork,
         kBatteryCal,
         kClearCache,
         kHardwareInfo,
@@ -137,6 +138,8 @@ public:
     const char* barTitle() const override;
 
     void onEnter(runtime::ScreenContext& ctx) override;
+    void onSuspend(runtime::ScreenContext& ctx) override;
+    void onExit(runtime::ScreenContext& ctx) override { onSuspend(ctx); }
     void onResume(runtime::ScreenContext& ctx) override;
     void onEvent(const core::Event& ev, runtime::ScreenContext& ctx) override;
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
@@ -173,6 +176,7 @@ private:
     static constexpr uint16_t kDlgLayout = 425u;
     static constexpr uint16_t kDlgOrientation = 426u;
     static constexpr uint16_t kDlgStartupScreen = 427u;
+    static constexpr uint16_t kDlgWifiNetwork = 431u;
     static constexpr uint16_t kDlgWeatherInterval = 440u;
     static constexpr uint16_t kDlgRegion = 428u;
     static constexpr uint16_t kDlgRtcChip = 429u;

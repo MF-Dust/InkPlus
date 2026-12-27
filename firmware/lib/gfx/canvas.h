@@ -71,7 +71,8 @@ public:
                                uint16_t bw, uint16_t bh, bool black = true);
     void drawBitmap1BppScaled(int16_t x, int16_t y, const uint8_t* bitmap,
                               uint16_t srcW, uint16_t srcH,
-                              int16_t dstW, int16_t dstH, bool black = true);
+                              int16_t dstW, int16_t dstH, bool black = true,
+                              bool fromProgmem = false);
 
 private:
     bool mapToPhysical(int16_t lx, int16_t ly, uint16_t& px, uint16_t& py) const;

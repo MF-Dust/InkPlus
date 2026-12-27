@@ -54,6 +54,7 @@ extern const uint8_t kCloudSnow16[32];  // lucide: cloud-snow
 extern const uint8_t kCloudLightning16[32];  // lucide: cloud-lightning
 extern const uint8_t kWind16[32];  // lucide: wind
 extern const uint8_t kThermometer16[32];  // lucide: thermometer
+extern const uint8_t kDroplet16[32];  // lucide: droplet
 extern const uint8_t kWifi16[32];  // lucide: wifi
 extern const uint8_t kLink16[32];  // lucide: link-horizontal
 extern const uint8_t kPower16[32];  // lucide: power

@@ -462,18 +462,27 @@ void Canvas::drawBitmap1BppProgmem(int16_t x, int16_t y, const uint8_t* bitmap,
 
 void Canvas::drawBitmap1BppScaled(int16_t x, int16_t y, const uint8_t* bitmap,
                                   uint16_t srcW, uint16_t srcH,
-                                  int16_t dstW, int16_t dstH, bool black) {
+                                  int16_t dstW, int16_t dstH, bool black, bool fromProgmem) {
     if (!bitmap || srcW == 0u || srcH == 0u || dstW <= 0 || dstH <= 0) return;
     if (!core::Rect{x, y, dstW, dstH}.intersects(clip_)) return;
     const uint16_t rb = static_cast<uint16_t>((srcW + 7u) / 8u);
+    // The clip limits writes, never the origin of the sampling grid.
+    const int16_t first = x < clip_.x ? static_cast<int16_t>(clip_.x - x) : 0;
+    const int16_t end = x + dstW > clip_.right() ? static_cast<int16_t>(clip_.right() - x) : dstW;
     for (int16_t dy = 0; dy < dstH; ++dy) {
         const int16_t py = static_cast<int16_t>(y + dy);
         if (py < clip_.y || py >= clip_.bottom()) continue;
         const uint16_t sy = static_cast<uint16_t>((static_cast<uint32_t>(dy) * srcH) / static_cast<uint32_t>(dstH));
         const uint8_t* src = bitmap + static_cast<size_t>(sy) * rb;
-        for (int16_t dx = 0; dx < dstW; ++dx) {
+        uint16_t cached = UINT16_MAX;
+        uint8_t bits = 0;
+        for (int16_t dx = first; dx < end; ++dx) {
             const uint16_t sx = static_cast<uint16_t>((static_cast<uint32_t>(dx) * srcW) / static_cast<uint32_t>(dstW));
-            if (src[sx >> 3] & (0x80u >> (sx & 7u))) {
+            if (cached != (sx >> 3)) {
+                cached = sx >> 3;
+                bits = fromProgmem ? INKSLIP_PGM_READ_U8(src + cached) : src[cached];
+            }
+            if (bits & (0x80u >> (sx & 7u))) {
                 setPixel(static_cast<int16_t>(x + dx), py, black);
             }
         }

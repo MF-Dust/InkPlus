@@ -2,7 +2,6 @@
 #include "utility_screens_internal.h"
 
 #include <cstdio>
-#include <cstring>
 
 #include "display_numerals.h"
 #include "display_time.h"
@@ -16,8 +15,9 @@ namespace {
 using detail::activeLang;
 using detail::formatTempDigits;
 using detail::formatUtcZone;
-using detail::weatherIconByCode;
-
+using gfx::DisplayNumeralSize;
+using services::i18n::StrId;
+using services::i18n::tr;
 
 const char* localizedLunarFestival(services::i18n::Lang lang, services::LunarFestivalId fest) {
     using services::i18n::LunarFestival;
@@ -40,38 +40,125 @@ const char* localizedLunarFestival(services::i18n::Lang lang, services::LunarFes
             return nullptr;
     }
 }
+
+// Rendering and damage tracking share the exact same boundaries.
+struct ClockLayout {
+    core::Rect face;
+    core::Rect footer;
+    int16_t side;
+    bool large;
+};
+
+ClockLayout clockLayout(core::Rect viewport, bool minimal) {
+    const int16_t top = compositor::SystemBar::heightFor(viewport);
+    const int16_t margin = compositor::SystemBar::marginXFor(viewport);
+    const int16_t footer = viewport.h >= 200 ? 32 : 18;
+    const int16_t width = static_cast<int16_t>(viewport.w - 2 * margin);
+    const core::Rect face{static_cast<int16_t>(viewport.x + margin), static_cast<int16_t>(viewport.y + top),
+                          width, static_cast<int16_t>(viewport.h - top - footer)};
+    const bool large = face.h >= 200 && width >= 340;
+    // Reserve space for two digits and a clear gap to both vertical rules.
+    const int16_t side = static_cast<int16_t>((width - (large ? 168 : 104)) / 2);
+    return {face, {face.x, face.bottom(), width, footer},
+            static_cast<int16_t>(minimal || side < 72 ? 0 : side), large};
+}
+
+void drawTime(gfx::Canvas& canvas, core::Rect face, const char* digits, int16_t y, DisplayNumeralSize size) {
+    const int16_t width = static_cast<int16_t>(gfx::measureDisplayNumerals(digits, size));
+    gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(face.x + (face.w - width) / 2), y, digits, size);
+}
+
+void drawSide(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect side,
+              const char* date, const uint8_t* icon, const char* number, const char* unit) {
+    const bool large = font.pixelSize() > 12;
+    const int16_t cx = static_cast<int16_t>(side.x + side.w / 2);
+    int16_t dateY = static_cast<int16_t>(side.y + (side.h - font.pixelSize()) / 2);
+    if (number) {
+        const int16_t rule = static_cast<int16_t>(side.y + side.h * 2 / 3);
+        constexpr auto size = DisplayNumeralSize::kMedium;
+        const int16_t height = gfx::displayNumeralsHeight(size);
+        const int16_t gap = large ? 14 : 5;
+        const int16_t iconY = static_cast<int16_t>(side.y + (rule - side.y - 16 - gap - height) / 2);
+        canvas.drawBitmap1BppProgmem(cx - 8, iconY, icon, 16, 16);
+        const int16_t y = static_cast<int16_t>(iconY + 16 + gap);
+        const int16_t digits = static_cast<int16_t>(gfx::measureDisplayNumerals(number, size));
+        const int16_t width = static_cast<int16_t>(digits + (unit[0] ? 2 + font.measureText(unit) : 0));
+        if (width <= side.w - 4) {
+            const int16_t x = static_cast<int16_t>(cx - width / 2);
+            gfx::drawDisplayNumerals(canvas, x, y, number, size);
+            font.drawText(canvas, x + digits + 2, y + height - font.pixelSize(), unit, true);
+        } else {
+            // A signed or three-digit temperature must keep its unit inside the column.
+            char compact[detail::kTempDigitsCapacity + sizeof(uikit::kUnitCelsius)];
+            INKSLIP_SNPRINTF_P(compact, sizeof(compact), INKSLIP_PSTR("%s%s"), number, unit);
+            font.drawTextCentered(canvas, side.x, y, side.w, compact, true);
+        }
+        canvas.drawDottedHLine(side.x + 6, rule, side.w - 12, 2, true);
+        dateY = static_cast<int16_t>(rule + (side.bottom() - rule - font.pixelSize()) / 2);
+    }
+    font.drawTextCentered(canvas, side.x, dateY, side.w, date, true);
+}
+
+bool staleWeather(const runtime::AppState& state) {
+    return state.timeValid && state.weather.isStale(state.utcSeconds);
+}
+
+void drawFooter(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect area,
+                const runtime::AppState& state, services::i18n::Lang lang,
+                const char* lunar, const char* date, const char* weekday, bool minimal) {
+    canvas.drawHLine(area.x, area.y, area.w, true);
+    char text[80];
+    if (minimal) {
+        INKSLIP_SNPRINTF_P(text, sizeof(text), INKSLIP_PSTR("%s  %s%s%s"),
+                           date, weekday, lunar[0] ? "  " : "", lunar);
+    } else {
+        const auto& weather = state.weather;
+        const char* gap = lunar[0] ? "  " : "";
+        if (weather.hasData()) {
+            char temp[detail::kTempDigitsCapacity];
+            services::WeatherStore::formatTenths(weather.tempTenths, temp, sizeof(temp));
+            const char* condition = weather.condCode
+                                        ? services::i18n::weatherConditionName(lang, weather.condCode)
+                                        : weather.condition;
+            const auto label = staleWeather(state) ? StrId::kWeatherStaleTag : StrId::kClockOutdoor;
+            INKSLIP_SNPRINTF_P(text, sizeof(text), INKSLIP_PSTR("%s%s%s  %s%s  %s"),
+                               lunar, gap, tr(lang, label), temp, uikit::kUnitCelsius, condition);
+        } else {
+            INKSLIP_SNPRINTF_P(text, sizeof(text), INKSLIP_PSTR("%s%s%s"),
+                               lunar, gap, tr(lang, StrId::kClockToWeatherHint));
+        }
+    }
+    font.drawTextCentered(canvas, area.x, area.y + (area.h - font.pixelSize()) / 2, area.w, text, true);
+}
 }  // namespace
 
-// --- ClockScreen ---
-void ClockScreen::refreshHeaderTitle() {
+void ClockScreen::refreshCalendar() {
     const auto lang = activeLang(config_);
-    if (!state_ || !state_->timeValid) {
-        std::snprintf(headerTitle_, sizeof(headerTitle_), "%s",
-                      services::i18n::tr(lang, services::i18n::StrId::kClockTitle));
+    lunar_[0] = '\0';
+    lastDay_ = 0;
+    if (!state_->timeValid) {
+        std::snprintf(headerTitle_, sizeof(headerTitle_), "%s", tr(lang, StrId::kClockTitle));
         return;
     }
-    const auto dt = services::localTime(*config_, state_->utcSeconds);
-    const char* wd = services::i18n::weekdayName(lang, dt.weekday());
-    char lunarStr[24]{};
+    const auto utc = telemetry::DateTime::fromSeconds(state_->utcSeconds);
+    const int16_t offset = services::displayOffset(*config_, utc);
+    const auto dt = telemetry::shifted(utc, offset);
+    lastDay_ = dt.day;
+    char zone[16];
+    formatUtcZone(zone, sizeof(zone), offset);
+    char time[9];
+    services::formatTime(*config_, state_->utcSeconds, time);
+    INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%s - %s%s%s"),
+                       tr(lang, StrId::kClockTitle), zone, time[6] ? "  " : "", time + 6);
     if (services::i18n::localeShowLunar(lang)) {
         const services::LunarDate ld = services::gregorianToLunar(dt);
         if (ld.valid) {
-            const services::LunarFestivalId fest = services::lunarFestivalOf(ld);
             services::formatLunarWith(
-                ld, lunarStr, sizeof(lunarStr),
-                services::i18n::lunarLeapPrefix(lang),
-                localizedLunarFestival(lang, fest),
+                ld, lunar_, sizeof(lunar_), services::i18n::lunarLeapPrefix(lang),
+                localizedLunarFestival(lang, services::lunarFestivalOf(ld)),
                 services::i18n::lunarMonthName(lang, ld.month),
                 services::i18n::lunarDayName(lang, ld.day));
         }
-    }
-    if (lunarStr[0]) {
-        INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%02u-%02u %s  %.18s"),
-                           static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day), wd, lunarStr);
-    } else {
-        INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%04u-%02u-%02u %s"),
-                           static_cast<unsigned>(dt.year), static_cast<unsigned>(dt.month),
-                           static_cast<unsigned>(dt.day), wd);
     }
 }
 
@@ -87,33 +174,58 @@ void ClockScreen::onEnter(runtime::ScreenContext& ctx) {
     lastCleanMinute_ = lastMinute_ = ctx.state.utcSeconds / 60u;
     lastIndoorGen_ = ctx.state.indoorSampleGen;
     lastWeatherGen_ = ctx.state.weatherGen;
-    refreshHeaderTitle();
+    lastStale_ = staleWeather(ctx.state);
+    refreshCalendar();
+    if (ctx.config.autoTimeSyncEnabled) {
+        ctx.commands.push(core::Command::simple(core::CommandType::kSyncTime));
+    }
+    if (ctx.config.weatherSyncEnabled) ctx.commands.push(core::Command::syncWeather(false));
 }
 
 void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     state_ = &ctx.state;
     config_ = &ctx.config;
     if (ev.type == core::EventType::kTick) {
-        const uint32_t minute = ctx.state.utcSeconds / 60u;
-        if (minute != lastMinute_ || validTime_ != ctx.state.timeValid) {
-            validTime_ = ctx.state.timeValid;
-            lastMinute_ = minute;
-            lastIndoorGen_ = ctx.state.indoorSampleGen;
-            lastWeatherGen_ = ctx.state.weatherGen;
+        const auto& state = ctx.state;
+        const uint32_t minute = state.utcSeconds / 60u;
+        const bool timeChanged = validTime_ != state.timeValid || (state.timeValid && minute != lastMinute_);
+        const bool stale = staleWeather(state);
+        const bool indoorChanged = lastIndoorGen_ != state.indoorSampleGen;
+        const bool weatherChanged = lastWeatherGen_ != state.weatherGen || lastStale_ != stale;
+        if (!timeChanged && !indoorChanged && !weatherChanged) return;
+
+        const auto layout = clockLayout(ctx.compositor.viewport(), ctx.config.clockMinimalEnabled);
+        const auto& face = layout.face;
+        if (timeChanged) {
             const bool clean = minute - lastCleanMinute_ >= ctx.config.clockFullCleanMinutes;
+            // Longer jumps already require a clean refresh. Day 0 denotes an unset clock.
+            const uint8_t previousDay = lastDay_;
+            validTime_ = state.timeValid;
+            lastMinute_ = minute;
             if (clean) lastCleanMinute_ = minute;
-            refreshHeaderTitle();
-            ctx.compositor.invalidateFull(clean);
-        } else if (!ctx.config.clockMinimalEnabled &&
-                   (ctx.state.indoorSampleGen != lastIndoorGen_ ||
-                    ctx.state.weatherGen != lastWeatherGen_)) {
-            lastIndoorGen_ = ctx.state.indoorSampleGen;
-            lastWeatherGen_ = ctx.state.weatherGen;
-            ctx.compositor.invalidate(ctx.compositor.contentRect());
+            refreshCalendar();
+            if (clean || previousDay != lastDay_) {
+                ctx.compositor.invalidateFull(clean);
+            } else {
+                const int16_t side = layout.side;
+                ctx.compositor.invalidate({static_cast<int16_t>(face.x + side), face.y,
+                                           static_cast<int16_t>(face.w - side * 2), face.h});
+            }
         }
+        if (layout.side && indoorChanged && (state.boardCaps & core::kCapTempHumi)) {
+            ctx.compositor.invalidate({face.x, face.y, face.w, static_cast<int16_t>(face.h * 2 / 3)});
+        }
+        if (layout.side && weatherChanged) ctx.compositor.invalidate(layout.footer);
+        lastIndoorGen_ = state.indoorSampleGen;
+        lastWeatherGen_ = state.weatherGen;
+        lastStale_ = stale;
     } else if (ev.type == core::EventType::kAction) {
         if (ev.data.action == core::Action::kBack) {
             ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+        } else if (ev.data.action == core::Action::kNext) {
+            auto cmd = core::Command::simple(core::CommandType::kSyncTime);
+            cmd.arg16 = 1;
+            ctx.commands.push(cmd);
         } else if (ev.data.action == core::Action::kConfirm) {
             // In-place toggle between Clock and Weather (ADR-0022).
             ctx.commands.push(core::Command::replaceApp(core::AppId::kWeather));
@@ -122,138 +234,68 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
 }
 
 void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                         core::Rect viewport, core::Rect /*damage*/) {
+                         core::Rect viewport, core::Rect damage) {
+    if (!state_ || !config_) return;
     const auto lang = activeLang(config_);
-    using services::i18n::StrId;
-    using services::i18n::tr;
-
-    const int16_t top = compositor::SystemBar::heightFor(viewport);
-    const core::Rect content{0, top, viewport.w, static_cast<int16_t>(viewport.h - top)};
-    const bool large = (viewport.h >= 200);
-    const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
-    const bool minimal = config_ && config_->clockMinimalEnabled;
-    const int16_t splitX = minimal ? viewport.w : static_cast<int16_t>((viewport.w * 56) / 100);
-
-    char timeStr[9] = "--:--";
-    int16_t offset = config_ ? config_->utcOffsetMinutes : 0;
-    if (state_ && state_->timeValid && config_) {
-        services::formatTime(*config_, state_->utcSeconds, timeStr);
-        timeStr[5] = '\0'; // AM/PM is drawn using the small font below the digits.
-        offset = services::displayOffset(*config_, telemetry::DateTime::fromSeconds(state_->utcSeconds));
-    }
-
-    // Left hero clock zone: centered 44px numerals + dotted rule + UTC & Weather switch hint
-    const int16_t leftRuleY = static_cast<int16_t>(viewport.h - (large ? 38 : 26));
-    const int16_t clockZoneH = static_cast<int16_t>(leftRuleY - content.y);
-    const uint16_t numW = gfx::measureDisplayNumerals(timeStr, gfx::DisplayNumeralSize::kLarge);
-    const uint8_t numH = gfx::displayNumeralsHeight(gfx::DisplayNumeralSize::kLarge);
-    const int16_t nx = static_cast<int16_t>((splitX - static_cast<int16_t>(numW)) / 2);
-    const int16_t ny = static_cast<int16_t>(content.y + (clockZoneH - static_cast<int16_t>(numH)) / 2);
-    gfx::drawDisplayNumerals(canvas, nx > 4 ? nx : 4, ny > content.y + 2 ? ny : static_cast<int16_t>(content.y + 2),
-                             timeStr, gfx::DisplayNumeralSize::kLarge, true);
-
-    canvas.drawDottedHLine(marginX, leftRuleY, static_cast<int16_t>(splitX - marginX * 2), 2, true);
-
+    const auto layout = clockLayout(viewport, config_->clockMinimalEnabled);
+    const auto& face = layout.face;
+    const bool paintFace = face.intersects(damage);
+    const bool paintFooter = layout.footer.intersects(damage);
+    if (!paintFace && !paintFooter) return;
+    const bool large = layout.large;
+    const bool minimal = layout.side == 0;
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
-    const int16_t footY = static_cast<int16_t>(leftRuleY + (large ? 12 : 7));
-    char zone[16];
-    formatUtcZone(zone, sizeof(zone), offset);
-    font.drawText(canvas, marginX, footY, zone, true);
+    font.setTargetPixelSize(large ? 16 : 12);
 
-    const char* swHint = timeStr[6] ? timeStr + 6 : tr(lang, StrId::kClockToWeatherHint);
-    const uint16_t swW = font.measureText(swHint);
-    const int16_t swX = static_cast<int16_t>(splitX - marginX - static_cast<int16_t>(swW));
-    if (swX > marginX + 66) {
-        font.drawText(canvas, swX, footY, swHint, true);
+    char time[9] = "--:--";
+    char date[16] = "--";
+    const char* weekday = "--";
+    if (state_->timeValid) {
+        services::formatTime(*config_, state_->utcSeconds, time);
+        time[5] = '\0';  // The 12-hour suffix is in SystemBar.
+        const auto dt = services::localTime(*config_, state_->utcSeconds);
+        INKSLIP_SNPRINTF_P(date, sizeof(date), INKSLIP_PSTR("%04u-%02u-%02u"),
+                           static_cast<unsigned>(dt.year), static_cast<unsigned>(dt.month),
+                           static_cast<unsigned>(dt.day));
+        weekday = services::i18n::weekdayName(lang, dt.weekday());
     }
 
-    if (minimal) {
-        font.setTargetPixelSize(prevPx);
-        return;
-    }
-    // Crisp 1px vertical divider separating clock from indoor/outdoor telemetry (ADR-0022)
-    canvas.drawVLine(splitX, static_cast<int16_t>(content.y + 6),
-                     static_cast<int16_t>(content.h - 12), true);
-
-    const int16_t rightX = static_cast<int16_t>(splitX + marginX);
-    const int16_t rightEnd = static_cast<int16_t>(viewport.w - marginX);
-    const int16_t midY = static_cast<int16_t>(content.y + content.h / 2);
-    const uint8_t medH = gfx::displayNumeralsHeight(gfx::DisplayNumeralSize::kMedium);
-
-    // Right-top: Indoor sensor (SHT30)
-    const int16_t halfH = static_cast<int16_t>(content.h / 2);
-    const int16_t blockGap = large ? 26 : 20;
-    const int16_t blockH = static_cast<int16_t>(blockGap + static_cast<int16_t>(medH));
-    const int16_t inLabelY = large ? static_cast<int16_t>(content.y + (halfH - blockH) / 2)
-                                   : static_cast<int16_t>(content.y + 5);
-    canvas.drawBitmap1BppProgmem(rightX, inLabelY, gfx::icons::kThermometer16, 16, 16, true);
-    font.drawText(canvas, static_cast<int16_t>(rightX + 18), static_cast<int16_t>(inLabelY + 2),
-                  tr(lang, StrId::kClockIndoor), true);
-
-    const int16_t inValY = static_cast<int16_t>(inLabelY + blockGap);
-    if (state_ && state_->indoorValid) {
-        char tempNum[16];
-        formatTempDigits(state_->indoorTempC, tempNum, sizeof(tempNum));
-        const uint16_t tw = gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(rightX + 2), inValY,
-                                                     tempNum, gfx::DisplayNumeralSize::kMedium, true);
-        const int16_t unitX = static_cast<int16_t>(rightX + 4 + static_cast<int16_t>(tw));
-        const int16_t baseY = static_cast<int16_t>(inValY + static_cast<int16_t>(medH) - 12);
-        const uint16_t uw = uikit::drawDegreeC(canvas, font, unitX, baseY, true);
-        char humi[12];
-        INKSLIP_SNPRINTF_P(humi, sizeof(humi), INKSLIP_PSTR("%.0f%%"), static_cast<double>(state_->indoorHumiPct));
-        const uint16_t hw = font.measureText(humi);
-        const int16_t hx = static_cast<int16_t>(rightEnd - static_cast<int16_t>(hw));
-        if (hx > unitX + static_cast<int16_t>(uw) + 4) {
-            font.drawText(canvas, hx, baseY, humi, true);
+    if (paintFace && minimal) {
+        auto size = large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge150;
+        if (gfx::measureDisplayNumerals(time, size) > face.w) {
+            size = gfx::measureDisplayNumerals(time, DisplayNumeralSize::kLarge) <= face.w
+                       ? DisplayNumeralSize::kLarge : DisplayNumeralSize::kMedium;
         }
-    } else {
-        font.drawText(canvas, static_cast<int16_t>(rightX + 2), static_cast<int16_t>(inValY + 2),
-                      "--", true);
-    }
+        drawTime(canvas, face, time, face.y + (face.h - gfx::displayNumeralsHeight(size)) / 2, size);
+    } else if (paintFace) {
+        const auto size = large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge;
+        const int16_t height = gfx::displayNumeralsHeight(size);
+        const int16_t gap = large ? 12 : 2;
+        const int16_t y = static_cast<int16_t>(face.y + (face.h - 2 * height - gap) / 2);
+        time[2] = '\0';
+        drawTime(canvas, face, time, y, size);
+        drawTime(canvas, face, time + 3, y + height + gap, size);
 
-    // Dotted horizontal separator between Indoor and Outdoor
-    canvas.drawDottedHLine(rightX, midY, static_cast<int16_t>(rightEnd - rightX), 2, true);
-
-    // Right-bottom: Outdoor weather
-    const int16_t outLabelY = large ? static_cast<int16_t>(midY + (halfH - blockH) / 2)
-                                    : static_cast<int16_t>(midY + 5);
-    const bool hasOut = state_ && state_->weather.hasData();
-    canvas.drawBitmap1BppProgmem(rightX, outLabelY,
-                                 weatherIconByCode(hasOut ? state_->weather.condCode : 0u, false),
-                                 16, 16, true);
-    font.drawText(canvas, static_cast<int16_t>(rightX + 18), static_cast<int16_t>(outLabelY + 2),
-                  tr(lang, StrId::kClockOutdoor), true);
-
-    const int16_t outValY = static_cast<int16_t>(outLabelY + blockGap);
-    if (hasOut) {
-        char outTemp[16];
-        services::WeatherStore::formatTenths(state_->weather.tempTenths, outTemp, sizeof(outTemp), "");
-        const uint16_t tw = gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(rightX + 2), outValY,
-                                                     outTemp, gfx::DisplayNumeralSize::kMedium, true);
-        const int16_t unitX = static_cast<int16_t>(rightX + 4 + static_cast<int16_t>(tw));
-        const int16_t baseY = static_cast<int16_t>(outValY + static_cast<int16_t>(medH) - 12);
-        const uint16_t uw = uikit::drawDegreeC(canvas, font, unitX, baseY, true);
-        const char* cond = state_->weather.condCode != 0u
-                               ? services::i18n::weatherConditionName(lang, state_->weather.condCode)
-                               : state_->weather.condition;
-        if (cond && cond[0]) {
-            const uint16_t cw = font.measureText(cond);
-            const int16_t minCx = static_cast<int16_t>(unitX + static_cast<int16_t>(uw) + 4);
-            const int16_t prefCx = static_cast<int16_t>(rightEnd - static_cast<int16_t>(cw));
-            const int16_t cx = prefCx > minCx ? prefCx : minCx;
-            if (rightEnd > cx + 8) {
-                font.drawTextEllipsis(canvas, cx, baseY,
-                                      static_cast<uint16_t>(rightEnd - cx), cond, true);
-            }
+        const int16_t side = layout.side;
+        const int16_t inset = large ? 16 : 4;
+        canvas.drawVLine(face.x + side, face.y + inset, face.h - 2 * inset, true);
+        canvas.drawVLine(face.right() - side - 1, face.y + inset, face.h - 2 * inset, true);
+        const bool sensor = (state_->boardCaps & core::kCapTempHumi) != 0;
+        const bool valid = sensor && state_->indoorValid;
+        char temp[detail::kTempDigitsCapacity] = "--";
+        char humidity[sizeof("100")] = "--";
+        if (valid) {
+            formatTempDigits(state_->indoorTempC, temp, sizeof(temp));
+            INKSLIP_SNPRINTF_P(humidity, sizeof(humidity), INKSLIP_PSTR("%u"),
+                               detail::roundedHumidityPct(state_->indoorHumiPct));
         }
-    } else {
-        font.drawText(canvas, static_cast<int16_t>(rightX + 2), static_cast<int16_t>(outValY + 2),
-                      "--", true);
+        drawSide(canvas, font, {face.x, face.y, side, face.h}, weekday,
+                 gfx::icons::kThermometer16, sensor ? temp : nullptr, valid ? uikit::kUnitCelsius : "");
+        drawSide(canvas, font, {static_cast<int16_t>(face.right() - side), face.y, side, face.h}, date,
+                 gfx::icons::kDroplet16, sensor ? humidity : nullptr, valid ? "%" : "");
     }
-
+    if (paintFooter) drawFooter(canvas, font, layout.footer, *state_, lang, lunar_, date, weekday, minimal);
     font.setTargetPixelSize(prevPx);
 }
-
 
 }  // namespace apps

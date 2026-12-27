@@ -46,9 +46,24 @@ inline void formatUtcZone(char* out, size_t cap, int16_t minutes) {
     INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("UTC%c%02u:%02u"), minutes < 0 ? '-' : '+', mag / 60u, mag % 60u);
 }
 
+// Full int16_t range in tenths, including the sign, decimal point and terminator.
+inline constexpr size_t kTempDigitsCapacity = sizeof("-3276.8");
+
 inline void formatTempDigits(float tempC, char* out, size_t cap) {
     const int tenths = static_cast<int>(tempC >= 0.0f ? (tempC * 10.0f + 0.5f) : (tempC * 10.0f - 0.5f));
     services::WeatherStore::formatTenths(static_cast<int16_t>(tenths), out, cap, "");
+}
+
+inline unsigned roundedHumidityPct(float percent) {
+    if (!(percent > 0.0f)) return 0u;
+    if (percent >= 100.0f) return 100u;
+    return static_cast<unsigned>(percent + 0.5f);
+}
+
+inline void formatTenthsMb(char* out, size_t cap, uint32_t kibibytes) {
+    const uint32_t tenths = static_cast<uint32_t>((kibibytes * 10ull + 512u) / 1024u);
+    INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%lu.%lu MB"),
+                       static_cast<unsigned long>(tenths / 10u), static_cast<unsigned long>(tenths % 10u));
 }
 
 }  // namespace apps::detail

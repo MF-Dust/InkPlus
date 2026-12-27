@@ -320,10 +320,16 @@ static const uint8_t kMedBitmaps[759] DISP_NUM_PROGMEM = {
     0x03, 0xC0, 0x00,
 };
 
+bool usesMediumGlyphs(DisplayNumeralSize size) {
+    return size == DisplayNumeralSize::kMedium || size == DisplayNumeralSize::kMedium150 ||
+           size == DisplayNumeralSize::kMedium200;
+}
+
 bool findGlyph(uint32_t cp, DisplayNumeralSize size, NumeralGlyph& out, const uint8_t*& bmpBase) {
-    const NumeralGlyph* table = (size == DisplayNumeralSize::kLarge) ? kLargeGlyphs : kMedGlyphs;
-    const uint8_t count = (size == DisplayNumeralSize::kLarge) ? kLargeCount : kMedCount;
-    bmpBase = (size == DisplayNumeralSize::kLarge) ? kLargeBitmaps : kMedBitmaps;
+    const bool large = !usesMediumGlyphs(size);
+    const NumeralGlyph* table = large ? kLargeGlyphs : kMedGlyphs;
+    const uint8_t count = large ? kLargeCount : kMedCount;
+    bmpBase = large ? kLargeBitmaps : kMedBitmaps;
     // Fast O(1) direct index for ASCII digits '0'..'9' (always entries 0..9).
     if (cp >= '0' && cp <= '9') {
         DISP_NUM_MEMCPY(&out, &table[cp - '0'], sizeof(NumeralGlyph));
@@ -340,58 +346,58 @@ bool findGlyph(uint32_t cp, DisplayNumeralSize size, NumeralGlyph& out, const ui
     return false;
 }
 
-}  // namespace
-
-uint8_t displayNumeralsHeight(DisplayNumeralSize size) {
-    return (size == DisplayNumeralSize::kLarge) ? kLargeHeight : kMedHeight;
+int16_t scaled(int16_t value, DisplayNumeralSize size) {
+    if (size == DisplayNumeralSize::kLarge200 || size == DisplayNumeralSize::kMedium200) return static_cast<int16_t>(value * 2);
+    if (size == DisplayNumeralSize::kLarge150 || size == DisplayNumeralSize::kMedium150) return static_cast<int16_t>(value + value / 2);
+    return value;
 }
 
-uint16_t measureDisplayNumerals(const char* text, DisplayNumeralSize size) {
+// Use the same advance rounding when measuring and drawing scaled glyphs.
+uint16_t layoutNumerals(Canvas* canvas, int16_t x, int16_t y, const char* text,
+                        DisplayNumeralSize size, bool black) {
     if (!text) return 0;
     const size_t len = std::strlen(text);
     size_t pos = 0;
-    uint16_t total = 0;
+    uint16_t width = 0;
     while (pos < len) {
         const auto dec = decodeUtf8(text + pos, len - pos);
         pos += dec.bytesConsumed;
         if (dec.codepoint == ' ') {
-            total = static_cast<uint16_t>(total + ((size == DisplayNumeralSize::kLarge) ? 8u : 5u));
+            width += scaled(usesMediumGlyphs(size) ? 5 : 8, size);
             continue;
         }
         NumeralGlyph g{};
-        const uint8_t* bmpBase = nullptr;
-        if (findGlyph(dec.codepoint, size, g, bmpBase)) {
-            total = static_cast<uint16_t>(total + g.advanceX);
+        const uint8_t* base = nullptr;
+        if (!findGlyph(dec.codepoint, size, g, base)) continue;
+        if (canvas) {
+            const int16_t gx = static_cast<int16_t>(x + width + scaled(g.offsetX, size));
+            const int16_t gy = static_cast<int16_t>(y + scaled(g.offsetY, size));
+            const uint8_t* bitmap = base + g.bitmapOffset;
+            if (size != DisplayNumeralSize::kLarge && size != DisplayNumeralSize::kMedium) {
+                canvas->drawBitmap1BppScaled(gx, gy, bitmap, g.width, g.height,
+                                             scaled(g.width, size), scaled(g.height, size), black, true);
+            } else {
+                canvas->drawBitmap1BppProgmem(gx, gy, bitmap, g.width, g.height, black);
+            }
         }
+        width += scaled(g.advanceX, size);
     }
-    return total;
+    return width;
+}
+
+}  // namespace
+
+uint8_t displayNumeralsHeight(DisplayNumeralSize size) {
+    return static_cast<uint8_t>(scaled(usesMediumGlyphs(size) ? kMedHeight : kLargeHeight, size));
+}
+
+uint16_t measureDisplayNumerals(const char* text, DisplayNumeralSize size) {
+    return layoutNumerals(nullptr, 0, 0, text, size, true);
 }
 
 uint16_t drawDisplayNumerals(Canvas& canvas, int16_t x, int16_t y,
                              const char* text, DisplayNumeralSize size, bool black) {
-    if (!text) return 0;
-    const size_t len = std::strlen(text);
-    size_t pos = 0;
-    int16_t curX = x;
-    while (pos < len) {
-        const auto dec = decodeUtf8(text + pos, len - pos);
-        pos += dec.bytesConsumed;
-        if (dec.codepoint == ' ') {
-            curX = static_cast<int16_t>(curX + ((size == DisplayNumeralSize::kLarge) ? 8 : 5));
-            continue;
-        }
-        NumeralGlyph g{};
-        const uint8_t* bmpBase = nullptr;
-        if (findGlyph(dec.codepoint, size, g, bmpBase)) {
-            canvas.drawBitmap1BppProgmem(
-                static_cast<int16_t>(curX + g.offsetX),
-                static_cast<int16_t>(y + g.offsetY),
-                bmpBase + g.bitmapOffset,
-                g.width, g.height, black);
-            curX = static_cast<int16_t>(curX + g.advanceX);
-        }
-    }
-    return static_cast<uint16_t>(curX - x);
+    return layoutNumerals(&canvas, x, y, text, size, black);
 }
 
 }  // namespace gfx
