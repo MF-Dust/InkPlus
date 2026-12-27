@@ -14,6 +14,7 @@ import {
   type MemoSlip,
   type OkResponse,
   type PublicConfig,
+  type RssSubscriptions,
   type SystemInfo,
   type WeatherPayload,
   type WeatherStatusResponse,
@@ -75,6 +76,7 @@ let mockSavedWifi = [
   { ssid: 'Studio-2.4G', active: false },
   { ssid: 'Guest', active: false },
 ];
+let mockRss: RssSubscriptions = { relay: '', feeds: '' };
 let mockMemo: MemoSlip = {
   title: '今日阅读',
   body: '完成第 4 章\n记录三个值得回看的段落',
@@ -236,23 +238,18 @@ async function mockJson<T>(
     case 'configGet': return mockConfig as T;
     case 'configPatch': {
       const patch = (options?.body ?? {}) as ConfigPatch;
-      mockConfig = { ...mockConfig, ...patch };
-      if (typeof patch.wifiSsid === 'string' && patch.wifiSsid.length > 0) {
+      const { wifiPassword, weatherApiKey, ...publicPatch } = patch;
+      mockConfig = { ...mockConfig, ...publicPatch };
+      if (typeof patch.wifiSsid === 'string') {
         const ssid = patch.wifiSsid;
-        mockSavedWifi = [
-          { ssid, active: true },
-          ...mockSavedWifi.filter((item) => item.ssid !== ssid).map((item) => ({ ...item, active: false })),
-        ].slice(0, 4);
+        mockSavedWifi = mockSavedWifi.map(item => ({ ...item, active: item.ssid === ssid }));
+        if (ssid && !mockSavedWifi.some(item => item.active)) mockSavedWifi.push({ ssid, active: true });
       }
       return { ok: true } as T;
     }
     case 'configReset':
-      mockConfig = { ...PUBLIC_CONFIG_DEFAULTS, utcOffsetMinutes: 480, wifiSsid: 'InkSlip-Lab' };
-      mockSavedWifi = [
-        { ssid: 'InkSlip-Lab', active: true },
-        { ssid: 'Studio-2.4G', active: false },
-        { ssid: 'Guest', active: false },
-      ];
+      mockConfig = { ...PUBLIC_CONFIG_DEFAULTS, utcOffsetMinutes: 480, wifiSsid: mockConfig.wifiSsid,
+        wifiAutoConnectEnabled: mockConfig.wifiAutoConnectEnabled, locale: mockConfig.locale };
       mockActiveFontPath = '/fonts/NotoSansCJK-Regular.rfnt';
       mockActiveUiFontPath = '';
       return { ok: true } as T;
@@ -267,6 +264,12 @@ async function mockJson<T>(
       const body = (options?.body ?? {}) as { path?: string; target?: string };
       if (body.target === 'ui') mockActiveUiFontPath = body.path ?? '';
       else mockActiveFontPath = body.path ?? '';
+      return { ok: true } as T;
+    }
+    case 'rssGet': return mockRss as T;
+    case 'rssPut': {
+      const { relay, feeds } = options?.body as RssSubscriptions;
+      mockRss = { relay, feeds };
       return { ok: true } as T;
     }
     case 'memoGet': return mockMemo as T;
@@ -309,7 +312,7 @@ async function mockJson<T>(
         { ssid: 'Guest', rssi: -78, channel: 11, encrypted: false },
       ] } as T;
     case 'wifiNetworks':
-      return { maxNetworks: 4, networks: mockSavedWifi } as T;
+      return { maxNetworks: 0, networks: mockSavedWifi } as T;
     case 'wifiSetActive': {
       const body = (options?.body ?? {}) as { ssid?: string };
       if (!body.ssid || !mockSavedWifi.some((item) => item.ssid === body.ssid)) {
@@ -504,6 +507,14 @@ export function clearCache(): Promise<OkResponse> {
 
 export function getSystemScreen(): Promise<ArrayBuffer> {
   return requestBinary(API_ENDPOINTS.systemScreen);
+}
+
+export function getRss(): Promise<RssSubscriptions> {
+  return requestJson<RssSubscriptions>(API_ENDPOINTS.rssGet);
+}
+
+export function putRss(body: RssSubscriptions): Promise<OkResponse> {
+  return requestJson<OkResponse>(API_ENDPOINTS.rssPut, { body });
 }
 
 export function getConfig(): Promise<PublicConfig> {

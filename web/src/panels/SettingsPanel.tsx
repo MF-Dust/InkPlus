@@ -2,6 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import {
   forgetWifi,
   getConfig,
+  getRss,
+  putRss,
   listWifiNetworks,
   patchConfig,
   resetConfig,
@@ -18,11 +20,14 @@ import {
   PUBLIC_CONFIG_DEFAULTS,
   type ConfigPatch,
   type PublicConfig,
+  type RssSubscriptions,
   type WifiNetwork,
   type WifiSavedNetwork,
 } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
+import { FieldGroup, TextAreaField, TextField } from '../components/ui/Form';
+import { rssLines, rssPayload } from '../utils/rss';
 import { utf8ByteLength } from '../utils/format';
 import { apiErrorText } from '../utils/errors';
 import { DisplayTab } from './settings/DisplayTab';
@@ -72,8 +77,12 @@ function validateConfig(draft: PublicConfig, wifiPassword: string, t: Messages):
 
 function splitConfigPatch(patch: Record<string, unknown>, maxBytes = 480): ConfigPatch[] {
   const chunks: ConfigPatch[] = [];
+  // A new SSID and its password must reach the device in the same request.
+  const { wifiSsid, wifiPassword, ...other } = patch;
   let current: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(patch)) {
+  if (wifiSsid !== undefined) current.wifiSsid = wifiSsid;
+  if (wifiPassword !== undefined) current.wifiPassword = wifiPassword;
+  for (const [k, v] of Object.entries(other)) {
     const candidate = { ...current, [k]: v };
     if (Object.keys(current).length > 0 && utf8ByteLength(JSON.stringify(candidate)) > maxBytes) {
       chunks.push(current as ConfigPatch);
@@ -96,11 +105,12 @@ export function SettingsPanel({
   const [tab, setTab] = useState<SettingsTabKey>('reading');
   const [saved, setSaved] = useState<PublicConfig>(PUBLIC_CONFIG_DEFAULTS);
   const [draft, setDraft] = useState<PublicConfig>(PUBLIC_CONFIG_DEFAULTS);
+  const [rss, setRss] = useState<RssSubscriptions | null>(null);
+  const [savedRss, setSavedRss] = useState<RssSubscriptions | null>(null);
   const [wifiPassword, setWifiPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [networks, setNetworks] = useState<WifiNetwork[]>([]);
   const [savedNetworks, setSavedNetworks] = useState<WifiSavedNetwork[]>([]);
-  const [maxSavedNetworks, setMaxSavedNetworks] = useState(4);
   const [scanning, setScanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -110,9 +120,8 @@ export function SettingsPanel({
     try {
       const res = await listWifiNetworks();
       setSavedNetworks(res.networks);
-      setMaxSavedNetworks(res.maxNetworks);
-    } catch {
-      setSavedNetworks([]);
+    } catch (err) {
+      onToast(apiErrorText(t, err, t.common.actionFail), 'err');
     }
   }
 
@@ -124,6 +133,10 @@ export function SettingsPanel({
       setWifiPassword('');
       onConfigLoaded(cfg);
       await loadSavedWifi();
+      const { relay, feeds } = await getRss();
+      const subscriptions = { relay, feeds: rssLines(feeds) };
+      setSavedRss(subscriptions);
+      setRss(subscriptions);
     } catch (err) {
       onToast(apiErrorText(t, err, t.common.actionFail), 'err');
     }
@@ -135,19 +148,23 @@ export function SettingsPanel({
   }, []);
 
   function setField<K extends keyof PublicConfig>(key: K, value: PublicConfig[K]) {
+    if (key === 'wifiSsid' && value !== draft.wifiSsid) setWifiPassword('');
     setDraft((prev) => ({ ...prev, [key]: value }));
   }
 
   const errors = validateConfig(draft, wifiPassword, t);
-  const errorCount = Object.keys(errors).length;
+  const rssDirty = rss && (rss.relay !== savedRss?.relay || rss.feeds !== savedRss?.feeds || !!rss.key);
+  const subscriptions = rssDirty && rss ? rssPayload(rss) : null;
+  const invalidRss = rssDirty && !subscriptions;
+  const errorCount = Object.keys(errors).length + Number(!!invalidRss);
 
   const patch: Record<string, unknown> = {};
   for (const key of Object.keys(draft) as (keyof PublicConfig)[]) {
     if (draft[key] !== saved[key]) patch[key] = draft[key];
   }
   if (wifiPassword.length > 0) patch.wifiPassword = wifiPassword;
-  const dirtyCount = Object.keys(patch).length;
-  const canSave = dirtyCount > 0 && errorCount === 0 && !saving;
+  const dirtyCount = Object.keys(patch).length + Number(!!rssDirty);
+  const canSave = dirtyCount > 0 && errorCount === 0 && !saving && wifiBusySsid === null;
 
   useEffect(() => {
     onDirtyChange(dirtyCount > 0);
@@ -163,6 +180,12 @@ export function SettingsPanel({
       setSaved(draft);
       setWifiPassword('');
       onConfigLoaded(draft);
+      if (subscriptions) {
+        await putRss(subscriptions);
+        const next = { relay: subscriptions.relay, feeds: rssLines(subscriptions.feeds) };
+        setSavedRss(next);
+        setRss(next);
+      }
       await loadSavedWifi();
       onToast(t.settings.saved, 'ok');
     } catch (err) {
@@ -215,6 +238,7 @@ export function SettingsPanel({
     setWifiBusySsid(ssid);
     try {
       await setActiveWifi(ssid);
+      setWifiPassword('');
       const cfg = await getConfig();
       setSaved((prev) => ({ ...prev, wifiSsid: cfg.wifiSsid }));
       setDraft((prev) => ({ ...prev, wifiSsid: cfg.wifiSsid }));
@@ -238,9 +262,10 @@ export function SettingsPanel({
         setWifiBusySsid(ssid);
         try {
           await forgetWifi(ssid);
+          if (draft.wifiSsid === ssid) setWifiPassword('');
           const cfg = await getConfig();
           setSaved((prev) => ({ ...prev, wifiSsid: cfg.wifiSsid }));
-          setDraft((prev) => ({ ...prev, wifiSsid: cfg.wifiSsid }));
+          if (draft.wifiSsid === ssid) setDraft((prev) => ({ ...prev, wifiSsid: cfg.wifiSsid }));
           onConfigLoaded(cfg);
           await loadSavedWifi();
           onToast(t.settings.savedWifiForgot, 'ok');
@@ -291,11 +316,25 @@ export function SettingsPanel({
           onScan={() => void handleScanWifi()}
           onPickNetwork={pickNetwork}
           savedNetworks={savedNetworks}
-          maxSavedNetworks={maxSavedNetworks}
+          saving={saving}
           wifiBusySsid={wifiBusySsid}
           onSelectNetwork={(ssid) => void handleSelectNetwork(ssid)}
           onForgetNetwork={handleForgetNetwork}
         />
+      )}
+      {tab === 'network' && rss && (
+        <div class="form-grid">
+          <FieldGroup title={t.settings.rss} />
+          <TextField label={t.settings.rssRelay} value={rss.relay} maxLength={127}
+            disabled={saving} onInput={(relay) => setRss({ ...rss, relay })} />
+          <TextField label={t.settings.rssKey} type="password" autoComplete="new-password"
+            value={rss.key ?? ''} maxLength={64} hint={t.settings.rssKeyHint}
+            disabled={saving} onInput={(key) => setRss({ ...rss, key })} />
+          <TextAreaField full label={t.settings.rssFeeds} value={rss.feeds} rows={4}
+            placeholder={t.settings.rssExample}
+            hint={t.settings.rssHint} error={invalidRss ? t.settings.rssInvalid : undefined}
+            disabled={saving} onInput={(feeds) => setRss({ ...rss, feeds })} />
+        </div>
       )}
       {tab === 'power' && <PowerTab {...formProps} />}
       {tab === 'hardware' && <HardwareTab {...formProps} />}
@@ -317,6 +356,7 @@ export function SettingsPanel({
             disabled={saving}
             onClick={() => {
               setDraft(saved);
+              setRss(savedRss);
               setWifiPassword('');
             }}
           >

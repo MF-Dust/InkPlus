@@ -268,6 +268,8 @@ export const API_ENDPOINTS = {
   fontsList: { id: "fontsList", method: "GET", path: "/api/fonts", auth: "token", requiresCsrfHeader: false },
   fontsSetActive: { id: "fontsSetActive", method: "PUT", path: "/api/fonts/active", auth: "token", requiresCsrfHeader: true },
   fontsInstallSystem: { id: "fontsInstallSystem", method: "POST", path: "/api/fonts/system", auth: "token", requiresCsrfHeader: true },
+  rssGet: { id: "rssGet", method: "GET", path: "/api/rss", auth: "token", requiresCsrfHeader: false },
+  rssPut: { id: "rssPut", method: "PUT", path: "/api/rss", auth: "token", requiresCsrfHeader: true },
   weatherGet: { id: "weatherGet", method: "GET", path: "/api/weather", auth: "token", requiresCsrfHeader: false },
   weatherPut: { id: "weatherPut", method: "PUT", path: "/api/weather", auth: "token", requiresCsrfHeader: true },
   weatherSync: { id: "weatherSync", method: "POST", path: "/api/weather/sync", auth: "token", requiresCsrfHeader: true },
@@ -342,6 +344,12 @@ export interface SystemInfo {
 
 export interface OkResponse {
   ok: boolean;
+}
+
+export interface RssSubscriptions {
+  relay: string;
+  feeds: string;
+  key?: string;
 }
 
 export interface MemoSlip {

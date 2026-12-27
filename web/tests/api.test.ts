@@ -5,11 +5,14 @@ import {
   authenticate,
   clearAuthToken,
   enqueue,
+  forgetWifi,
   getAuthToken,
   getSystemInfo,
+  listWifiNetworks,
   onUnauthorized,
   patchConfig,
   setActiveFont,
+  setActiveWifi,
   setAuthToken,
 } from '../src/api';
 
@@ -80,6 +83,36 @@ test('api attaches X-Reader on non-GET and X-Reader-Token on authenticated endpo
     });
   } finally {
     globalThis.fetch = origFetch;
+    clearAuthToken();
+  }
+});
+
+test('saved Wi-Fi keeps the full list and selects or forgets the exact SSID', async () => {
+  const ssid = '书房 + 2.4G & #1';
+  const networks = Array.from({ length: 24 }, (_, i) => ({
+    ssid: i === 23 ? ssid : `Lab-${i}`,
+    active: i === 0,
+  }));
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input, init) => {
+    const url = new URL(String(input), 'http://device.invalid');
+    calls.push(`${init?.method} ${url.pathname}`);
+    if (init?.method === 'GET') return Response.json({ maxNetworks: 0, networks });
+    if (init?.method === 'PUT') assert.deepEqual(JSON.parse(String(init.body)), { ssid });
+    if (init?.method === 'DELETE') assert.equal(url.searchParams.get('ssid'), ssid);
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  try {
+    setAuthToken('fixture');
+    const saved = await listWifiNetworks();
+    assert.equal(saved.maxNetworks, 0);
+    assert.deepEqual(saved.networks, networks);
+    await setActiveWifi(saved.networks[23].ssid);
+    await forgetWifi(ssid);
+    assert.deepEqual(calls, ['GET /api/wifi/networks', 'PUT /api/wifi/active', 'DELETE /api/wifi/networks']);
+  } finally {
+    globalThis.fetch = original;
     clearAuthToken();
   }
 });

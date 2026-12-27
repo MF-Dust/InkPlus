@@ -421,6 +421,14 @@ export interface Messages {
     readonly optRegionFixed: string;
     readonly lblAutoSntp: string;
     readonly hiddenSsid: string;
+    readonly rss: string;
+    readonly rssRelay: string;
+    readonly rssKey: string;
+    readonly rssKeyHint: string;
+    readonly rssFeeds: string;
+    readonly rssExample: string;
+    readonly rssHint: string;
+    readonly rssInvalid: string;
     readonly networkHint: string;
     readonly wifiSelected: (ssid:string) => string;
     readonly lblZone: string;
@@ -489,8 +497,12 @@ export interface Messages {
     readonly hintPass: string;
     readonly lblWifiAutoConnect: string;
     readonly hintWifiAutoConnect: string;
+    readonly lblWifiNetwork: string;
+    readonly wifiNetworkNone: string;
+    readonly wifiNetworkChanged: string;
+    readonly wifiNetworkSelectFail: string;
     readonly secSavedWifi: string;
-    readonly hintSavedWifi: (max:number) => string;
+    readonly hintSavedWifi: string;
     readonly savedWifiEmpty: string;
     readonly savedWifiActive: string;
     readonly savedWifiUse: string;
@@ -900,6 +912,14 @@ const _STR_PATHS: readonly (readonly [string, string])[] = [
   ["settings", "optRegionFixed"],
   ["settings", "lblAutoSntp"],
   ["settings", "hiddenSsid"],
+  ["settings", "rss"],
+  ["settings", "rssRelay"],
+  ["settings", "rssKey"],
+  ["settings", "rssKeyHint"],
+  ["settings", "rssFeeds"],
+  ["settings", "rssExample"],
+  ["settings", "rssHint"],
+  ["settings", "rssInvalid"],
   ["settings", "networkHint"],
   ["settings", "lblZone"],
   ["settings", "lblRtcChip"],
@@ -967,7 +987,12 @@ const _STR_PATHS: readonly (readonly [string, string])[] = [
   ["settings", "hintPass"],
   ["settings", "lblWifiAutoConnect"],
   ["settings", "hintWifiAutoConnect"],
+  ["settings", "lblWifiNetwork"],
+  ["settings", "wifiNetworkNone"],
+  ["settings", "wifiNetworkChanged"],
+  ["settings", "wifiNetworkSelectFail"],
   ["settings", "secSavedWifi"],
+  ["settings", "hintSavedWifi"],
   ["settings", "savedWifiEmpty"],
   ["settings", "savedWifiActive"],
   ["settings", "savedWifiUse"],
@@ -1147,7 +1172,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "最近成功",
       "在线天气自动同步",
       "联网后自动同步天气",
-      "设备连接局域网（STA）后按设定间隔从天气源拉取数据。",
+      "进入时钟或天气时使用已选 Wi-Fi 刷新，停留期间按设定间隔更新。",
       "天气数据源",
       "心知天气 Seniverse (HTTP)",
       "高德天气 AMap (HTTP)",
@@ -1386,7 +1411,15 @@ export const I18N: Record<LocaleCode, Messages> = {
       "固定 UTC 偏移",
       "连网时自动校时",
       "(隐藏网络)",
-      "保存 Wi-Fi 凭据后，下次进入传书模式将优先尝试加入该局域网，超时自动回退为设备热点。",
+      "RSS 订阅",
+      "A7RSS1 中继地址 (HTTP)",
+      "中继密钥",
+      "留空保留同一中继的密钥。仅限可信网络，密钥和订阅地址以明文传输。",
+      "订阅源",
+      "名称 | 订阅地址",
+      "每行填写名称和公开网址，用 | 分隔，最多 8 行。保存后在设备上打开文件 / RSS 阅读。",
+      "请检查中继、密钥、订阅格式和长度。",
+      "在这里添加 Wi-Fi。也可在设备的“系统与硬件”中选择已保存的网络。",
       "固定时区偏移",
       "外部 RTC 芯片",
       "BL8025T（默认）",
@@ -1449,22 +1482,27 @@ export const I18N: Record<LocaleCode, Messages> = {
       "目录模式按路径浏览；简易模式按存储分区组织。",
       "开启后在文件管理器中显示隐藏文件、点文件与系统目录（仍隔离内部 /etc、/usr、/var）。",
       "开机默认进入的界面；上次功能仅记录阅读、文件、时钟与天气。",
-      "留空则传书模式直接开启热点；保存后优先连接该局域网。",
-      "留空表示不修改已保存的密码。",
+      "留空并保存会取消选择，已保存的网络仍会保留。",
+      "留空时沿用该网络的密码。新网络留空表示无需密码。",
       "自动连接已选 Wi-Fi",
       "关闭后进入传书模式时直接开启设备热点。",
       "已保存的 Wi-Fi",
+      "未选择",
+      "已切换 Wi-Fi",
+      "切换 Wi-Fi 失败",
+      "已保存的 Wi-Fi",
+      "保存数量取决于设备可用空间。选择网络后，校时、天气和 RSS 会使用它。",
       "尚未保存 Wi-Fi 网络",
       "当前",
       "选择",
       "忘记",
-      "当前 Wi-Fi 已切换，下次传书将优先连接",
+      "已切换 Wi-Fi，下次联网时生效",
       "已删除该 Wi-Fi 的保存凭据",
       "切换 Wi-Fi 网络失败",
       "忘记 Wi-Fi 网络失败",
       "忘记 Wi-Fi",
       "留空使用默认的 pool.ntp.org。",
-      "仅在传书模式成功连接 Wi-Fi 时校时一次。",
+      "每次进入时钟时使用已选 Wi-Fi 校时。传书连接局域网后也会校时一次。",
       "正在恢复默认设置...",
       "正在更新 Wi-Fi...",
       "无线固件升级 (OTA)",
@@ -1532,7 +1570,6 @@ export const I18N: Record<LocaleCode, Messages> = {
         autoTurnOption: (seconds:number) => `${seconds} 秒`,
         channel: (channel:number) => `信道 ${channel}`,
         wifiSelected: (ssid:string) => `已填入 Wi-Fi 名称: ${ssid}`,
-        hintSavedWifi: (max:number) => `最多保存 ${max} 个网络；新增网络时替换最早的非当前网络。`,
         cfmForgetWifiMsg: (ssid:string) => `确认忘记「${ssid}」？其保存的密码也会从设备移除。`,
         invalidNumber: (min:number, max:number) => `请输入 ${min} 至 ${max} 之间的整数`,
         invalidText: (max:number) => `内容过长，最多 ${max} 字节`,
@@ -1665,7 +1702,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Last success",
       "Automatic Online Weather Sync",
       "Sync weather automatically when online",
-      "Fetches outdoor weather over Wi-Fi STA from the selected provider at the chosen interval.",
+      "Refresh when opening Clock or Weather and at the selected interval over the selected Wi-Fi.",
       "Weather Provider",
       "Seniverse (HTTP)",
       "AMap Weather (HTTP)",
@@ -1904,7 +1941,15 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Fixed UTC Offset",
       "Auto Time Sync on STA Connect",
       "(hidden network)",
-      "Saved Wi-Fi credentials are tried first on the next TransferMode session, falling back to AP mode on timeout.",
+      "RSS subscriptions",
+      "A7RSS1 relay address (HTTP)",
+      "Relay key",
+      "Leave blank to keep the key for the same relay. Only use trusted networks. The key and feed URLs travel in plain text.",
+      "Feeds",
+      "Feed name | URL",
+      "One name and public URL per line, separated by |. Up to 8 feeds. After saving, open Files / RSS reader on the device.",
+      "Check the relay, key, feed format and length.",
+      "Add Wi-Fi here. You can also choose a saved network under System & Hardware on the device.",
       "Fixed UTC Offset",
       "External RTC Chip",
       "BL8025T (Default)",
@@ -1967,22 +2012,27 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Directory browses by path; Simple organizes by storage partitions.",
       "Show dotfiles, FAT hidden/system entries, and OS system folders in the file manager (/etc, /usr, /var stay isolated).",
       "Screen opened on boot; Last Screen records only Reader, Files, Clock, and Weather.",
-      "Leave blank to start AP directly; when saved, TransferMode tries this LAN first.",
-      "Leave blank to keep the saved password unchanged.",
+      "Save a blank name to clear the selection and keep all saved networks.",
+      "Leave blank to reuse this network's password or add a new open network.",
       "Auto-Connect Selected Wi-Fi",
       "When off, TransferMode starts the device AP immediately.",
+      "Saved Wi-Fi",
+      "None selected",
+      "Wi-Fi selected",
+      "Failed to select Wi-Fi",
       "Saved Wi-Fi Networks",
+      "Available storage determines how many networks you can save. Time, weather and RSS use the selected network.",
       "No saved Wi-Fi networks",
       "Active",
       "Select",
       "Forget",
-      "Selected Wi-Fi is now active and will be tried first in TransferMode",
+      "Wi-Fi selected for the next connection",
       "Saved credentials for this Wi-Fi removed",
       "Failed to select Wi-Fi network",
       "Failed to forget Wi-Fi network",
       "Forget Wi-Fi",
       "Leave blank to use the default pool.ntp.org.",
-      "Syncs once per TransferMode session after STA connects.",
+      "Sync when opening the clock and once when TransferMode joins the selected network.",
       "Resetting settings...",
       "Updating Wi-Fi...",
       "Wireless Firmware Update (OTA)",
@@ -2050,7 +2100,6 @@ export const I18N: Record<LocaleCode, Messages> = {
         autoTurnOption: (seconds:number) => `${seconds}s`,
         channel: (channel:number) => `Channel ${channel}`,
         wifiSelected: (ssid:string) => `Selected Wi-Fi SSID: ${ssid}`,
-        hintSavedWifi: (max:number) => `Save up to ${max} networks; adding another replaces the oldest non-active one.`,
         cfmForgetWifiMsg: (ssid:string) => `Forget "${ssid}"? Its saved password will be removed from the device.`,
         invalidNumber: (min:number, max:number) => `Enter a whole number from ${min} to ${max}`,
         invalidText: (max:number) => `Too long. Maximum is ${max} bytes.`,

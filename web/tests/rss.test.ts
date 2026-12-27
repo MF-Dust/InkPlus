@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { rssLines, rssPayload } from '../src/utils/rss';
+import { getRss, putRss, setAuthToken, clearAuthToken } from '../src/api';
+import { API_HEADERS, API_ENDPOINTS } from '../src/generated/schema';
+
+const relay = 'http://relay.invalid/';
+const line = '阅读|https://example.invalid/feed?a=b&c=d';
+
+test('RSS keeps names paired with each URL across edits and validates byte limits', () => {
+  const feeds = line + '\nNews | http://example.invalid/rss';
+  const payload = rssPayload({ relay, feeds });
+  assert.equal(rssLines(payload!.feeds), feeds.replace(' | ', '|'));
+  assert.equal(rssPayload({ relay, feeds: '文'.repeat(11) + line }), null);
+  assert.equal(rssPayload({ relay, feeds: line + '|' }), null);
+  assert.equal(rssPayload({ relay: 'https://relay.invalid/', feeds }), null);
+  assert.equal(rssPayload({ relay, feeds: 'x|file:///books' }), null);
+  assert.equal(rssPayload({ relay, feeds: Array(9).fill(line).join('\n') }), null);
+  assert.ok(rssPayload({ relay, feeds: Array(8).fill(line).join('\n') }));
+  assert.deepEqual(rssPayload({ relay: '', feeds: '' }), { relay: '', feeds: '', key: '' });
+});
+
+test('RSS uses the authenticated device queue and sends the write header only on PUT', async () => {
+  const restore = globalThis.fetch;
+  let busy = false;
+  const calls: string[] = [];
+  setAuthToken('test-only');
+  globalThis.fetch = async (url, init) => {
+    assert.equal(busy, false);
+    busy = true;
+    assert.equal(url, API_ENDPOINTS.rssGet.path);
+    const headers = new Headers(init?.headers);
+    assert.ok(headers.has(API_HEADERS.authToken));
+    calls.push(init!.method!);
+    assert.equal(headers.has(API_HEADERS.csrf), init?.method === 'PUT');
+    await Promise.resolve();
+    busy = false;
+    return Response.json(init?.method === 'GET' ? { relay, feeds: line } : { ok: true });
+  };
+  try {
+    const [cfg] = await Promise.all([getRss(), putRss({ relay, feeds: line })]);
+    assert.deepEqual(cfg, { relay, feeds: line });
+    assert.deepEqual(calls, ['GET', 'PUT']);
+  } finally {
+    clearAuthToken();
+    globalThis.fetch = restore;
+  }
+});

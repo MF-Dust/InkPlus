@@ -18,11 +18,12 @@ export function NetworkTab({
   onScan,
   onPickNetwork,
   savedNetworks,
-  maxSavedNetworks,
+  saving,
   wifiBusySsid,
   onSelectNetwork,
   onForgetNetwork,
 }: NetworkTabProps) {
+  const busy = saving || wifiBusySsid !== null;
   return (
     <>
       <p class="note">{t.settings.networkHint}</p>
@@ -32,6 +33,7 @@ export function NetworkTab({
         <TextField
           label={t.settings.lblSsid}
           value={draft.wifiSsid}
+          disabled={busy}
           maxLength={32}
           placeholder={t.settings.phSsid}
           hint={t.settings.hintSsid}
@@ -45,6 +47,7 @@ export function NetworkTab({
           <div class="input-row">
             <input
               id="settings-wifi-pass"
+              disabled={busy || !draft.wifiSsid}
               class={`input${errors.wifiPassword ? ' input--error' : ''}`}
               type={showPassword ? 'text' : 'password'}
               maxLength={64}
@@ -91,7 +94,7 @@ export function NetworkTab({
                     type="button"
                     class="wifi-row"
                     key={`${net.ssid}-${net.channel}`}
-                    disabled={!net.ssid}
+                    disabled={!net.ssid || busy}
                     onClick={() => onPickNetwork(net.ssid)}
                   >
                     <Wifi size={ICON_SIZE.md} class="row-icon" />
@@ -118,7 +121,7 @@ export function NetworkTab({
 
         <FieldGroup
           title={t.settings.secSavedWifi}
-          description={t.settings.hintSavedWifi(maxSavedNetworks)}
+          description={t.settings.hintSavedWifi}
         />
         <div class="field field--full">
           {savedNetworks.length === 0 ? (
@@ -136,7 +139,7 @@ export function NetworkTab({
                     <span class="wifi-actions">
                       <Button
                         size="sm"
-                        disabled={net.active || wifiBusySsid !== null}
+                        disabled={net.active || busy}
                         onClick={() => onSelectNetwork(net.ssid)}
                       >
                         {wifiBusySsid === net.ssid ? t.settings.wifiBusy : t.settings.savedWifiUse}
@@ -144,7 +147,7 @@ export function NetworkTab({
                       <Button
                         size="sm"
                         variant="danger"
-                        disabled={wifiBusySsid !== null}
+                        disabled={busy}
                         onClick={() => onForgetNetwork(net.ssid)}
                       >
                         {t.settings.savedWifiForget}
