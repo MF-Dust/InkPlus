@@ -23,5 +23,6 @@ void tickTransfer(uint32_t nowMs);
 void stopTransfer();
 
 bool transferActive();
+bool transferOnSelectedWifi();
 
 }  // namespace net

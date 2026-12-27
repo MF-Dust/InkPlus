@@ -4,11 +4,6 @@
 namespace net {
 
 namespace {
-#if defined(FIRMWARE_TARGET_ESP8266)
-// The core dispatches this callback on the loop. It never borrows a TransferServer.
-uint32_t sntpGeneration = 0;
-#endif
-
 uint32_t randomForAuth(void*) { return platform::randomU32(); }
 
 // Surfaces a failed start / SoftAP fallback: toast and leave TransferMode via the command queue.
@@ -23,54 +18,60 @@ void reportFailure(runtime::AppRuntime& rt, uint32_t nowMs) {
 bool TransferServer::begin(uint32_t nowMs) {
     auth_.begin(randomForAuth, nullptr, nowMs);
 
-    loadWifiHistory();
     const services::Config& cfg = rt_.config();
+    if (cfg.wifiSsid[0]) history_.remember(*rt_.vfs(), cfg.wifiSsid, cfg.wifiPassword);
     const bool trySta = services::shouldStartWifiSta(cfg.wifiAutoConnectEnabled, cfg.wifiSsid);
     wifi_.start(trySta ? cfg.wifiSsid : "", trySta ? cfg.wifiPassword : "", nowMs);
     if (wifi_.mode() == WifiManager::Mode::kOff) return false;
 
     const char* keys[] = {api::kHeaderCsrf, api::kHeaderAuthToken};
     server_.collectHeaders(keys, 2u);
-    server_.on(PGM_C(api::kPathAuth), HTTP_POST, []() { self().handleAuth(); });
-    server_.on(PGM_C(api::kPathSystemInfo), HTTP_GET, []() { self().handleSystemInfo(); });
-    server_.on(PGM_C(api::kPathSystemTime), HTTP_POST, []() { self().handleSystemTime(); });
-    server_.on(PGM_C(api::kPathSystemScreen), HTTP_GET, []() { self().handleSystemScreen(); });
-    server_.on(PGM_C(api::kPathConfigGet), HTTP_GET, []() { self().handleConfigGet(); });
-    server_.on(PGM_C(api::kPathConfigPatch), HTTP_PATCH, []() { self().handleConfigPatch(); });
-    server_.on(PGM_C(api::kPathConfigReset), HTTP_POST, []() { self().handleConfigReset(); });
-    server_.on(PGM_C(api::kPathFsList), HTTP_GET, []() { self().handleFsList(); });
-    server_.on(PGM_C(api::kPathFsDownload), HTTP_GET, []() { self().handleFsDownload(); });
-    server_.on(PGM_C(api::kPathFsUpload), HTTP_POST, []() { self().handleFsUploadRequest(); },
-               []() { self().handleFsUploadChunk(); });
-    server_.on(PGM_C(api::kPathFsMkdir), HTTP_POST, []() { self().handleFsMkdir(); });
-    server_.on(PGM_C(api::kPathFsMove), HTTP_POST, []() { self().handleFsMove(); });
-    server_.on(PGM_C(api::kPathFsDelete), HTTP_DELETE, []() { self().handleFsDelete(); });
-    server_.on(PGM_C(api::kPathBookStateGet), HTTP_GET, []() { self().handleBookStateGet(); });
-    server_.on(PGM_C(api::kPathBookStateDelete), HTTP_DELETE, []() { self().handleBookStateDelete(); });
-    server_.on(PGM_C(api::kPathFontsList), HTTP_GET, []() { self().handleFontsList(); });
-    server_.on(PGM_C(api::kPathFontsSetActive), HTTP_PUT, []() { self().handleFontsSetActive(); });
-    server_.on(PGM_C(api::kPathFontsInstallSystem), HTTP_POST, []() { self().handleFontsInstallSystem(); });
-    server_.on(PGM_C(api::kPathWallpaperPut), HTTP_PUT, []() { self().handleWallpaperRequest(); },
-               []() { self().handleWallpaperChunk(); });
-    server_.on(PGM_C(api::kPathWallpaperDelete), HTTP_DELETE, []() { self().handleWallpaperDelete(); });
-    server_.on(PGM_C(api::kPathWifiScan), HTTP_GET, []() { self().handleWifiScan(); });
-    server_.on(PGM_C(api::kPathWifiNetworks), HTTP_GET, []() { self().handleWifiNetworks(); });
-    server_.on(PGM_C(api::kPathWifiNetworks), HTTP_DELETE, []() { self().handleWifiForget(); });
-    server_.on(PGM_C(api::kPathWifiSetActive), HTTP_PUT, []() { self().handleWifiSetActive(); });
-    server_.on(PGM_C(api::kPathOtaUpload), HTTP_POST, []() { self().handleOtaRequest(); },
-               []() { self().handleOtaChunk(); });
-    server_.on(PGM_C(api::kPathWeatherGet), HTTP_ANY, []() {
+    // Use one std::function target type for all ordinary HTTP callbacks.
+    auto route = [this](const char* path, HTTPMethod method, void (*handler)()) {
+        server_.on(path, method, handler);
+    };
+    route(PGM_C(api::kPathAuth), HTTP_POST, []() { self().handleAuth(); });
+    route(PGM_C(api::kPathSystemInfo), HTTP_GET, []() { self().handleSystemInfo(); });
+    route(PGM_C(api::kPathSystemTime), HTTP_POST, []() { self().handleSystemTime(); });
+    route(PGM_C(api::kPathSystemScreen), HTTP_GET, []() { self().handleSystemScreen(); });
+    route(PGM_C(api::kPathConfigGet), HTTP_GET, []() { self().handleConfigGet(); });
+    route(PGM_C(api::kPathConfigPatch), HTTP_PATCH, []() { self().handleConfigPatch(); });
+    route(PGM_C(api::kPathConfigReset), HTTP_POST, []() { self().handleConfigReset(); });
+    route(PGM_C(api::kPathFsList), HTTP_GET, []() { self().handleFsList(); });
+    route(PGM_C(api::kPathFsDownload), HTTP_GET, []() { self().handleFsDownload(); });
+    server_.on(PGM_C(api::kPathFsUpload), HTTP_POST, +[]() { self().handleFsUploadRequest(); },
+               +[]() { self().handleFsUploadChunk(); });
+    route(PGM_C(api::kPathFsMkdir), HTTP_POST, []() { self().handleFsMkdir(); });
+    route(PGM_C(api::kPathFsMove), HTTP_POST, []() { self().handleFsMove(); });
+    route(PGM_C(api::kPathFsDelete), HTTP_DELETE, []() { self().handleFsDelete(); });
+    route(PGM_C(api::kPathBookStateGet), HTTP_GET, []() { self().handleBookStateGet(); });
+    route(PGM_C(api::kPathBookStateDelete), HTTP_DELETE, []() { self().handleBookStateDelete(); });
+    route(PGM_C(api::kPathFontsList), HTTP_GET, []() { self().handleFontsList(); });
+    route(PGM_C(api::kPathFontsSetActive), HTTP_PUT, []() { self().handleFontsSetActive(); });
+    route(PGM_C(api::kPathFontsInstallSystem), HTTP_POST, []() { self().handleFontsInstallSystem(); });
+    server_.on(PGM_C(api::kPathWallpaperPut), HTTP_PUT, +[]() { self().handleWallpaperRequest(); },
+               +[]() { self().handleWallpaperChunk(); });
+    route(PGM_C(api::kPathWallpaperDelete), HTTP_DELETE, []() { self().handleWallpaperDelete(); });
+    route(PGM_C(api::kPathWifiScan), HTTP_GET, []() { self().handleWifiScan(); });
+    route(PGM_C(api::kPathWifiNetworks), HTTP_GET, []() { self().handleWifiNetworks(); });
+    route(PGM_C(api::kPathWifiNetworks), HTTP_DELETE, []() { self().handleWifiForget(); });
+    route(PGM_C(api::kPathWifiSetActive), HTTP_PUT, []() { self().handleWifiSetActive(); });
+    server_.on(PGM_C(api::kPathOtaUpload), HTTP_POST, +[]() { self().handleOtaRequest(); },
+               +[]() { self().handleOtaChunk(); });
+    route(PGM_C(api::kPathWeatherGet), HTTP_ANY, []() {
         if (self().server_.method() == HTTP_GET) self().handleWeatherGet();
         else if (self().server_.method() == HTTP_PUT) self().handleWeatherPut();
         else self().sendError(api::kErrMethodNotAllowed, api::kErrMethodNotAllowedStatus);
     });
-    server_.on(PGM_C(api::kPathWeatherSync), HTTP_POST, []() { self().handleWeatherSync(); });
-    server_.on(PGM_C(api::kPathMemoGet), HTTP_GET, []() { self().handleMemoGet(); });
-    server_.on(PGM_C(api::kPathMemoPut), HTTP_PUT, []() { self().handleMemoPut(); });
-    server_.on(PGM_C(api::kPathSystemCacheClear), HTTP_POST, []() { self().handleCacheClear(); });
-    server_.on(PGM_C(api::kPathSystemAction), HTTP_POST, []() { self().handleSystemAction(); });
-    server_.on("/", HTTP_GET, []() { self().handleRoot(); });
-    server_.onNotFound([]() { self().handleNotFound(); });
+    route(PGM_C(api::kPathWeatherSync), HTTP_POST, []() { self().handleWeatherSync(); });
+    route(PGM_C(api::kPathRssGet), HTTP_GET, []() { self().handleRss(false); });
+    route(PGM_C(api::kPathRssPut), HTTP_PUT, []() { self().handleRss(true); });
+    route(PGM_C(api::kPathMemoGet), HTTP_GET, []() { self().handleMemoGet(); });
+    route(PGM_C(api::kPathMemoPut), HTTP_PUT, []() { self().handleMemoPut(); });
+    route(PGM_C(api::kPathSystemCacheClear), HTTP_POST, []() { self().handleCacheClear(); });
+    route(PGM_C(api::kPathSystemAction), HTTP_POST, []() { self().handleSystemAction(); });
+    route("/", HTTP_GET, []() { self().handleRoot(); });
+    server_.onNotFound(+[]() { self().handleNotFound(); });
     server_.begin();
     publishPending_ = true;
     return true;
@@ -88,14 +89,16 @@ void TransferServer::tick(uint32_t nowMs) {
         }
         return;
     }
+#if !defined(INKSLIP_A7_SIM)
     tickCaptiveDns();
+#endif
     publishWorkspace();
     server_.handleClient();
     pollTimeSync(nowMs);
 }
 
 void TransferServer::shutdown() {
-    stopTimeSync();
+    timeSync_.stop();
     stopCaptiveDns();
     server_.stop();
     wifi_.stop();
@@ -143,7 +146,11 @@ void TransferServer::publishWorkspace() {
     if (connecting || wifi_.ip()[0] == '\0') {
         ws->url[0] = '\0';
     } else {
+#if defined(INKSLIP_A7_SIM)
+        snprintf_P(ws->url, sizeof(ws->url), PSTR("http://%s:8080"), wifi_.ip());
+#else
         snprintf_P(ws->url, sizeof(ws->url), PSTR("http://%s"), wifi_.ip());
+#endif
     }
     ws->isApMode = ap;
     ws->staConnecting = connecting;
@@ -209,14 +216,8 @@ void TransferServer::tickCaptiveDns() {
     if (!dnsStarted_) {
         if (dnsAttempted_) return;
         dnsAttempted_ = true;
-        unsigned a = 0u, b = 0u, c = 0u, d = 0u;
-        char extra = '\0';
-        if (std::sscanf(wifi_.ip(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 ||
-            a > 255u || b > 255u || c > 255u || d > 255u) {
-            return;
-        }
-        const IPAddress apIp(static_cast<uint8_t>(a), static_cast<uint8_t>(b),
-                             static_cast<uint8_t>(c), static_cast<uint8_t>(d));
+        IPAddress apIp;
+        if (!apIp.fromString(wifi_.ip())) return;
         if (!dns_.start(53u, String(F("*")), apIp)) return;
         dnsStarted_ = true;
     }
@@ -234,7 +235,11 @@ void TransferServer::stopCaptiveDns() {
 
 void TransferServer::sendPortalRedirect() {
     char location[32];
+#if defined(INKSLIP_A7_SIM)
+    snprintf_P(location, sizeof(location), PSTR("http://%s:8080/"), wifi_.ip());
+#else
     std::snprintf(location, sizeof(location), "http://%s/", wifi_.ip());
+#endif
     server_.sendHeader(String(F("Cache-Control")), api::kHeaderCacheControl);
     server_.sendHeader(String(F("Location")), String(location));
     server_.send_P(302, PSTR("text/html; charset=utf-8"),
@@ -309,50 +314,25 @@ void TransferServer::handleAuth() {
     }
 }
 
-void TransferServer::stopTimeSync() {
-    if (!syncPending_) return;
-#if defined(FIRMWARE_TARGET_ESP8266)
-    sntp_stop();
-#else
-    esp_sntp_stop();
-#endif
-    syncPending_ = false;
+bool TransferServer::selectedSta() const {
+    return wifi_.mode() == WifiManager::Mode::kSta &&
+           std::strcmp(wifi_.staSsid(), rt_.config().wifiSsid) == 0;
+}
+
+bool transferOnSelectedWifi() {
+    auto* server = TransferServer::instance();
+    return server && server->selectedSta();
 }
 
 void TransferServer::pollTimeSync(uint32_t nowMs) {
-    const auto& cfg = rt_.config();
-    if (!cfg.autoTimeSyncEnabled || wifi_.mode() != WifiManager::Mode::kSta) {
-        stopTimeSync();
-        return;
-    }
-    if (!syncAttempted_) {
+    if (!rt_.config().autoTimeSyncEnabled || !selectedSta()) {
+        timeSync_.stop();
+    } else if (!syncAttempted_) {
         syncAttempted_ = true;
-        syncPending_ = true;
-        syncStart_ = nowMs;
-#if defined(FIRMWARE_TARGET_ESP8266)
-        syncGeneration_ = sntpGeneration;
-        settimeofday_cb([](bool fromSntp) { if (fromSntp) ++sntpGeneration; });
-#else
-        sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
-#endif
-        // Both server strings outlive this transfer, including any pending DNS resolution.
-        configTime(0, 0, cfg.ntpServer[0] ? cfg.ntpServer : "pool.ntp.org");
-        return;
+        timeSync_.start(rt_.config().ntpServer, nowMs);
+    } else {
+        timeSync_.tick(rt_, nowMs, true);
     }
-    if (!syncPending_) return;
-#if defined(FIRMWARE_TARGET_ESP8266)
-    const bool ready = syncGeneration_ != sntpGeneration;
-#else
-    const bool ready = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
-#endif
-    if (!ready && nowMs - syncStart_ < 20000u) return;
-    stopTimeSync();
-    uint32_t utc;
-    const bool ok = ready && services::runtimeUtcSeconds(time(nullptr), utc) && rt_.syncUtcSeconds(utc);
-    using namespace services::i18n;
-    rt_.compositor().showToast(tr(langFromConfig(cfg.locale),
-                                  ok ? StrId::kSettingsSynced : StrId::kSettingsSyncFailed),
-                               nowMs, 2200u);
 }
 
 void TransferServer::sendOk() {

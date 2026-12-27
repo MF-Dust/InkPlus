@@ -250,7 +250,7 @@ void TransferServer::handleWeatherGet() {
                                              : static_cast<uint8_t>(st.indoorHumiPct + 0.5f));
     beginJson(200u);
     JsonWriter w;
-    w.begin(sink, this);
+    w.begin(sink, &server_);
     (void)services::writeWeatherStatusJson(st.weather, stale, indoorSupported, st.indoorValid,
                                            indoorTempTenths, indoorHumiPct, st.indoorRange,
                                            st.weatherSync, w);
@@ -285,8 +285,40 @@ void TransferServer::handleWeatherPut() {
 
 void TransferServer::handleWeatherSync() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
-    requestWeatherSync(rt_, true, platform::millisNow());
+    requestWeatherSync(true);
     sendOk();
+}
+
+void TransferServer::handleRss(bool write) {
+    if (!authorize(services::AuthLevel::kToken, write)) return;
+    auto* ws = rt_.arena().transfer();
+    if (!ws || !rt_.vfs()) {
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    auto& cfg = ws->rss;
+    const bool loaded = cfg.load(*rt_.vfs());
+    if (!write) {
+        beginJson(200);
+        JsonWriter w;
+        w.begin(sink, &server_);
+        services::writeRssJson(cfg, w);
+        endJson(w);
+    } else {
+        static_assert(sizeof(cfg) <= sizeof(ws->ioBuf));
+        if (loaded) std::memcpy(ws->ioBuf, &cfg, sizeof(cfg));
+        const String body = server_.arg(String(F("plain")));
+        if (body.length() > 2304u || std::strlen(body.c_str()) != body.length() ||
+            !services::parseRssJson(body.c_str(), cfg)) {
+            sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
+        } else if (loaded && !std::memcmp(ws->ioBuf, &cfg, sizeof(cfg))) {
+            sendOk();
+        } else if (!cfg.save(*rt_.vfs())) {
+            sendError(api::kErrInternal, api::kErrInternalStatus);
+        } else sendOk();
+        std::memset(ws->ioBuf, 0, sizeof(cfg));
+    }
+    std::memset(&cfg, 0, sizeof(cfg));
 }
 
 void TransferServer::handleMemoGet() {

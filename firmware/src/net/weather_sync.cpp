@@ -5,20 +5,12 @@
 #include <cstring>
 #include <new>
 
-#if defined(FIRMWARE_TARGET_ESP8266)
-#include <ESP8266WiFi.h>
-#include <WiFiClient.h>
-#include <time.h>
-#else
-#include <WiFi.h>
-#include <WiFiClient.h>
-#include <time.h>
-#endif
+#include "net/network_transport.h"
+#include "net/time_sync.h"
 
 #include "app_runtime.h"
 #include "fhs_paths.h"
 #include "net/transfer_server.h"
-#include "platform/platform_hal.h"
 #include "progmem.h"
 #include "record_store.h"
 #include "i18n_generated.h"
@@ -59,8 +51,6 @@ namespace {
 
 constexpr uint32_t kWifiConnectTimeoutMs = 15000u;
 constexpr uint32_t kHttpStepTimeoutMs = 10000u;
-constexpr uint32_t kSntpIntervalMs = 86400000u;  // 24 hours
-constexpr uint32_t kUnixEpoch2020 = 1577836800u;
 constexpr size_t kMaxHttpBodyBytes = 2048u;
 
 enum class Phase : uint8_t {
@@ -72,7 +62,7 @@ enum class Phase : uint8_t {
 };
 
 struct SyncSession {
-    WiFiClient client;
+    TcpClient client;
     services::WeatherSnapshot staged = services::WeatherSnapshot::empty();
     char body[kMaxHttpBodyBytes + 1u]{};
     size_t bodyLen = 0u;
@@ -83,9 +73,7 @@ struct SyncSession {
     bool statusOk = false;
     uint8_t step = 0u;
     uint8_t stepCount = 1u;
-    bool ownsWifi = false;
     bool manual = false;
-    bool sntpStarted = false;
 };
 
 struct ControllerState {
@@ -93,64 +81,35 @@ struct ControllerState {
     Phase phase = Phase::kIdle;
     uint32_t deadlineMs = 0u;
     uint32_t lastAttemptMs = 0u;
-    uint32_t lastSntpMs = 0u;
+    TimeSync time;
     bool hasAttempted = false;
     bool manualPending = false;
     bool autoPending = false;
+    bool timeRequested = false;
+    bool manualTime = false;
+    bool ownsWifi = false;
+    bool fromSettings = false;
 };
 
 ControllerState gSync{};
 
-void releaseSession(bool turnOffWifi) {
+void releaseSession() {
     if (gSync.session) {
         gSync.session->client.stop();
-        const bool shouldOff = turnOffWifi && gSync.session->ownsWifi && !transferActive();
         delete gSync.session;
         gSync.session = nullptr;
-        if (shouldOff) {
-            WiFi.disconnect(true);
-            WiFi.mode(WIFI_OFF);
-        }
     }
     gSync.phase = Phase::kIdle;
-}
-
-void pollOpportunisticSntp(runtime::AppRuntime& rt, uint32_t nowMs) {
-    if (!gSync.session || !gSync.session->sntpStarted) return;
-    const time_t nowEpoch = ::time(nullptr);
-    if (nowEpoch >= static_cast<time_t>(kUnixEpoch2020)) {
-        const uint32_t utcSec = static_cast<uint32_t>(nowEpoch - static_cast<time_t>(kUnixEpoch2020));
-        if (rt.syncUtcSeconds(utcSec)) {
-            rt.mutableState().timeValid = true;
-            rt.mutableState().utcSeconds = utcSec;
-            gSync.lastSntpMs = nowMs;
-            gSync.session->sntpStarted = false;
-        }
+    if (gSync.ownsWifi && !gSync.time.pending()) {
+        radio.disconnect(true);
+        radio.mode(WIFI_OFF);
+        gSync.ownsWifi = false;
     }
-}
-
-void startOpportunisticSntp(const runtime::AppRuntime& rt) {
-    if (!gSync.session || !gSync.session->ownsWifi) return;
-    const auto& cfg = rt.config();
-    if (!cfg.autoTimeSyncEnabled) return;
-    const bool needSntp = !rt.state().timeValid || gSync.lastSntpMs == 0u ||
-                          (rt.state().nowMs - gSync.lastSntpMs) >= kSntpIntervalMs;
-    if (!needSntp) return;
-    const char* server = cfg.ntpServer[0] ? cfg.ntpServer : nullptr;
-    if (server) {
-        ::configTime(0, 0, server);
-    } else {
-        char srv1[16];
-        INKSLIP_PGM_STRNCPY(srv1, INKSLIP_PSTR("pool.ntp.org"), sizeof(srv1) - 1u);
-        srv1[sizeof(srv1) - 1u] = '\0';
-        ::configTime(0, 0, srv1);
-    }
-    gSync.session->sntpStarted = true;
 }
 
 void finishFailure(runtime::AppRuntime& rt, services::WeatherSyncError err, uint32_t nowMs) {
-    const bool manual = gSync.session && gSync.session->manual;
-    releaseSession(true);
+    const bool manual = gSync.session ? gSync.session->manual : gSync.manualPending;
+    releaseSession();
     auto& ws = rt.mutableState().weatherSync;
     ws.state = services::WeatherSyncState::kError;
     ws.error = err;
@@ -169,7 +128,6 @@ void finishSuccess(runtime::AppRuntime& rt, uint32_t nowMs) {
         gSync.phase = Phase::kIdle;
         return;
     }
-    pollOpportunisticSntp(rt, nowMs);
     const bool manual = gSync.session->manual;
     const uint32_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0u;
     if (!services::finalizeSyncedWeather(gSync.session->staged, utcSec)) {
@@ -186,7 +144,7 @@ void finishSuccess(runtime::AppRuntime& rt, uint32_t nowMs) {
         return;
     }
     rt.mutableState().weather = gSync.session->staged;
-    releaseSession(true);
+    releaseSession();
 
     auto& ws = rt.mutableState().weatherSync;
     ws.state = services::WeatherSyncState::kOk;
@@ -206,88 +164,31 @@ void finishSuccess(runtime::AppRuntime& rt, uint32_t nowMs) {
     }
 }
 
-bool beginSession(runtime::AppRuntime& rt, bool manual, uint32_t nowMs) {
+void prepareWeather(runtime::AppRuntime& rt, uint32_t nowMs) {
     const auto& cfg = rt.config();
     const auto provider = static_cast<services::WeatherProvider>(cfg.weatherProvider);
-
-    // Pre-validate request parameters before touching the Wi-Fi radio.
     services::HttpRequestSpec checkReq;
-    services::WeatherSyncError err = services::WeatherSyncError::kNone;
+    services::WeatherSyncError err;
     if (!services::buildWeatherRequest(provider, cfg.weatherLocation, cfg.weatherApiKey, 0u,
                                        checkReq, err)) {
-        auto& ws = rt.mutableState().weatherSync;
-        ws.state = services::WeatherSyncState::kError;
-        ws.error = err;
-        gSync.lastAttemptMs = nowMs;
-        if (rt.state().timeValid) ws.lastAttemptUtcSec = rt.state().utcSeconds;
-        if (!manual && ws.consecutiveFailures < 255u) ++ws.consecutiveFailures;
-        gSync.hasAttempted = true;
-        rt.notifyWeatherUpdated();
-        if (manual) {
-            rt.compositor().showToast(weatherSyncErrorText(rt, err), nowMs, 2600u);
-        }
-        return false;
+        finishFailure(rt, err, nowMs);
+        return;
     }
-
-    const bool reuseTransferSta = transferActive();
-    if (reuseTransferSta) {
-        if (WiFi.status() != WL_CONNECTED || WiFi.getMode() != WIFI_STA) {
-            if (manual) {
-                auto& ws = rt.mutableState().weatherSync;
-                ws.state = services::WeatherSyncState::kError;
-                ws.error = services::WeatherSyncError::kNoWifiCreds;
-                gSync.lastAttemptMs = nowMs;
-                rt.notifyWeatherUpdated();
-                rt.compositor().showToast(weatherSyncErrorText(rt, services::WeatherSyncError::kNoWifiCreds), nowMs, 2600u);
-            }
-            return false;
-        }
-    } else if (cfg.wifiSsid[0] == '\0') {
-        auto& ws = rt.mutableState().weatherSync;
-        ws.state = services::WeatherSyncState::kError;
-        ws.error = services::WeatherSyncError::kNoWifiCreds;
-        gSync.lastAttemptMs = nowMs;
-        if (!manual && ws.consecutiveFailures < 255u) ++ws.consecutiveFailures;
-        gSync.hasAttempted = true;
-        rt.notifyWeatherUpdated();
-        if (manual) {
-            rt.compositor().showToast(weatherSyncErrorText(rt, services::WeatherSyncError::kNoWifiCreds), nowMs, 2600u);
-        }
-        return false;
-    }
-
-    SyncSession* s = new (std::nothrow) SyncSession();
+    auto* s = new (std::nothrow) SyncSession();
     if (!s) {
         finishFailure(rt, services::WeatherSyncError::kHttpConnect, nowMs);
-        return false;
+        return;
     }
-    s->staged = services::WeatherSnapshot::empty();
     s->staged.humidityPct = 0xFFu;
-    s->step = 0u;
     s->stepCount = services::weatherProviderStepCount(provider);
-    s->ownsWifi = !reuseTransferSta;
-    s->manual = manual;
+    s->manual = gSync.manualPending;
     gSync.session = s;
-
     auto& ws = rt.mutableState().weatherSync;
     ws.state = services::WeatherSyncState::kSyncing;
     ws.error = services::WeatherSyncError::kNone;
-    gSync.lastAttemptMs = nowMs;
+    if (s->manual) ws.consecutiveFailures = 0u;
     if (rt.state().timeValid) ws.lastAttemptUtcSec = rt.state().utcSeconds;
-    if (manual) ws.consecutiveFailures = 0u;
     rt.notifyWeatherUpdated();
-
-    if (reuseTransferSta) {
-        gSync.phase = Phase::kStepStart;
-        gSync.deadlineMs = nowMs + kHttpStepTimeoutMs;
-    } else {
-        WiFi.persistent(false);
-        WiFi.mode(WIFI_STA);
-        WiFi.begin(cfg.wifiSsid, cfg.wifiPassword);
-        gSync.phase = Phase::kWifiConnecting;
-        gSync.deadlineMs = nowMs + kWifiConnectTimeoutMs;
-    }
-    return true;
 }
 
 bool startHttpStep(runtime::AppRuntime& rt, uint32_t nowMs) {
@@ -363,8 +264,7 @@ bool shouldAutoSync(const runtime::AppRuntime& rt, uint32_t nowMs) {
     const auto* top = rt.topScreen();
     const bool inDesk = top && (top->appId() == core::AppId::kWeather ||
                                 top->appId() == core::AppId::kClock);
-    const bool inTransferSta = transferActive() && WiFi.status() == WL_CONNECTED &&
-                               WiFi.getMode() == WIFI_STA;
+    const bool inTransferSta = transferOnSelectedWifi();
     if (!inDesk && !inTransferSta) return false;
 
     const auto& st = rt.state();
@@ -385,20 +285,20 @@ bool shouldAutoSync(const runtime::AppRuntime& rt, uint32_t nowMs) {
 
 }  // namespace
 
-void requestWeatherSync(runtime::AppRuntime& rt, bool manual, uint32_t /*nowMs*/) {
-    if (manual) {
-        gSync.manualPending = true;
-    } else {
-        gSync.autoPending = true;
-    }
-    (void)rt;
+void requestTimeSync(bool manual) {
+    if (!gSync.time.pending()) gSync.timeRequested = true;
+    gSync.manualTime = gSync.manualTime || manual;
 }
 
-void abortWeatherSync(runtime::AppRuntime& rt) {
-    gSync.manualPending = false;
-    gSync.autoPending = false;
-    if (gSync.phase == Phase::kIdle && !gSync.session) return;
-    releaseSession(true);
+void requestWeatherSync(bool manual) {
+    // The active client may still belong to TransferMode until the next tick.
+    if (manual) gSync.manualPending = true;
+    else gSync.autoPending = true;
+}
+
+static void cancelSession(runtime::AppRuntime& rt) {
+    gSync.time.stop();
+    releaseSession();
     auto& ws = rt.mutableState().weatherSync;
     if (ws.state == services::WeatherSyncState::kSyncing) {
         ws.state = services::WeatherSyncState::kError;
@@ -407,42 +307,78 @@ void abortWeatherSync(runtime::AppRuntime& rt) {
     }
 }
 
-bool weatherSyncActive() { return gSync.phase != Phase::kIdle || gSync.session != nullptr; }
+void abortWeatherSync(runtime::AppRuntime& rt) {
+    gSync.manualPending = gSync.autoPending = false;
+    gSync.timeRequested = gSync.manualTime = false;
+    cancelSession(rt);
+}
+
+bool weatherSyncActive() { return gSync.ownsWifi || gSync.session; }
 
 void tickWeatherSync(runtime::AppRuntime& rt, uint32_t nowMs) {
-    if (gSync.phase == Phase::kIdle) {
-        if (gSync.manualPending) {
-            gSync.manualPending = false;
-            gSync.autoPending = false;
-            (void)beginSession(rt, true, nowMs);
-        } else if (gSync.autoPending || shouldAutoSync(rt, nowMs)) {
-            gSync.autoPending = false;
-            (void)beginSession(rt, false, nowMs);
+    const auto& cfg = rt.config();
+    const auto* top = rt.topScreen();
+    const bool settings = top && top->appId() == core::AppId::kSettings;
+    const bool desk = top && (top->appId() == core::AppId::kClock ||
+                              top->appId() == core::AppId::kWeather);
+    if (gSync.ownsWifi && !(desk || (settings && gSync.fromSettings))) {
+        abortWeatherSync(rt);
+        return;
+    }
+    // Resume can queue new work before the borrowed STA is torn down.
+    if (gSync.session && !gSync.ownsWifi && !transferOnSelectedWifi()) cancelSession(rt);
+    if (gSync.session) {
+        if (gSync.manualPending) gSync.session->manual = true;
+    } else if (gSync.manualPending || gSync.autoPending || shouldAutoSync(rt, nowMs)) {
+        if (!(rt.state().boardCaps & core::kCapWifi) || !cfg.wifiSsid[0] ||
+            (transferActive() && !transferOnSelectedWifi())) {
+            finishFailure(rt, services::WeatherSyncError::kNoWifiCreds, nowMs);
+        } else {
+            prepareWeather(rt, nowMs);
         }
+    }
+    gSync.manualPending = gSync.autoPending = false;
+    if (gSync.timeRequested && (!desk || !(rt.state().boardCaps & core::kCapWifi) || !cfg.wifiSsid[0])) {
+        if (gSync.manualTime) {
+            rt.compositor().showToast(weatherSyncErrorText(rt, services::WeatherSyncError::kNoWifiCreds), nowMs);
+        }
+        gSync.timeRequested = gSync.manualTime = false;
+    }
+    if (!transferActive() && !gSync.ownsWifi && (gSync.session || gSync.timeRequested)) {
+        startStation(cfg.wifiSsid, cfg.wifiPassword);
+        gSync.ownsWifi = true;
+        gSync.fromSettings = settings;
+        gSync.phase = Phase::kWifiConnecting;
+        gSync.deadlineMs = nowMs + kWifiConnectTimeoutMs;
         return;
     }
-
-    SyncSession* s = gSync.session;
-    if (!s) {
-        gSync.phase = Phase::kIdle;
-        return;
-    }
-
     if (gSync.phase == Phase::kWifiConnecting) {
-        if (WiFi.status() == WL_CONNECTED) {
-            startOpportunisticSntp(rt);
-            gSync.phase = Phase::kStepStart;
-            gSync.deadlineMs = nowMs + kHttpStepTimeoutMs;
+        if (radio.status() != WL_CONNECTED) {
+            if (static_cast<int32_t>(nowMs - gSync.deadlineMs) >= 0) {
+                const auto err = services::WeatherSyncError::kWifiTimeout;
+                if (gSync.manualTime) rt.compositor().showToast(weatherSyncErrorText(rt, err), nowMs);
+                gSync.timeRequested = gSync.manualTime = false;
+                if (gSync.session) finishFailure(rt, err, nowMs);
+                else releaseSession();
+            }
             return;
         }
-        if (static_cast<int32_t>(nowMs - gSync.deadlineMs) >= 0) {
-            finishFailure(rt, services::WeatherSyncError::kWifiTimeout, nowMs);
-        }
+        gSync.phase = Phase::kIdle;
+    }
+    if (gSync.timeRequested) {
+        gSync.timeRequested = false;
+        gSync.time.start(cfg.ntpServer, nowMs);
+    }
+    if (gSync.time.pending()) {
+        gSync.time.tick(rt, nowMs, gSync.manualTime);
+        if (!gSync.time.pending()) gSync.manualTime = false;
+    }
+    SyncSession* s = gSync.session;
+    if (!s) {
+        if (gSync.ownsWifi && !gSync.time.pending()) releaseSession();
         return;
     }
-
-    pollOpportunisticSntp(rt, nowMs);
-
+    if (gSync.phase == Phase::kIdle) gSync.phase = Phase::kStepStart;
     if (gSync.phase == Phase::kStepStart) {
         (void)startHttpStep(rt, nowMs);
         return;

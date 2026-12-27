@@ -96,7 +96,7 @@ void TransferServer::handleSystemTime() {
         return;
     }
     syncAttempted_ = true;
-    stopTimeSync();
+    timeSync_.stop();
     if (!rt_.syncUtcSeconds(parsed)) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
@@ -197,28 +197,34 @@ void TransferServer::handleConfigPatch() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    services::Config scratch = rt_.config();
-    if (!services::applyConfigPatchJson(body.c_str(), scratch)) {
+    auto& ws = *rt_.arena().transfer();
+    auto& scratch = ws.stagedConfig;
+    scratch = rt_.config();
+    bool suppliedPassword = false;
+    if (!services::applyConfigPatchJson(body.c_str(), scratch, &suppliedPassword)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    const bool wifiChanged =
-        std::strcmp(rt_.config().wifiSsid, scratch.wifiSsid) != 0 ||
-        std::strcmp(rt_.config().wifiPassword, scratch.wifiPassword) != 0;
-    if (wifiChanged) {
-        const bool historyChanged =
-            history_.syncWithConfig(scratch.wifiSsid, scratch.wifiPassword);
-        if ((historyChanged || !historyPersisted_) && !saveWifiHistory()) {
-            (void)reloadWifiHistory();
+    const auto& current = rt_.config();
+    if (std::strcmp(current.wifiSsid, scratch.wifiSsid) ||
+        std::strcmp(current.wifiPassword, scratch.wifiPassword)) {
+        auto& fs = *rt_.vfs();
+        ws.originalWifiPage = {};
+        // Never carry a different network's password into a new SSID.
+        const char* pass = suppliedPassword ? scratch.wifiPassword : nullptr;
+        // Migrate a config-only network before changing the selected target.
+        if ((current.wifiSsid[0] && !history_.remember(fs, current.wifiSsid, current.wifiPassword)) ||
+            (scratch.wifiSsid[0] && !history_.remember(fs, scratch.wifiSsid, pass,
+                                                      &ws.originalWifiPage))) {
             sendError(api::kErrInternal, api::kErrInternalStatus);
             return;
         }
+        if (!scratch.wifiSsid[0]) scratch.wifiPassword[0] = 0;
+        else if (!pass) history_.page.entries[history_.page.find(scratch.wifiSsid)].apply(scratch);
+        commitWifiConfig();
+        return;
     }
     if (!rt_.commands().push(core::Command::simple(core::CommandType::kSaveConfig))) {
-        if (wifiChanged) {
-            (void)history_.syncWithConfig(rt_.config().wifiSsid, rt_.config().wifiPassword);
-            (void)saveWifiHistory();
-        }
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
@@ -228,64 +234,29 @@ void TransferServer::handleConfigPatch() {
 
 void TransferServer::handleConfigReset() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
-    services::Config scratch = rt_.config();
-    services::ConfigStore::resetDefaults(scratch, true);
-    const bool wifiChanged =
-        std::strcmp(rt_.config().wifiSsid, scratch.wifiSsid) != 0 ||
-        std::strcmp(rt_.config().wifiPassword, scratch.wifiPassword) != 0;
-    if (wifiChanged) {
-        const bool historyChanged =
-            history_.syncWithConfig(scratch.wifiSsid, scratch.wifiPassword);
-        if ((historyChanged || !historyPersisted_) && !saveWifiHistory()) {
-            (void)reloadWifiHistory();
-            sendError(api::kErrInternal, api::kErrInternalStatus);
-            return;
-        }
-    }
     if (!rt_.commands().push(core::Command::simple(core::CommandType::kSaveConfig))) {
-        if (wifiChanged) {
-            (void)history_.syncWithConfig(rt_.config().wifiSsid, rt_.config().wifiPassword);
-            (void)saveWifiHistory();
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    services::ConfigStore::resetDefaults(rt_.config(), true);
+    sendOk();
+}
+
+void TransferServer::commitWifiConfig() {
+    auto& ws = *rt_.arena().transfer();
+    auto& fs = *rt_.vfs();
+    // Signal success only after publication. kApplyConfig only reapplies runtime settings.
+    if (!rt_.commands().push(core::Command::simple(core::CommandType::kApplyConfig)) ||
+        !services::ConfigStore::save(fs, ws.stagedConfig, ws.checkedConfig)) {
+        if (ws.originalWifiPage.magic) {
+            history_.page = ws.originalWifiPage;
+            history_.save(fs);
         }
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
-    rt_.config() = scratch;
+    rt_.config() = ws.stagedConfig;
     sendOk();
-}
-
-void TransferServer::loadWifiHistory() {
-    history_.reset();
-    historyPersisted_ = false;
-    bool loaded = false;
-    if (rt_.vfs()) {
-        vfs::VfsRecordStore store(*rt_.vfs(), vfs::kWifiHistoryStatePath);
-        loaded = services::WifiHistoryStore::load(store, history_);
-    }
-    const bool changed =
-        history_.syncWithConfig(rt_.config().wifiSsid, rt_.config().wifiPassword);
-    if (loaded && !changed) {
-        historyPersisted_ = true;
-    } else {
-        historyPersisted_ = saveWifiHistory();
-    }
-}
-
-bool TransferServer::reloadWifiHistory() {
-    history_.reset();
-    historyPersisted_ = false;
-    if (!rt_.vfs()) return false;
-    vfs::VfsRecordStore store(*rt_.vfs(), vfs::kWifiHistoryStatePath);
-    historyPersisted_ = services::WifiHistoryStore::load(store, history_);
-    return historyPersisted_;
-}
-
-bool TransferServer::saveWifiHistory() {
-    if (!rt_.vfs()) return false;
-    vfs::VfsRecordStore store(*rt_.vfs(), vfs::kWifiHistoryStatePath);
-    const bool ok = services::WifiHistoryStore::save(store, history_);
-    if (ok) historyPersisted_ = true;
-    return ok;
 }
 
 void TransferServer::handleWifiScan() {
@@ -322,16 +293,27 @@ void TransferServer::handleWifiNetworks() {
     w.begin(sink, &server_);
     w.objectStart();
     w.key(PGM_C(api::kModelWifiSavedNetworksResponseMaxNetworks));
-    w.u32(services::WifiHistory::kMaxSavedNetworks);
+    w.u32(0);  // Storage-limited, no fixed network count.
     w.key(PGM_C(api::kModelWifiSavedNetworksResponseNetworks));
     w.arrayStart();
-    for (uint8_t i = 0u; i < history_.count && i < services::WifiHistory::kMaxSavedNetworks; ++i) {
-        w.objectStart();
-        w.key(PGM_C(api::kModelWifiSavedNetworkSsid));
-        w.str(history_.entries[i].ssid);
-        w.key(PGM_C(api::kModelWifiSavedNetworkActive));
-        w.boolean(history_.activeIndex == i);
-        w.objectEnd();
+    for (uint32_t n = 0; w.ok(); ++n) {
+        if (!history_.load(*rt_.vfs(), n)) {
+            // Fail the response instead of reporting a partial history as complete.
+            server_.client().stop();
+            return;
+        }
+        const auto& page = history_.page;
+        const int active = page.find(rt_.config().wifiSsid);
+        for (uint8_t i = 0; i < page.count; ++i) {
+            w.objectStart();
+            w.key(PGM_C(api::kModelWifiSavedNetworkSsid));
+            w.str(page.entries[i].ssid);
+            w.key(PGM_C(api::kModelWifiSavedNetworkActive));
+            w.boolean(active == i);
+            w.objectEnd();
+        }
+        if (!history_.more) break;
+        yield();
     }
     w.arrayEnd();
     w.objectEnd();
@@ -348,32 +330,7 @@ void TransferServer::handleWifiSetActive() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    const int idx = history_.find(raw);
-    if (idx < 0) {
-        sendError(api::kErrNotFound, api::kErrNotFoundStatus);
-        return;
-    }
-    const uint8_t oldActive = history_.activeIndex;
-    history_.activeIndex = static_cast<uint8_t>(idx);
-    if (!saveWifiHistory()) {
-        history_.activeIndex = oldActive;
-        sendError(api::kErrInternal, api::kErrInternalStatus);
-        return;
-    }
-    const services::WifiSavedNetwork* active = history_.active();
-    if (!active) {
-        sendError(api::kErrInternal, api::kErrInternalStatus);
-        return;
-    }
-    if (!rt_.commands().push(core::Command::simple(core::CommandType::kSaveConfig))) {
-        history_.activeIndex = oldActive;
-        (void)saveWifiHistory();
-        sendError(api::kErrInternal, api::kErrInternalStatus);
-        return;
-    }
-    std::snprintf(rt_.config().wifiSsid, sizeof(rt_.config().wifiSsid), "%s", active->ssid);
-    std::snprintf(rt_.config().wifiPassword, sizeof(rt_.config().wifiPassword), "%s", active->pass);
-    sendOk();
+    changeSavedWifi(raw, false);
 }
 
 void TransferServer::handleWifiForget() {
@@ -394,43 +351,38 @@ void TransferServer::handleWifiForget() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    const int idx = history_.find(ssid);
-    if (idx < 0) {
+    changeSavedWifi(ssid, true);
+}
+
+void TransferServer::changeSavedWifi(const char* ssid, bool forget) {
+    auto& fs = *rt_.vfs();
+    if (!history_.locate(fs, ssid)) {
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    const int slot = history_.page.find(ssid);
+    if (slot < 0) {
         sendError(api::kErrNotFound, api::kErrNotFoundStatus);
         return;
     }
-    const uint8_t pos = static_cast<uint8_t>(idx);
-    const uint8_t oldActive = history_.activeIndex;
-    const bool wasActive = oldActive == pos;
-    const services::WifiSavedNetwork removed = history_.entries[pos];
-    if (!history_.forget(ssid)) {
-        sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
-        return;
-    }
-    if (!saveWifiHistory()) {
-        (void)reloadWifiHistory();
-        sendError(api::kErrInternal, api::kErrInternalStatus);
-        return;
-    }
-    if (wasActive &&
-        !rt_.commands().push(core::Command::simple(core::CommandType::kSaveConfig))) {
-        if (history_.count < services::WifiHistory::kMaxSavedNetworks) {
-            for (uint8_t i = history_.count; i > pos; --i) {
-                history_.entries[i] = history_.entries[i - 1u];
-            }
-            history_.entries[pos] = removed;
-            ++history_.count;
-            history_.activeIndex = oldActive;
-            (void)saveWifiHistory();
+    auto& ws = *rt_.arena().transfer();
+    ws.stagedConfig = rt_.config();
+    const bool active = std::strcmp(ws.stagedConfig.wifiSsid, ssid) == 0;
+    if (forget) {
+        ws.originalWifiPage = history_.page;
+        if (!history_.erase(fs, slot)) {
+            sendError(api::kErrInternal, api::kErrInternalStatus);
+            return;
         }
-        sendError(api::kErrInternal, api::kErrInternalStatus);
-        return;
+        if (!active) return sendOk();
+        ws.stagedConfig.wifiSsid[0] = '\0';
+        ws.stagedConfig.wifiPassword[0] = '\0';
+    } else {
+        if (active) return sendOk();
+        ws.originalWifiPage = {};
+        history_.page.entries[slot].apply(ws.stagedConfig);
     }
-    if (wasActive) {
-        rt_.config().wifiSsid[0] = '\0';
-        rt_.config().wifiPassword[0] = '\0';
-    }
-    sendOk();
+    commitWifiConfig();
 }
 
 }  // namespace net

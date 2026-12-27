@@ -11,12 +11,14 @@
 
 #if defined(FIRMWARE_TARGET_ESP8266)
 #include <ESP8266WebServer.h>
-#include <coredecls.h>
-#include <lwip/apps/sntp.h>
+#if defined(INKSLIP_A7_SIM)
+#include "net/a7_network.h"
+using HttpServer = esp8266webserver::ESP8266WebServerTemplate<net::a7::Server>;
+#else
 using HttpServer = ESP8266WebServer;
+#endif
 #else
 #include <WebServer.h>
-#include <esp_sntp.h>
 using HttpServer = WebServer;
 #endif
 
@@ -34,6 +36,7 @@ using HttpServer = WebServer;
 #include "i18n_generated.h"
 #include "json_extract.h"
 #include "net/wifi_manager.h"
+#include "net/time_sync.h"
 #include "platform/platform_hal.h"
 #include "request_policy.h"
 #include "resource_package.h"
@@ -44,7 +47,8 @@ namespace net {
 constexpr size_t kMaxAuthBodyBytes = 64u;
 using JsonWriter = services::ChunkedJsonWriter<128>;
 
-// Copies a PROGMEM string (api:: paths / error codes / model keys) into a small stack buffer.
+#if INKSLIP_USE_PROGMEM
+// ESP8266 requires a RAM copy for ordinary C string consumers.
 class Pgm {
 public:
     static constexpr size_t kCap = 32u;
@@ -61,6 +65,10 @@ private:
 };
 
 #define PGM_C(x) (::net::Pgm(x).c_str())
+#else
+// ESP32 can pass the generated read-only strings directly to HTTP and JSON.
+#define PGM_C(x) (x)
+#endif
 
 class TransferServer {
 public:
@@ -72,6 +80,7 @@ public:
     void tick(uint32_t nowMs);
     void shutdown();
 
+    bool selectedSta() const;
     WifiManager::Mode wifiMode() const { return wifi_.mode(); }
 
     static TransferServer*& instance() {
@@ -101,13 +110,13 @@ private:
     void stopCaptiveDns();
     void sendPortalRedirect();
     bool redirectPortalHost(const char* path);
-    void stopTimeSync();
     void pollTimeSync(uint32_t nowMs);
 
     // Core & auth routes
     void handleRoot();
     void handleNotFound();
     void handleAuth();
+    void handleRss(bool write);
 
     // FS & book state routes (transfer_routes_fs.cpp)
     bool normalizeUserPathArg(const char* name, char* out, size_t cap, bool allowRoot);
@@ -147,9 +156,8 @@ private:
     void handleConfigGet();
     void handleConfigPatch();
     void handleConfigReset();
-    void loadWifiHistory();
-    bool reloadWifiHistory();
-    bool saveWifiHistory();
+    void commitWifiConfig();
+    void changeSavedWifi(const char* ssid, bool forget);
     void handleWifiScan();
     void handleWifiNetworks();
     void handleWifiSetActive();
@@ -159,7 +167,6 @@ private:
     HttpServer server_;
     WifiManager wifi_;
     services::WifiHistory history_{};
-    bool historyPersisted_ = false;
     DNSServer dns_;
     bool dnsStarted_ = false;
     bool dnsAttempted_ = false;
@@ -178,11 +185,7 @@ private:
     bool otaFinished_ = false;
     uint32_t otaBytes_ = 0u;
     bool syncAttempted_ = false;
-    bool syncPending_ = false;
-    uint32_t syncStart_ = 0;
-#if defined(FIRMWARE_TARGET_ESP8266)
-    uint32_t syncGeneration_ = 0;
-#endif
+    TimeSync timeSync_{};
     bool publishPending_ = false;
     bool failureReported_ = false;
 };

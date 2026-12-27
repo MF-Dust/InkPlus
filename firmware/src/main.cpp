@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 namespace {
 
@@ -21,6 +22,21 @@ class SimMemBackend final : public core::IVfsBackend {
 public:
     static constexpr size_t kMaxNodes = 24;
     static constexpr size_t kMaxBytes = 4096;
+
+    // Borrow the CLI's read-only file for the run. Keep the usual 4 KiB
+    // in-memory node limit for simulated writes, including replacements.
+    bool seedFile(const char* path, std::FILE* input) {
+        if (!input || std::fseek(input, 0, SEEK_END) != 0) return false;
+        const long size = std::ftell(input);
+        if (size < 0 || static_cast<unsigned long>(size) > UINT32_MAX) return false;
+        const int i = alloc();
+        if (i < 0 || find(path) >= 0 || std::strlen(path) >= sizeof(nodes_[i].path)) return false;
+        std::snprintf(nodes_[i].path, sizeof(nodes_[i].path), "%s", path);
+        nodes_[i].used = true;
+        nodes_[i].size = static_cast<uint32_t>(size);
+        nodes_[i].input = input;
+        return true;
+    }
 
     bool isMounted() const override { return true; }
     bool isReadOnly() const override { return false; }
@@ -34,6 +50,10 @@ public:
         if (i < 0 || nodes_[i].isDir || off >= nodes_[i].size) return 0u;
         const size_t avail = nodes_[i].size - off;
         const size_t n = len < avail ? len : avail;
+        if (std::FILE* input = nodes_[i].input) {
+            if (std::fseek(input, static_cast<long>(off), SEEK_SET) != 0) return 0u;
+            return std::fread(dst, 1, n, input);
+        }
         std::memcpy(dst, nodes_[i].data + off, n);
         return n;
     }
@@ -47,6 +67,7 @@ public:
         }
         nodes_[i].used = true;
         nodes_[i].isDir = false;
+        nodes_[i].input = nullptr;
         nodes_[i].size = static_cast<uint32_t>(n);
         if (n > 0u) std::memcpy(nodes_[i].data, d, n);
         return true;
@@ -106,6 +127,7 @@ public:
 
 private:
     struct Node {
+        std::FILE* input = nullptr;
         bool used = false;
         bool isDir = false;
         uint32_t size = 0;
@@ -211,6 +233,9 @@ int main(int argc, char** argv) {
     uint16_t vpW = 296, vpH = 128;
     const char* script = "";
     const char* outPbm = "sim_preview.pbm";
+    const char* rssPath = nullptr;
+    const char* imagePath = nullptr;
+    const char* previewPath = nullptr;
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--viewport") == 0 && i + 1 < argc) {
@@ -223,10 +248,37 @@ int main(int argc, char** argv) {
             script = argv[++i];
         } else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
             outPbm = argv[++i];
+        } else if (std::strcmp(argv[i], "--rss") == 0) {
+            if (rssPath || i + 1 >= argc) return 2;
+            rssPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--bmp") == 0 || std::strcmp(argv[i], "--jpeg") == 0) {
+            if (imagePath || i + 1 >= argc) return 2;
+            previewPath = std::strcmp(argv[i], "--bmp") == 0 ? "/books/preview.bmp" : "/books/preview.jpg";
+            imagePath = argv[++i];
         }
     }
 
     gSimVfs.mount("/", &gSimFlash, false);
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> image(
+        imagePath ? std::fopen(imagePath, "rb") : nullptr, &std::fclose);
+    if (imagePath && !gSimFlash.seedFile(previewPath, image.get())) {
+        std::fprintf(stderr, "Cannot read image input %s\n", imagePath);
+        return 2;
+    }
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> rssFile(
+        rssPath ? std::fopen(rssPath, "rb") : nullptr, &std::fclose);
+    if (rssPath) {
+        char path[24];
+        services::rssCachePath(0, path);
+        if (!gSimFlash.seedFile(path, rssFile.get())) return 2;
+        char url[services::RssConfig::kMaxUrl + 1];
+        const size_t n = gSimVfs.readAt(path, 0, reinterpret_cast<uint8_t*>(url), sizeof(url));
+        if (!std::memchr(url, 0, n)) return 2;
+        services::RssConfig cfg{};
+        std::strcpy(cfg.relay, "http://relay.invalid/");
+        std::snprintf(cfg.feeds, sizeof(cfg.feeds), "InkSlip Daily|%s", url);
+        if (!cfg.save(gSimVfs)) return 2;
+    }
     const char* demoBook =
         "Chapter 1 Welcome\n"
         "InkSlip v2 runs the exact same AppRuntime on ESP8266, ESP32, and native_sim.\n"
@@ -236,22 +288,30 @@ int main(int argc, char** argv) {
     gSimVfs.writeAll("/books/welcome.txt",
                      reinterpret_cast<const uint8_t*>(demoBook), std::strlen(demoBook));
 
-    services::WeatherSnapshot wsnap{};
+    auto wsnap = services::WeatherSnapshot::empty();
+    wsnap.updatedUtcSec = telemetry::DateTime{2026, 12, 21, 13, 15, 0}.seconds();
     wsnap.tempTenths = 225;
     wsnap.minTenths = 170;
     wsnap.maxTenths = 250;
     wsnap.humidityPct = 55;
+    wsnap.windScale = 3;
     wsnap.condCode = static_cast<uint8_t>(services::WeatherCondCode::kClear);
     wsnap.forecastCount = 3;
     std::snprintf(wsnap.city, sizeof(wsnap.city), "Shanghai");
     std::snprintf(wsnap.condition, sizeof(wsnap.condition), "Clear");
-    std::snprintf(wsnap.days[0].label, sizeof(wsnap.days[0].label), "Today");
+    wsnap.dayLabelSlots[0] = static_cast<uint8_t>(services::WeatherDaySlot::kToday);
+    wsnap.dayCondCodes[0] = static_cast<uint8_t>(services::WeatherCondCode::kClear);
+    wsnap.dayPopPct[0] = 0;
     wsnap.days[0].lowC = 17;
     wsnap.days[0].highC = 25;
-    std::snprintf(wsnap.days[1].label, sizeof(wsnap.days[1].label), "Tmrw");
+    wsnap.dayLabelSlots[1] = static_cast<uint8_t>(services::WeatherDaySlot::kTomorrow);
+    wsnap.dayCondCodes[1] = static_cast<uint8_t>(services::WeatherCondCode::kCloudy);
+    wsnap.dayPopPct[1] = 20;
     wsnap.days[1].lowC = 16;
     wsnap.days[1].highC = 24;
-    std::snprintf(wsnap.days[2].label, sizeof(wsnap.days[2].label), "Day3");
+    wsnap.dayLabelSlots[2] = static_cast<uint8_t>(services::WeatherDaySlot::kDay3);
+    wsnap.dayCondCodes[2] = static_cast<uint8_t>(services::WeatherCondCode::kRain);
+    wsnap.dayPopPct[2] = 80;
     wsnap.days[2].lowC = 15;
     wsnap.days[2].highC = 22;
     vfs::VfsRecordStore weatherRec(gSimVfs, vfs::kWeatherStatePath);
@@ -282,6 +342,8 @@ int main(int argc, char** argv) {
     st.indoorValid = true;
     st.indoorTempC = 23.4f;
     st.indoorHumiPct = 48.0f;
+    st.indoorRange.observe(1u, 21.6f, 50.0f);
+    st.indoorRange.observe(1u, st.indoorTempC, st.indoorHumiPct);
     gSimRuntime.config().utcOffsetMinutes = 480;
 
     gfx::Canvas canvas(gSimFb.bytes, vpW, vpH);
@@ -312,6 +374,16 @@ int main(int argc, char** argv) {
                 gSimRuntime.dispatchEvent(core::Event::makeAction(core::Action::kBack, nowMs));
             } else if (std::strcmp(tok, "home") == 0) {
                 gSimRuntime.dispatchEvent(core::Event::makeAction(core::Action::kHome, nowMs));
+            } else if (std::strcmp(tok, "wait") == 0) {
+                const unsigned limit = previewPath && vfs::hasExtensionIgnoreCase(previewPath, ".jpg")
+                                           ? gfx::JpegPreview::kMaxMcus : 512u;
+                for (unsigned i = 0; i < limit && gSimRuntime.tasks().hasPendingWork(); ++i) {
+                    gSimRuntime.tick(++nowMs);
+                }
+                if (gSimRuntime.tasks().hasPendingWork()) {
+                    std::fprintf(stderr, "Tasks still active after %u ticks\n", limit);
+                    return 2;
+                }
             } else if (std::strcmp(tok, "app:clock") == 0) {
                 gSimRuntime.commands().push(core::Command::pushApp(core::AppId::kClock));
                 gSimRuntime.processCommands();
@@ -387,6 +459,11 @@ int main(int argc, char** argv) {
 #include "drivers/vfs_sd.h"
 #include "net/transfer_server.h"
 #include "net/weather_sync.h"
+#include "net/rss_sync.h"
+#if defined(INKSLIP_A7_SIM)
+#include <LittleFS.h>
+#include "net/a7_network.h"
+#endif
 #include "panels/panel_il3820.h"
 #include "platform/platform_hal.h"
 #include "platform/runtime_telemetry.h"
@@ -520,6 +597,7 @@ core::Status handleSleep(void*, core::SleepReason reason, bool clearScreen) {
     gTransferStartPending = false;
     gTransferStopPending = false;
     net::abortWeatherSync(gRuntime);
+    net::stopRssSync();
     net::stopTransfer();
     gSd.setReadOnly(true);
     auto status = prepareStandby(reason, clearScreen);
@@ -559,6 +637,9 @@ void setup() {
 #endif
     gBus.init(0u);
 
+#if defined(INKSLIP_A7_SIM)
+    if (net::a7::network().freshFlash) LittleFS.format();
+#endif
     if (gLittleFs.begin()) gVfs.mount("/", &gLittleFs, false);
 
     runtime::RuntimeHooks hooks{};
@@ -570,9 +651,8 @@ void setup() {
     hooks.onScreenSnapshot = screenSnapshot;
     hooks.onReboot = handleReboot;
     hooks.onConfigChanged = handleConfigChanged;
-    hooks.onRequestWeatherSync = [](void*, bool manual) {
-        net::requestWeatherSync(gRuntime, manual, platform::millisNow());
-    };
+    hooks.onRequestTimeSync = [](void*, bool manual) { net::requestTimeSync(manual); };
+    hooks.onRequestWeatherSync = [](void*, bool manual) { net::requestWeatherSync(manual); };
 
     gRuntime.init(&gVfs, board::kBoardCaps, hooks);
     gRuntime.setTelemetry(&gTelemetry);
@@ -632,6 +712,12 @@ void setup() {
     gfx::Canvas canvas = gFb.makeCanvas();
     canvas.clear(true);
     gRuntime.start(canvas.bounds(), nowMs);
+#if defined(INKSLIP_A7_SIM)
+    if (net::a7::network().startTransfer) {
+        gRuntime.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+        gRuntime.processCommands();
+    }
+#endif
     if (!configOk) {
         char cfgMsg[28];
         INKSLIP_PGM_STRNCPY(cfgMsg, INKSLIP_PSTR("Check LittleFS / config"), sizeof(cfgMsg) - 1u);
@@ -670,13 +756,17 @@ void loop() {
     } else if (gTransferStartPending) {
         gTransferStartPending = false;
         net::abortWeatherSync(gRuntime);
+        net::stopRssSync();
         gSd.refresh();
         gSd.setReadOnly(false);
         (void)net::startTransfer(gRuntime, nowMs);  // failure toasts and queues kExitTransfer
     }
     gSd.retryPendingAbort();
     net::tickTransfer(nowMs);
-    net::tickWeatherSync(gRuntime, nowMs);
+    // A running weather request finishes before RSS can claim the radio.
+    const bool rssBusy = !net::weatherSyncActive() && !net::transferActive() &&
+                         net::tickRssSync(gRuntime.arena(), gVfs, gRuntime.config(), nowMs);
+    if (!rssBusy) net::tickWeatherSync(gRuntime, nowMs);
     if (!gTransferStartPending && !gTransferStopPending && !net::transferActive()) {
         const services::Config& cfg = gRuntime.config();
         if (!gSdConfigured || gAppliedSdEnabled != cfg.sdEnabled ||
@@ -729,7 +819,7 @@ void loop() {
     }
 #endif
     gLittleFs.finishReads();
-    const bool stillBusy = gPanel.isBusy() || net::weatherSyncActive();
+    const bool stillBusy = gPanel.isBusy() || net::weatherSyncActive() || rssBusy;
 #if defined(FIRMWARE_TARGET_ESP8266)
     // Core 3.1.2 restores F_CPU before every loop(). Slow only the idle wait,
     // after all timing-sensitive SPI, I2C, panel and filesystem work is done.
