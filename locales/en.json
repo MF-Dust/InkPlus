@@ -134,6 +134,8 @@
         "sdLimitExceeded": "Too many SD partitions",
         "sdIgnoredExtra": "Only first 4 partitions used",
         "sdTableUnsupported": "Unsupported SD partition table",
+        "recentImage": "Recent Image",
+        "noRecentImage": "No recent image",
         "openFailed": "Cannot open file (unsupported or unreadable)",
         "openDirFailed": "Folder unavailable (SD removed?)"
       },
@@ -146,7 +148,7 @@
       "weather": {
         "title": "Weather",
         "noData": "No weather data",
-        "syncHint": "Sync weather in TransferMode",
+        "syncHint": "Press Next to sync weather",
         "humiFmt": "RH %u%%",
         "manualSynced": "Weather synced to cache",
         "errDisabled": "Online sync is disabled",
@@ -235,7 +237,10 @@
         "clockFormat": "Time format",
         "clockClean": "Clock refresh",
         "clockMinimal": "Minimal clock",
-        "autoSync": "STA time sync",
+        "weatherAuto": "Auto weather sync",
+        "weatherInterval": "Weather interval",
+        "weatherNow": "Sync weather now",
+        "autoSync": "Auto time sync",
         "region": "Region",
         "fixed": "Fixed",
         "shanghai": "Shanghai",
@@ -247,7 +252,7 @@
         "hour": "UTC hour",
         "minute": "UTC minute",
         "synced": "RTC clock synced",
-        "syncFailed": "Clock sync failed (RTC error)",
+        "syncFailed": "Clock sync failed. Try again",
         "barClock": "Bar time",
         "barStorage": "Bar storage",
         "barNetwork": "Bar network",
@@ -272,6 +277,13 @@
         "sdFreq1MHz": "1 MHz",
         "sdFreq400kHz": "400 kHz",
         "fileManagerMode": "File manager",
+        "wifiNetwork": "Saved Wi-Fi",
+        "wifiNetworkNone": "None selected",
+        "wifiNetworkChanged": "Wi-Fi selected",
+        "wifiSetup": "Add Wi-Fi in the Web Console",
+        "wifiNext": "Next page >",
+        "wifiPrev": "< Previous page",
+        "wifiNetworkSelectFail": "Failed to select Wi-Fi",
         "fmDirectory": "Directory",
         "fmSimple": "Simple",
         "showSystemFiles": "System files",
@@ -353,6 +365,17 @@
         "stackFull": "Screen stack full. Go back first",
         "sleepAborted": "Sleep aborted: progress not saved",
         "standbyFailed": "Failed to enter standby. Retry"
+      },
+      "rss": {
+        "title": "RSS reader",
+        "empty": "No RSS feeds",
+        "setup": "Set up RSS in the Web Console",
+        "refresh": "Update feed",
+        "wait": "Waiting for relay",
+        "load": "Downloading %u KB",
+        "check": "Checking articles",
+        "failed": "RSS update failed",
+        "limit": "Start of page history"
       }
     },
     "weekdays": [
@@ -590,7 +613,7 @@
       "syncLastSuccess": "Last success",
       "syncCfgTitle": "Automatic Online Weather Sync",
       "lblAutoSync": "Sync weather automatically when online",
-      "hintAutoSync": "Fetches outdoor weather over Wi-Fi STA from the selected provider at the chosen interval.",
+      "hintAutoSync": "Refresh when opening Clock or Weather and at the selected interval over the selected Wi-Fi.",
       "lblProvider": "Weather Provider",
       "providerSeniverse": "Seniverse (HTTP)",
       "providerAmap": "AMap Weather (HTTP)",
@@ -952,7 +975,15 @@
       "optRegionFixed": "Fixed UTC Offset",
       "lblAutoSntp": "Auto Time Sync on STA Connect",
       "hiddenSsid": "(hidden network)",
-      "networkHint": "Saved Wi-Fi credentials are tried first on the next TransferMode session, falling back to AP mode on timeout.",
+      "rss": "RSS subscriptions",
+      "rssRelay": "A7RSS1 relay address (HTTP)",
+      "rssKey": "Relay key",
+      "rssKeyHint": "Leave blank to keep the key for the same relay. Only use trusted networks. The key and feed URLs travel in plain text.",
+      "rssFeeds": "Feeds",
+      "rssExample": "Feed name | URL",
+      "rssHint": "One name and public URL per line, separated by |. Up to 8 feeds. After saving, open Files / RSS reader on the device.",
+      "rssInvalid": "Check the relay, key, feed format and length.",
+      "networkHint": "Add Wi-Fi here. You can also choose a saved network under System & Hardware on the device.",
       "wifiSelected": {
         "params": [
           "ssid:string"
@@ -1021,22 +1052,21 @@
       "hintFileManagerMode": "Directory browses by path; Simple organizes by storage partitions.",
       "hintShowSystemFiles": "Show dotfiles, FAT hidden/system entries, and OS system folders in the file manager (/etc, /usr, /var stay isolated).",
       "hintStartupScreen": "Screen opened on boot; Last Screen records only Reader, Files, Clock, and Weather.",
-      "hintSsid": "Leave blank to start AP directly; when saved, TransferMode tries this LAN first.",
-      "hintPass": "Leave blank to keep the saved password unchanged.",
+      "hintSsid": "Save a blank name to clear the selection and keep all saved networks.",
+      "hintPass": "Leave blank to reuse this network's password or add a new open network.",
       "lblWifiAutoConnect": "Auto-Connect Selected Wi-Fi",
       "hintWifiAutoConnect": "When off, TransferMode starts the device AP immediately.",
+      "lblWifiNetwork": "Saved Wi-Fi",
+      "wifiNetworkNone": "None selected",
+      "wifiNetworkChanged": "Wi-Fi selected",
+      "wifiNetworkSelectFail": "Failed to select Wi-Fi",
       "secSavedWifi": "Saved Wi-Fi Networks",
-      "hintSavedWifi": {
-        "params": [
-          "max:number"
-        ],
-        "template": "Save up to {max} networks; adding another replaces the oldest non-active one."
-      },
+      "hintSavedWifi": "Available storage determines how many networks you can save. Time, weather and RSS use the selected network.",
       "savedWifiEmpty": "No saved Wi-Fi networks",
       "savedWifiActive": "Active",
       "savedWifiUse": "Select",
       "savedWifiForget": "Forget",
-      "savedWifiUsed": "Selected Wi-Fi is now active and will be tried first in TransferMode",
+      "savedWifiUsed": "Wi-Fi selected for the next connection",
       "savedWifiForgot": "Saved credentials for this Wi-Fi removed",
       "savedWifiSelectFail": "Failed to select Wi-Fi network",
       "savedWifiForgetFail": "Failed to forget Wi-Fi network",
@@ -1048,7 +1078,7 @@
         "template": "Forget \"{ssid}\"? Its saved password will be removed from the device."
       },
       "hintNtp": "Leave blank to use the default pool.ntp.org.",
-      "hintAutoSntp": "Syncs once per TransferMode session after STA connects.",
+      "hintAutoSntp": "Sync when opening the clock and once when TransferMode joins the selected network.",
       "invalidNumber": {
         "params": [
           "min:number",

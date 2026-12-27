@@ -65,6 +65,11 @@
     "okResponse": [
       { "key": "ok", "type": "bool" }
     ],
+    "rssSubscriptions": [
+      { "key": "relay", "type": "string" },
+      { "key": "feeds", "type": "string" },
+      { "key": "key", "type": "string", "optional": true }
+    ],
     "memoSlip": [
       { "key": "title", "type": "string" },
       { "key": "body", "type": "string" },
@@ -335,6 +340,22 @@
       "description": "Install or repair the default 12px External Font under /usr/fonts/."
     },
     {
+      "id": "rssGet",
+      "method": "GET",
+      "path": "/api/rss",
+      "auth": "token",
+      "requiresCsrfHeader": false,
+      "description": "Read relay and up to eight name|URL pairs separated by |. The relay key is write-only."
+    },
+    {
+      "id": "rssPut",
+      "method": "PUT",
+      "path": "/api/rss",
+      "auth": "token",
+      "requiresCsrfHeader": true,
+      "description": "Replace RSS subscriptions. Empty key retains the key for an unchanged relay. Clear all fields to reset."
+    },
+    {
       "id": "weatherGet",
       "method": "GET",
       "path": "/api/weather",
@@ -404,7 +425,7 @@
       "path": "/api/wifi/networks",
       "auth": "token",
       "requiresCsrfHeader": false,
-      "description": "List saved Wi-Fi SSIDs and the active selection without credentials."
+      "description": "List saved Wi-Fi SSIDs and the active selection without credentials. maxNetworks is zero for storage-limited history."
     },
     {
       "id": "wifiSetActive",

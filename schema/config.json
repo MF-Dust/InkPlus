@@ -344,7 +344,7 @@
       "default": "",
       "capacity": 33,
       "preserveOnReset": true,
-      "description": "Configured STA Wi-Fi SSID for TransferMode."
+      "description": "Selected Wi-Fi SSID for time sync, weather, RSS and TransferMode."
     },
     {
       "id": "wifiPassword",
@@ -373,7 +373,7 @@
       "access": "public",
       "group": "network",
       "default": false,
-      "description": "Sync UTC once when TransferMode connects as STA."
+      "description": "Sync UTC on clock entry and on connection to the selected Wi-Fi in TransferMode."
     },
     {
       "id": "ntpServer",
@@ -390,7 +390,7 @@
       "access": "public",
       "group": "network",
       "default": false,
-      "description": "Enable automatic and manual online outdoor weather synchronization over Wi-Fi STA."
+      "description": "Refresh outdoor weather on entry and at the configured interval over the selected Wi-Fi."
     },
     {
       "id": "weatherProvider",
