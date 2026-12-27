@@ -487,4 +487,34 @@ bool parseFat32FsInfoFreeClusters(const uint8_t* sector512, uint32_t maxClusters
     return true;
 }
 
+bool decodeGb2312ToUtf8(const char* raw, size_t len, char* out, size_t cap) {
+    if (!raw || len == 0u || !out || cap < 2u) return false;
+    size_t pos = 0u;
+    size_t i = 0u;
+    bool decodedAny = false;
+    while (i < len) {
+        uint8_t b0 = static_cast<uint8_t>(raw[i]);
+        if (i == 0u && b0 == 0x05u) {
+            b0 = 0xE5u;  // FAT 8.3 lead-byte escape for literal 0xE5
+        }
+        if (b0 < 0x80u) {
+            if (b0 < 0x20u || b0 == 0x7Fu) return false;
+            if (pos + 1u >= cap) break;
+            out[pos++] = static_cast<char>(b0);
+            ++i;
+        } else {
+            if (i + 1u >= len) return false;
+            const uint8_t b1 = static_cast<uint8_t>(raw[i + 1u]);
+            const uint16_t cp = lookupGb2312Unicode(b0, b1);
+            if (cp == 0u) return false;
+            if (!appendUtf8Bmp(cp, out, cap, pos)) break;
+            decodedAny = true;
+            i += 2u;
+        }
+    }
+    if (!decodedAny || pos == 0u || pos >= cap) return false;
+    out[pos] = '\0';
+    return true;
+}
+
 }  // namespace vfs

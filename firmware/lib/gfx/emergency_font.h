@@ -14,6 +14,7 @@ public:
     uint8_t pixelSize() const override { return kPixelSize; }
     uint8_t lineHeight() const override { return kLineHeight; }
     bool measureAdvance(uint32_t codepoint, uint8_t& outAdvance) const override;
+    bool hasFastMeasure() const override { return true; }
     bool loadGlyph(uint32_t codepoint, GlyphMetrics& out,
                    uint8_t* scratchBuf, size_t scratchCap) const override;
 

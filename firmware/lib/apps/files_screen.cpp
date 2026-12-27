@@ -3,7 +3,9 @@
 #include "file_browser.h"
 #include "i18n_generated.h"
 #include "icons.h"
+#include "partition_table.h"
 #include "system_bar.h"
+#include "utf8.h"
 
 #include <cstdio>
 #include <cstring>
@@ -32,6 +34,14 @@ void formatCapacity(uint64_t freeBytes, uint64_t totalBytes, char* out, size_t c
         const unsigned long totalM = static_cast<unsigned long>((totalBytes + 524288u) / (1024u * 1024u));
         std::snprintf(out, cap, "%lu/%luM", freeM, totalM);
     }
+}
+
+const char* formatDisplayName(const char* raw, char* buf, size_t cap) {
+    if (!raw || !raw[0]) return "";
+    const size_t len = std::strlen(raw);
+    if (gfx::isValidUtf8(raw, len)) return raw;
+    if (vfs::decodeGb2312ToUtf8(raw, len, buf, cap)) return buf;
+    return raw;
 }
 
 }  // namespace
@@ -68,12 +78,12 @@ const char* FilesScreen::barTitle() const {
                 return simpleTitle_;
             }
         } else {
-            title = vfs::baseName(savedDir_);
+            title = formatDisplayName(vfs::baseName(savedDir_), simpleTitle_, sizeof(simpleTitle_));
         }
     }
     if (title && title[0] != '\0') return title;
     if (savedDir_[0] != '\0' && std::strcmp(savedDir_, "/") != 0) {
-        return savedDir_;
+        return formatDisplayName(savedDir_, simpleTitle_, sizeof(simpleTitle_));
     }
     return services::i18n::tr(lang, services::i18n::StrId::kFilesTitle);
 }
@@ -439,8 +449,10 @@ void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
         hints[2] = nullptr;
     }
 
+    char titleBuf[64]{};
+    const char* sheetTitle = formatDisplayName(ent.name, titleBuf, sizeof(titleBuf));
     auto* sheet = ctx.overlaySlot.emplace<uikit::ActionSheet>(
-        kDlgActions, ent.name, items, itemCount, 0u, titleIcon, icons, hints, true);
+        kDlgActions, sheetTitle, items, itemCount, 0u, titleIcon, icons, hints, true);
     ctx.compositor.setOverlay(sheet);
 }
 
@@ -690,10 +702,12 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     // after the fetch callback has returned.
     char sizeBuf[24]{};
     char capBuf[24]{};
+    char nameBuf[64]{};
     list_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
         const auto& e = ws->entries[idx];
+        const char* displayName = formatDisplayName(e.name, nameBuf, sizeof(nameBuf));
         if (simpleView_ == kSimpleInternal) {
-            return {e.name, nullptr, gfx::icons::kFolder16, false, true};
+            return {displayName, nullptr, gfx::icons::kFolder16, false, true};
         }
         if (simpleView_ == kSimpleRoot) {
             if (idx == 0u || simpleRootNumbers_[idx] == 0u) {
@@ -733,12 +747,12 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                         info.state == core::PartitionState::kMounted &&
                         info.label[0] != '\0') {
                         std::snprintf(capBuf, sizeof(capBuf), "%s", info.label);
-                        return {e.name, capBuf, gfx::icons::kHardDrive16, false, true};
+                        return {displayName, capBuf, gfx::icons::kHardDrive16, false, true};
                     }
-                    return {e.name, tr(lang, StrId::kFilesDirTag), gfx::icons::kHardDrive16, false, true};
+                    return {displayName, tr(lang, StrId::kFilesDirTag), gfx::icons::kHardDrive16, false, true};
                 }
             }
-            return {e.name, tr(lang, StrId::kFilesDirTag), icon, false, true};
+            return {displayName, tr(lang, StrId::kFilesDirTag), icon, false, true};
         }
         char fullPath[vfs::MountTable::kMaxPathLen];
         const bool hasPath = vfs::joinPath(ws->currentDir, e.name, fullPath, sizeof(fullPath));
@@ -750,10 +764,10 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                    (cfg_->uiFontPath[0] != '\0' &&
                                     std::strcmp(cfg_->uiFontPath, fullPath) == 0));
         if (isReading) {
-            return {e.name, tr(lang, StrId::kFilesTagReading), icon, true, false, true};
+            return {displayName, tr(lang, StrId::kFilesTagReading), icon, true, false, true};
         }
         if (isActiveFont) {
-            return {e.name, tr(lang, StrId::kFilesTagActive), icon, true, false, true};
+            return {displayName, tr(lang, StrId::kFilesTagActive), icon, true, false, true};
         }
         if (e.size >= 1024u * 1024u) {
             const uint32_t tenths = static_cast<uint32_t>((static_cast<uint64_t>(e.size) * 10u) / (1024u * 1024u));
@@ -766,8 +780,16 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         } else {
             std::snprintf(sizeBuf, sizeof(sizeBuf), "%lu B", static_cast<unsigned long>(e.size));
         }
-        return {e.name, sizeBuf, icon, false, false, true};
+        return {displayName, sizeBuf, icon, false, false, true};
     });
+}
+
+const char* formatDisplayName(const char* raw, char* buf, size_t cap) {
+    if (!raw || !raw[0]) return "";
+    const size_t len = std::strlen(raw);
+    if (gfx::isValidUtf8(raw, len)) return raw;
+    if (vfs::decodeGb2312ToUtf8(raw, len, buf, cap)) return buf;
+    return raw;
 }
 
 }  // namespace apps

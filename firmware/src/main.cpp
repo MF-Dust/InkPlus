@@ -641,6 +641,7 @@ void setup() {
     gfx::FontRenderer font = makeFont();
     gRuntime.render(canvas, font, gPanel);
     gLittleFs.finishReads();
+    gSd.finishReads();
     gTelemetry.report(gRuntime, gPanel, gSd, millis(), true);
 }
 
@@ -729,6 +730,7 @@ void loop() {
     }
 #endif
     gLittleFs.finishReads();
+    gSd.finishReads();
     const bool stillBusy = gPanel.isBusy() || net::weatherSyncActive();
 #if defined(FIRMWARE_TARGET_ESP8266)
     // Core 3.1.2 restores F_CPU before every loop(). Slow only the idle wait,

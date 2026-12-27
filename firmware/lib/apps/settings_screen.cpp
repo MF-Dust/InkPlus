@@ -9,6 +9,7 @@
 #include "fhs_paths.h"
 #include "progmem.h"
 #include "system_bar.h"
+#include "utf8.h"
 
 namespace apps {
 
@@ -446,8 +447,10 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                                        : ctx.config.uiFontPath;
                 const size_t targetCap = sizeof(ctx.config.readingFontPath);
                 if (v == 0) {
-                    targetPath[0] = '\0';
-                    save();
+                    if (targetPath[0] != '\0') {
+                        targetPath[0] = '\0';
+                        save();
+                    }
                 } else if (v > 0) {
                     char picked[sizeof(ctx.config.readingFontPath)]{};
                     visitExternalFontCandidates(ctx.vfs, ctx.sdStorage, targetPath,
@@ -456,7 +459,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                                                         std::snprintf(picked, sizeof(picked), "%s", path);
                                                     }
                                                 });
-                    if (picked[0] != '\0') {
+                    if (picked[0] != '\0' && std::strcmp(targetPath, picked) != 0) {
                         std::snprintf(targetPath, targetCap, "%s", picked);
                         save();
                     }
@@ -642,16 +645,16 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     const char* activePath = isReading ? ctx.config.readingFontPath : ctx.config.uiFontPath;
                     char optBuf[uikit::OptionPicker::kMaxOptions][20]{};
                     const char* opts[uikit::OptionPicker::kMaxOptions]{};
-                    std::snprintf(optBuf[0], sizeof(optBuf[0]), "%s",
-                                  tr(lang, StrId::kSettingsFontDefault));
+                    gfx::copyUtf8Truncated(optBuf[0], sizeof(optBuf[0]),
+                                           tr(lang, StrId::kSettingsFontDefault));
                     opts[0] = optBuf[0];
                     uint8_t count = 1u;
                     uint8_t cur = 0u;
                     visitExternalFontCandidates(ctx.vfs, ctx.sdStorage, activePath,
                                                 [&](uint8_t idx, const char* path) {
                                                     if (idx < uikit::OptionPicker::kMaxOptions) {
-                                                        std::snprintf(optBuf[idx], sizeof(optBuf[idx]),
-                                                                      "%s", vfs::baseName(path));
+                                                        gfx::copyUtf8Truncated(optBuf[idx], sizeof(optBuf[idx]),
+                                                                               vfs::baseName(path));
                                                         opts[idx] = optBuf[idx];
                                                         if (activePath[0] != '\0' &&
                                                             std::strcmp(activePath, path) == 0) {
@@ -1047,17 +1050,17 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 return {tr(lang, StrId::kSettingsFontSize), valBuf, gfx::icons::kType16, false, true};
             case SettingId::kExternalFont:
                 if (cfg_ && cfg_->readingFontPath[0] != '\0') {
-                    std::snprintf(valBuf, sizeof(valBuf), "%.20s", vfs::baseName(cfg_->readingFontPath));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), vfs::baseName(cfg_->readingFontPath));
                 } else {
-                    std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsFontDefault));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), tr(lang, StrId::kSettingsFontDefault));
                 }
                 return {tr(lang, StrId::kSettingsFont), valBuf, gfx::icons::kType16,
                         cfg_ && cfg_->readingFontPath[0] != '\0', true};
             case SettingId::kUiFont:
                 if (cfg_ && cfg_->uiFontPath[0] != '\0') {
-                    std::snprintf(valBuf, sizeof(valBuf), "%.20s", vfs::baseName(cfg_->uiFontPath));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), vfs::baseName(cfg_->uiFontPath));
                 } else {
-                    std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsFontDefault));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), tr(lang, StrId::kSettingsFontDefault));
                 }
                 return {tr(lang, StrId::kSettingsUiFont), valBuf, gfx::icons::kType16,
                         cfg_ && cfg_->uiFontPath[0] != '\0', true};

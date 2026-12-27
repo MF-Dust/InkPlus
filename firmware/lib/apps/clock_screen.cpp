@@ -9,6 +9,7 @@
 #include "lunar_calendar.h"
 #include "progmem.h"
 #include "system_bar.h"
+#include "utf8.h"
 
 namespace apps {
 
@@ -66,8 +67,10 @@ void ClockScreen::refreshHeaderTitle() {
         }
     }
     if (lunarStr[0]) {
-        INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%02u-%02u %s  %.18s"),
-                           static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day), wd, lunarStr);
+        char lunarSafe[19]{};
+        gfx::copyUtf8Truncated(lunarSafe, sizeof(lunarSafe), lunarStr);
+        INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%02u-%02u %s  %s"),
+                           static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day), wd, lunarSafe);
     } else {
         INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%04u-%02u-%02u %s"),
                            static_cast<unsigned>(dt.year), static_cast<unsigned>(dt.month),

@@ -1,6 +1,6 @@
 #include "toast.h"
 
-#include <cstdio>
+#include "utf8.h"
 
 namespace compositor {
 
@@ -9,7 +9,7 @@ void Toast::show(const char* message, uint32_t nowMs, uint16_t durationMs) {
         clear();
         return;
     }
-    std::snprintf(message_, sizeof(message_), "%s", message);
+    gfx::copyUtf8Truncated(message_, sizeof(message_), message);
     active_ = true;
     expireAtMs_ = nowMs + durationMs;
 }

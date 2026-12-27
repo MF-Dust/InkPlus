@@ -51,6 +51,9 @@ public:
     virtual bool measureAdvance(uint32_t /*codepoint*/, uint8_t& /*outAdvance*/) const {
         return false;
     }
+    // True when measureAdvance() is authoritative (a false return means the glyph is absent,
+    // so FontRenderer does not need to fall back to loadGlyph() just to measure width).
+    virtual bool hasFastMeasure() const { return false; }
     virtual bool loadGlyph(uint32_t codepoint, GlyphMetrics& out,
                            uint8_t* scratchBuf, size_t scratchCap) const = 0;
 };

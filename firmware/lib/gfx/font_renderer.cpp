@@ -108,13 +108,17 @@ uint8_t FontRenderer::measureCodepoint(uint32_t cp, uint8_t eff) const {
     if (cp == '\t') {
         return tabAdvancePx(eff);
     }
+    if (cp == 0xFFFDu) {
+        return eff;
+    }
 
     // Fast path: ask sources in priority order for advanceX without reserving scratch stack space.
     for (uint8_t i = 0; i < kMaxSources; ++i) {
         const IFontSource* src = sources_[i];
         if (!src) continue;
         uint8_t adv = 0;
-        if (src->measureAdvance(cp, adv) || measureViaLoadGlyph(src, cp, adv)) {
+        if (src->measureAdvance(cp, adv) ||
+            (!src->hasFastMeasure() && measureViaLoadGlyph(src, cp, adv))) {
             return scaleDim(adv, src->pixelSize(), eff);
         }
     }
@@ -131,23 +135,25 @@ uint8_t FontRenderer::drawCodepoint(Canvas& canvas, int16_t x, int16_t y,
         return tabAdvancePx(eff);
     }
 
-    uint8_t scratch[kScratchSize];
-    GlyphMetrics gm{};
-    uint8_t srcPx = eff;
-    if (lookupGlyph(cp, gm, scratch, srcPx)) {
-        if (gm.bitmap && gm.width > 0 && gm.height > 0) {
-            if (eff == srcPx || srcPx == 0) {
-                canvas.drawBitmap1Bpp(x, static_cast<int16_t>(y + gm.offsetY),
-                                      gm.bitmap, gm.width, gm.height, black);
-            } else {
-                const int16_t dstW = scaleDim(gm.width, srcPx, eff);
-                const int16_t dstH = scaleDim(gm.height, srcPx, eff);
-                const int16_t dstOffY = static_cast<int16_t>((static_cast<int32_t>(gm.offsetY) * eff) / srcPx);
-                canvas.drawBitmap1BppScaled(x, static_cast<int16_t>(y + dstOffY),
-                                            gm.bitmap, gm.width, gm.height, dstW, dstH, black);
+    if (cp != 0xFFFDu) {
+        uint8_t scratch[kScratchSize];
+        GlyphMetrics gm{};
+        uint8_t srcPx = eff;
+        if (lookupGlyph(cp, gm, scratch, srcPx)) {
+            if (gm.bitmap && gm.width > 0 && gm.height > 0) {
+                if (eff == srcPx || srcPx == 0) {
+                    canvas.drawBitmap1Bpp(x, static_cast<int16_t>(y + gm.offsetY),
+                                          gm.bitmap, gm.width, gm.height, black);
+                } else {
+                    const int16_t dstW = scaleDim(gm.width, srcPx, eff);
+                    const int16_t dstH = scaleDim(gm.height, srcPx, eff);
+                    const int16_t dstOffY = static_cast<int16_t>((static_cast<int32_t>(gm.offsetY) * eff) / srcPx);
+                    canvas.drawBitmap1BppScaled(x, static_cast<int16_t>(y + dstOffY),
+                                                gm.bitmap, gm.width, gm.height, dstW, dstH, black);
+                }
             }
+            return scaleDim(gm.advanceX, srcPx, eff);
         }
-        return scaleDim(gm.advanceX, srcPx, eff);
     }
 
     // Crisp square missing-glyph box '□'

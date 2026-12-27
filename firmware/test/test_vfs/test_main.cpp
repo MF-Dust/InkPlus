@@ -823,6 +823,22 @@ void test_fat32_fsinfo_parsing_and_scan_metadata() {
     TEST_ASSERT_EQUAL_UINT16(0u, scan.parts[1].fsInfoSector);
 }
 
+void test_decode_gb2312_sfn_to_utf8() {
+    // "电子书" in GB2312: B5 E7 D7 D3 CA E9
+    const char gbkDir[] = "\xB5\xE7\xD7\xD3\xCA\xE9";
+    char out[32]{};
+    TEST_ASSERT_TRUE(vfs::decodeGb2312ToUtf8(gbkDir, sizeof(gbkDir) - 1u, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("\xE7\x94\xB5\xE5\xAD\x90\xE4\xB9\xA6", out);
+
+    // Mixed GB2312 + ASCII extension: "小说.txt" (D0 A1 CB B5 .txt)
+    const char gbkFile[] = "\xD0\xA1\xCB\xB5.txt";
+    TEST_ASSERT_TRUE(vfs::decodeGb2312ToUtf8(gbkFile, sizeof(gbkFile) - 1u, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("\xE5\xB0\x8F\xE8\xAF\xB4.txt", out);
+
+    // Pure ASCII returns false (no GB2312 pair needed)
+    TEST_ASSERT_FALSE(vfs::decodeGb2312ToUtf8("books", 5u, out, sizeof(out)));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_fhs_path_normalization_and_isolation);
@@ -833,5 +849,6 @@ int main() {
     RUN_TEST(test_record_store_atomic_replace_and_backup_recovery);
     RUN_TEST(test_file_browser_hides_system_dirs_and_sorts);
     RUN_TEST(test_fat32_fsinfo_parsing_and_scan_metadata);
+    RUN_TEST(test_decode_gb2312_sfn_to_utf8);
     return UNITY_END();
 }
