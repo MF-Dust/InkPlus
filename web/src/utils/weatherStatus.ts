@@ -1,4 +1,4 @@
-import type { WeatherStatusResponse } from '../generated/schema';
+import type { TimeRegion, WeatherStatusResponse } from '../generated/schema';
 import type { Messages } from '../generated/i18n';
 import { formatUtcDateTime } from './format';
 import { weatherSyncErrorText } from './errors';
@@ -21,6 +21,7 @@ export function formatWeatherSyncSummary(
   ws: WeatherStatusResponse | null,
   t: Messages,
   utcOffsetMinutes = 0,
+  timeRegion: TimeRegion = 'fixed',
 ): string {
   if (!ws) return `${t.weather.syncLabel}: --`;
   const w = t.weather;
@@ -42,7 +43,7 @@ export function formatWeatherSyncSummary(
   if (ws.stale && ws.hasWeather) parts.push(w.syncStale);
   if (ws.syncLastSuccessUtcSec > 0) {
     parts.push(
-      `${w.syncLastSuccess} ${formatUtcDateTime(ws.syncLastSuccessUtcSec, utcOffsetMinutes)}`,
+      `${w.syncLastSuccess} ${formatUtcDateTime(ws.syncLastSuccessUtcSec, utcOffsetMinutes, timeRegion)}`,
     );
   }
   return parts.join('  |  ');

@@ -6,7 +6,7 @@ import { Download, Monitor, RefreshCw, Upload, ICON_SIZE } from '../components/I
 import { Button, FileButton } from '../components/ui/Button';
 import { Card, CardHead } from '../components/ui/Card';
 import { EmptyState, ProgressBar, StatGrid, type StatItem } from '../components/ui/Feedback';
-import type { SystemInfo } from '../generated/schema';
+import type { SystemInfo, TimeRegion } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
 import { displayResolution, formatBytes, formatUtcDateTime } from '../utils/format';
@@ -16,6 +16,7 @@ interface DevicePanelProps {
   t: Messages;
   system: SystemInfo | null;
   utcOffsetMinutes: number;
+  timeRegion: TimeRegion;
   onToast: (text: string, tone?: ToastTone) => void;
   onConfirm: (dialog: ConfirmState) => void;
 }
@@ -24,6 +25,7 @@ export function DevicePanel({
   t,
   system,
   utcOffsetMinutes,
+  timeRegion,
   onToast,
   onConfirm,
 }: DevicePanelProps) {
@@ -118,7 +120,9 @@ export function DevicePanel({
       })),
     {
       label: t.overview.clock,
-      value: system?.timeValid ? formatUtcDateTime(system.utcSeconds, utcOffsetMinutes) : '--',
+      value: system?.timeValid
+        ? formatUtcDateTime(system.utcSeconds, utcOffsetMinutes, timeRegion)
+        : '--',
     },
   ];
 

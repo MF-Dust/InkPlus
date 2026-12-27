@@ -1,3 +1,5 @@
+import type { TimeRegion } from '../generated/schema';
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -13,17 +15,59 @@ export function formatUptime(ms: number): string {
   return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
 
-export function formatUtcTime(utcSeconds: number, offsetMinutes = 0): string {
-  if (!utcSeconds) return '--:--';
-  const d = new Date((utcSeconds + offsetMinutes * 60) * 1000);
+/**
+ * Matches firmware services::displayOffset(): resolves the effective UTC offset
+ * in minutes for a given Unix UTC timestamp under the configured timeRegion.
+ */
+export function resolveUtcOffsetMinutes(
+  utcSeconds: number,
+  timeRegion: TimeRegion = 'fixed',
+  utcOffsetMinutes = 0,
+): number {
+  if (timeRegion === 'shanghai') return 480;
+  if (timeRegion === 'berlin') {
+    if (!Number.isFinite(utcSeconds) || utcSeconds <= 0) return 60;
+    const d = new Date(utcSeconds * 1000);
+    if (Number.isNaN(d.getTime())) return 60;
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    const hour = d.getUTCHours();
+    // EU DST transitions at 01:00 UTC on the last Sundays of March and October.
+    const after = (m: number): boolean => {
+      if (month !== m) return month > m;
+      const lastDayDow = new Date(Date.UTC(year, m - 1, 31)).getUTCDay();
+      const sunday = 31 - lastDayDow;
+      return day > sunday || (day === sunday && hour >= 1);
+    };
+    return after(3) && !after(10) ? 120 : 60;
+  }
+  return utcOffsetMinutes;
+}
+
+export function formatUtcTime(
+  utcSeconds: number,
+  offsetMinutes = 0,
+  timeRegion: TimeRegion = 'fixed',
+): string {
+  if (!Number.isFinite(utcSeconds) || utcSeconds <= 0) return '--:--';
+  const effectiveOffset = resolveUtcOffsetMinutes(utcSeconds, timeRegion, offsetMinutes);
+  const d = new Date((utcSeconds + effectiveOffset * 60) * 1000);
+  if (Number.isNaN(d.getTime())) return '--:--';
   const hh = String(d.getUTCHours()).padStart(2, '0');
   const mm = String(d.getUTCMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
 }
 
-export function formatUtcDateTime(utcSeconds: number, offsetMinutes = 0): string {
-  if (!utcSeconds) return '--';
-  const d = new Date((utcSeconds + offsetMinutes * 60) * 1000);
+export function formatUtcDateTime(
+  utcSeconds: number,
+  offsetMinutes = 0,
+  timeRegion: TimeRegion = 'fixed',
+): string {
+  if (!Number.isFinite(utcSeconds) || utcSeconds <= 0) return '--';
+  const effectiveOffset = resolveUtcOffsetMinutes(utcSeconds, timeRegion, offsetMinutes);
+  const d = new Date((utcSeconds + effectiveOffset * 60) * 1000);
+  if (Number.isNaN(d.getTime())) return '--';
   const yyyy = d.getUTCFullYear();
   const mon = String(d.getUTCMonth() + 1).padStart(2, '0');
   const day = String(d.getUTCDate()).padStart(2, '0');

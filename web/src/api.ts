@@ -91,7 +91,7 @@ let mockWeather: WeatherStatusResponse = {
   maxTenths: 280,
   humidityPct: 62,
   windScale: 3,
-  updatedUtcSec: Math.max(0, Math.floor(Date.now() / 1000) - 1577836800),
+  updatedUtcSec: Math.floor(Date.now() / 1000),
   days: [
     { labelSlot: 1, condCode: 2, cond: '多云', lowC: 18, highC: 28 },
     { labelSlot: 2, condCode: 5, cond: '小雨', lowC: 17, highC: 24 },
@@ -107,8 +107,8 @@ let mockWeather: WeatherStatusResponse = {
   indoorMinHumiPct: 45,
   indoorMaxHumiPct: 56,
   syncState: 'ok',
-  syncLastAttemptUtcSec: Math.max(0, Math.floor(Date.now() / 1000) - 1577836800),
-  syncLastSuccessUtcSec: Math.max(0, Math.floor(Date.now() / 1000) - 1577836800),
+  syncLastAttemptUtcSec: Math.floor(Date.now() / 1000),
+  syncLastSuccessUtcSec: Math.floor(Date.now() / 1000),
   syncError: '',
 };
 
@@ -285,13 +285,13 @@ async function mockJson<T>(
         maxTenths: p.maxTenths,
         humidityPct: p.humidityPct,
         windScale: p.windScale,
-        updatedUtcSec: p.updatedUtcSec ?? Math.max(0, Math.floor(Date.now() / 1000) - 1577836800),
+        updatedUtcSec: p.updatedUtcSec ?? Math.floor(Date.now() / 1000),
         days: p.days ?? [],
       };
       return { ok: true } as T;
     }
     case 'weatherSync': {
-      const now = Math.max(0, Math.floor(Date.now() / 1000) - 1577836800);
+      const now = Math.floor(Date.now() / 1000);
       mockWeather = {
         ...mockWeather,
         stale: false,
