@@ -214,7 +214,10 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                     std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
                 }
                 const bool isCurrent = activeChap >= 0 && idx == activeChap;
-                return {ch.title, pctBuf[0] ? pctBuf : nullptr, nullptr, isCurrent, false};
+                if (isCurrent && pctBuf[0]) {
+                    return uikit::ListItemView::statusBadge(ch.title, pctBuf);
+                }
+                return uikit::ListItemView::plain(ch.title, pctBuf[0] ? pctBuf : nullptr);
             });
         }
         return;
@@ -233,19 +236,21 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                 case 0:
                     std::snprintf(valBuf, sizeof(valBuf), "%upx",
                                   static_cast<unsigned>(cfgRef_ ? cfgRef_->readingFontSizePx : 12u));
-                    return {tr(lang, StrId::kSettingsFontSize), valBuf, gfx::icons::kType16, false, false};
+                    return uikit::ListItemView::selector(tr(lang, StrId::kSettingsFontSize), valBuf,
+                                                         gfx::icons::kType16);
                 case 1:
-                    return {tr(lang, StrId::kSettingsLayout),
-                            layoutPresetLabel(cfgRef_ ? cfgRef_->readingLayout : 0u, lang),
-                            gfx::icons::kList16, false, false};
+                    return uikit::ListItemView::selector(
+                        tr(lang, StrId::kSettingsLayout),
+                        layoutPresetLabel(cfgRef_ ? cfgRef_->readingLayout : 0u, lang),
+                        gfx::icons::kList16);
                 case 2:
-                    return {tr(lang, StrId::kSettingsOrientation),
-                            tr(lang, portrait_ ? StrId::kSettingsOrientPort : StrId::kSettingsOrientLand),
-                            gfx::icons::kRotateCcw16, false, false};
+                    return uikit::ListItemView::selector(
+                        tr(lang, StrId::kSettingsOrientation),
+                        tr(lang, portrait_ ? StrId::kSettingsOrientPort : StrId::kSettingsOrientLand),
+                        gfx::icons::kRotateCcw16);
                 case 3:
-                    return {tr(lang, StrId::kSettingsSystemBar),
-                            tr(lang, showStatusBar_ ? StrId::kCommonOn : StrId::kCommonOff),
-                            gfx::icons::kInfo16, showStatusBar_, false};
+                    return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsSystemBar),
+                                                       showStatusBar_, gfx::icons::kInfo16);
                 case 4: {
                     const uint16_t sec = autoTurnRef_ ? autoTurnRef_->intervalSeconds() : 0u;
                     if (sec == 0u) {
@@ -254,15 +259,18 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                         std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonSecondsFmt),
                                       static_cast<unsigned>(sec));
                     }
-                    return {tr(lang, StrId::kSettingsAutoTurn), valBuf, gfx::icons::kClock16, sec > 0u, false};
+                    return uikit::ListItemView::selector(tr(lang, StrId::kSettingsAutoTurn), valBuf,
+                                                         gfx::icons::kClock16);
                 }
                 case 5:
-                    return {tr(lang, StrId::kReaderEncoding),
-                            encodingPrefLabel(ws ? ws->state.preference() : reader::EncodingPreference::kAuto, lang),
-                            gfx::icons::kFile16, false, false};
+                    return uikit::ListItemView::selector(
+                        tr(lang, StrId::kReaderEncoding),
+                        encodingPrefLabel(ws ? ws->state.preference() : reader::EncodingPreference::kAuto, lang),
+                        gfx::icons::kFile16);
                 case 6:
                 default:
-                    return {tr(lang, StrId::kReaderBookInfo), nullptr, gfx::icons::kInfo16, false, true};
+                    return uikit::ListItemView::navigation(tr(lang, StrId::kReaderBookInfo), nullptr,
+                                                           gfx::icons::kInfo16);
             }
         });
     }

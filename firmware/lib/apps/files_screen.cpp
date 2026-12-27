@@ -764,10 +764,12 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                    (cfg_->uiFontPath[0] != '\0' &&
                                     std::strcmp(cfg_->uiFontPath, fullPath) == 0));
         if (isReading) {
-            return {displayName, tr(lang, StrId::kFilesTagReading), icon, true, false, true};
+            return uikit::ListItemView::statusBadge(displayName, tr(lang, StrId::kFilesTagReading),
+                                                    icon, true);
         }
         if (isActiveFont) {
-            return {displayName, tr(lang, StrId::kFilesTagActive), icon, true, false, true};
+            return uikit::ListItemView::statusBadge(displayName, tr(lang, StrId::kFilesTagActive),
+                                                    icon, true);
         }
         if (e.size >= 1024u * 1024u) {
             const uint32_t tenths = static_cast<uint32_t>((static_cast<uint64_t>(e.size) * 10u) / (1024u * 1024u));
@@ -780,7 +782,7 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         } else {
             std::snprintf(sizeBuf, sizeof(sizeBuf), "%lu B", static_cast<unsigned long>(e.size));
         }
-        return {displayName, sizeBuf, icon, false, false, true};
+        return uikit::ListItemView::plain(displayName, sizeBuf, icon, true);
     });
 }
 

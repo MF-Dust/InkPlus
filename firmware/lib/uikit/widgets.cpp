@@ -87,9 +87,72 @@ FocusDelta ListView::moveFocus(int16_t delta, bool wrap) {
     return setSelected(static_cast<uint16_t>(next));
 }
 
+namespace {
+
+void drawUpDownChevrons(gfx::Canvas& canvas, int16_t x, int16_t y, bool ink) {
+    // 5x9 geometric up/down selector chevrons centered inside a 5x9 box at (x, y).
+    const int16_t cx = static_cast<int16_t>(x + 2);
+    // Up chevron (y .. y+2)
+    canvas.setPixel(cx, y, ink);
+    canvas.setPixel(static_cast<int16_t>(cx - 1), static_cast<int16_t>(y + 1), ink);
+    canvas.setPixel(static_cast<int16_t>(cx + 1), static_cast<int16_t>(y + 1), ink);
+    canvas.setPixel(static_cast<int16_t>(cx - 2), static_cast<int16_t>(y + 2), ink);
+    canvas.setPixel(static_cast<int16_t>(cx + 2), static_cast<int16_t>(y + 2), ink);
+    // Down chevron (y+6 .. y+8)
+    const int16_t dy = static_cast<int16_t>(y + 6);
+    canvas.setPixel(static_cast<int16_t>(cx - 2), dy, ink);
+    canvas.setPixel(static_cast<int16_t>(cx + 2), dy, ink);
+    canvas.setPixel(static_cast<int16_t>(cx - 1), static_cast<int16_t>(dy + 1), ink);
+    canvas.setPixel(static_cast<int16_t>(cx + 1), static_cast<int16_t>(dy + 1), ink);
+    canvas.setPixel(cx, static_cast<int16_t>(dy + 2), ink);
+}
+
+void drawStepperArrow(gfx::Canvas& canvas, int16_t x, int16_t y, bool right, bool ink) {
+    // Crisp 3x5 solid triangle pointing left or right at (x, y).
+    if (right) {
+        canvas.drawVLine(x, y, 5, ink);
+        canvas.drawVLine(static_cast<int16_t>(x + 1), static_cast<int16_t>(y + 1), 3, ink);
+        canvas.setPixel(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 2), ink);
+    } else {
+        canvas.setPixel(x, static_cast<int16_t>(y + 2), ink);
+        canvas.drawVLine(static_cast<int16_t>(x + 1), static_cast<int16_t>(y + 1), 3, ink);
+        canvas.drawVLine(static_cast<int16_t>(x + 2), y, 5, ink);
+    }
+}
+
+void drawToggleSwitch(gfx::Canvas& canvas, int16_t x, int16_t y, bool on, bool ink) {
+    // 22x12 crisp 0px square-corner switch:
+    // ON  = solid track in ink + !ink 8x8 knob on right + subtle !ink '|' tick on left.
+    // OFF = 1px outlined track in ink + ink 8x8 knob on left.
+    if (on) {
+        canvas.fillRect(x, y, 22, 12, ink);
+        canvas.fillRect(static_cast<int16_t>(x + 12), static_cast<int16_t>(y + 2), 8, 8, !ink);
+        canvas.drawVLine(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 4), 4, !ink);
+    } else {
+        canvas.drawRect(x, y, 22, 12, ink);
+        canvas.fillRect(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 2), 8, 8, ink);
+    }
+}
+
+ListItemKind effectiveKind(const ListItemView& item) {
+    if (item.kind != ListItemKind::kPlain) return item.kind;
+    if (item.chevron) return ListItemKind::kNavigation;
+    if (item.badge) return ListItemKind::kBadge;
+    return ListItemKind::kPlain;
+}
+
+}  // namespace
+
 void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect rr,
                        const ListItemView& item, bool focused, bool drawDivider) const {
-    canvas.fillRect(rr, focused);
+    canvas.fillRect(rr, false);
+    if (focused) {
+        // Leave 1px white clearance top & bottom so the solid focus bar never fuses with an
+        // adjacent row's dotted divider while staying strictly inside rr for 2-row partial redraws.
+        const int16_t fy = rr.h > 4 ? static_cast<int16_t>(rr.y + 1) : rr.y;
+        const int16_t fh = rr.h > 4 ? static_cast<int16_t>(rr.h - 2) : rr.h;
+        canvas.fillRect(rr.x, fy, rr.w, fh, true);
+    }
     const bool ink = !focused;
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
@@ -104,36 +167,133 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
         x = static_cast<int16_t>(x + 20);
     }
 
-    // When the scrollbar is visible, rr is already narrowed so its right edge sits 4px left of
-    // the track; align right values, chevron, and divider flush with that row edge (one vertical line).
-    int16_t rightLimit = showScrollbar() ? static_cast<int16_t>(rr.right())
-                                         : static_cast<int16_t>(rr.right() - padX);
-    if (item.chevron) {
-        const int16_t cy = static_cast<int16_t>(rr.y + (rr.h - 16) / 2);
-        canvas.drawBitmap1BppProgmem(static_cast<int16_t>(rightLimit - 16), cy,
-                                     gfx::icons::kChevronRight16, 16, 16, ink);
-        rightLimit = static_cast<int16_t>(rightLimit - 20);
-    }
+    // Reserve inner right padding inside rr even when the scrollbar is visible so right-side
+    // values, switches, and badges never sit flush against the black focus bar's right edge.
+    const int16_t rightPad = showScrollbar() ? 4 : padX;
+    int16_t rightLimit = static_cast<int16_t>(rr.right() - rightPad);
 
-    if (item.secondary && item.secondary[0]) {
-        const uint16_t sw = font.measureText(item.secondary);
-        if (item.badge) {
-            const int16_t bw = static_cast<int16_t>(sw + 8);
-            const int16_t bh = 14;
-            const int16_t bx = static_cast<int16_t>(rightLimit - bw);
-            const int16_t by = static_cast<int16_t>(rr.y + (rr.h - bh) / 2);
-            if (bx > x + 16) {
-                canvas.fillRect(bx, by, bw, bh, !focused);
-                font.drawText(canvas, static_cast<int16_t>(bx + 4),
-                              static_cast<int16_t>(by + (bh - 12) / 2), item.secondary, focused);
-                rightLimit = static_cast<int16_t>(bx - 5);
+    const ListItemKind kind = effectiveKind(item);
+    const bool hasSec = (item.secondary && item.secondary[0]);
+    const int16_t boxH = rr.h >= 20 ? 16 : 14;
+    const int16_t boxY = static_cast<int16_t>(rr.y + (rr.h - boxH) / 2);
+    const int16_t boxTextY = static_cast<int16_t>(boxY + (boxH - 12) / 2);
+
+    switch (kind) {
+        case ListItemKind::kNavigation: {
+            const int16_t cy = static_cast<int16_t>(rr.y + (rr.h - 16) / 2);
+            canvas.drawBitmap1BppProgmem(static_cast<int16_t>(rightLimit - 16), cy,
+                                         gfx::icons::kChevronRight16, 16, 16, ink);
+            rightLimit = static_cast<int16_t>(rightLimit - 20);
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                if (item.badge) {
+                    const int16_t bw = static_cast<int16_t>(sw + 8);
+                    const int16_t bx = static_cast<int16_t>(rightLimit - bw);
+                    if (bx > x + 16) {
+                        canvas.fillRect(bx, boxY, bw, boxH, ink);
+                        font.drawText(canvas, static_cast<int16_t>(bx + 4), boxTextY,
+                                      item.secondary, !ink);
+                        rightLimit = static_cast<int16_t>(bx - 5);
+                    }
+                } else {
+                    const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
+                    if (sx > x + 16) {
+                        font.drawText(canvas, sx, textY, item.secondary, ink);
+                        rightLimit = static_cast<int16_t>(sx - 6);
+                    }
+                }
             }
-        } else {
-            const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
-            if (sx > x + 16) {
-                font.drawText(canvas, sx, textY, item.secondary, ink);
-                rightLimit = static_cast<int16_t>(sx - 6);
+            break;
+        }
+        case ListItemKind::kToggle: {
+            const int16_t swX = static_cast<int16_t>(rightLimit - 22);
+            const int16_t swY = static_cast<int16_t>(rr.y + (rr.h - 12) / 2);
+            if (swX > x + 16) {
+                drawToggleSwitch(canvas, swX, swY, item.toggled, ink);
+                rightLimit = static_cast<int16_t>(swX - 6);
             }
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
+                if (sx > x + 16) {
+                    font.drawText(canvas, sx, textY, item.secondary, ink);
+                    rightLimit = static_cast<int16_t>(sx - 6);
+                }
+            }
+            break;
+        }
+        case ListItemKind::kSelector: {
+            const int16_t chevX = static_cast<int16_t>(rightLimit - 5);
+            const int16_t chevY = static_cast<int16_t>(rr.y + (rr.h - 9) / 2);
+            if (chevX > x + 16) {
+                drawUpDownChevrons(canvas, chevX, chevY, ink);
+                rightLimit = static_cast<int16_t>(chevX - 5);
+            }
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
+                if (sx > x + 16) {
+                    font.drawText(canvas, sx, textY, item.secondary, ink);
+                    rightLimit = static_cast<int16_t>(sx - 6);
+                }
+            }
+            break;
+        }
+        case ListItemKind::kStepper: {
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                const int16_t totalW = static_cast<int16_t>(3 + 4 + static_cast<int16_t>(sw) + 4 + 3);
+                const int16_t startX = static_cast<int16_t>(rightLimit - totalW);
+                const int16_t arrowY = static_cast<int16_t>(rr.y + (rr.h - 5) / 2);
+                if (startX > x + 16) {
+                    drawStepperArrow(canvas, startX, arrowY, false, ink);
+                    font.drawText(canvas, static_cast<int16_t>(startX + 7), textY,
+                                  item.secondary, ink);
+                    drawStepperArrow(canvas, static_cast<int16_t>(rightLimit - 3), arrowY, true, ink);
+                    rightLimit = static_cast<int16_t>(startX - 6);
+                }
+            }
+            break;
+        }
+        case ListItemKind::kAction: {
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                const int16_t bw = static_cast<int16_t>(sw + 10);
+                const int16_t bx = static_cast<int16_t>(rightLimit - bw);
+                if (bx > x + 16) {
+                    canvas.drawRect(bx, boxY, bw, boxH, ink);
+                    font.drawText(canvas, static_cast<int16_t>(bx + 5), boxTextY,
+                                  item.secondary, ink);
+                    rightLimit = static_cast<int16_t>(bx - 6);
+                }
+            }
+            break;
+        }
+        case ListItemKind::kBadge: {
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                const int16_t bw = static_cast<int16_t>(sw + 8);
+                const int16_t bx = static_cast<int16_t>(rightLimit - bw);
+                if (bx > x + 16) {
+                    canvas.fillRect(bx, boxY, bw, boxH, ink);
+                    font.drawText(canvas, static_cast<int16_t>(bx + 4), boxTextY,
+                                  item.secondary, !ink);
+                    rightLimit = static_cast<int16_t>(bx - 5);
+                }
+            }
+            break;
+        }
+        case ListItemKind::kPlain:
+        default: {
+            if (hasSec) {
+                const uint16_t sw = font.measureText(item.secondary);
+                const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
+                if (sx > x + 16) {
+                    font.drawText(canvas, sx, textY, item.secondary, ink);
+                    rightLimit = static_cast<int16_t>(sx - 6);
+                }
+            }
+            break;
         }
     }
 
@@ -146,8 +306,7 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
         }
     }
 
-    const int16_t divRight = showScrollbar() ? static_cast<int16_t>(rr.right())
-                                             : static_cast<int16_t>(rr.right() - padX);
+    const int16_t divRight = static_cast<int16_t>(rr.right() - rightPad);
     if (drawDivider && divRight > rr.x + padX) {
         canvas.drawDottedHLine(static_cast<int16_t>(rr.x + padX),
                                static_cast<int16_t>(rr.bottom() - 1),
