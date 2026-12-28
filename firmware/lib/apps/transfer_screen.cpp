@@ -143,9 +143,12 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         cy = static_cast<int16_t>(cy + badgeH + badgeGap);
 
         char line[96];
+        const char* netValue = ws->isApMode
+                                   ? ws->apSsid
+                                   : (ws->staSsid[0] != '\0' ? ws->staSsid : ws->staIp);
         INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"),
                            tr(lang, ws->isApMode ? StrId::kTransferApLabel : StrId::kTransferLanLabel),
-                           ws->isApMode ? ws->apSsid : ws->staIp);
+                           netValue);
         font.drawTextEllipsis(canvas, marginX, cy, infoW, line, true);
         cy = static_cast<int16_t>(cy + lineStep);
 

@@ -169,7 +169,7 @@
       },
       "transfer": {
         "title": "TransferMode",
-        "lanLabel": "LAN",
+        "lanLabel": "Wi-Fi",
         "apLabel": "AP",
         "passLabel": "Pass",
         "pinLabel": "PIN",

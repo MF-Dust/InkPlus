@@ -1813,6 +1813,7 @@ void verify_transfer_ap_password_viewport() {
 
     // In STA mode, apPass is never displayed even if non-empty.
     ws->isApMode = false;
+    std::snprintf(ws->staSsid, sizeof(ws->staSsid), "HomeWiFi");
     std::snprintf(ws->staIp, sizeof(ws->staIp), "192.168.1.42");
     std::snprintf(ws->url, sizeof(ws->url), "http://192.168.1.42");
     std::snprintf(ws->apPass, sizeof(ws->apPass), "wxyz6789");
@@ -1824,6 +1825,21 @@ void verify_transfer_ap_password_viewport() {
     rt.compositor().invalidateFull(true);
     rt.render(canvas, font, panel);
     TEST_ASSERT_EQUAL_MEMORY(frameStaWithPass.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // In STA mode, the network line displays staSsid instead of duplicating staIp.
+    std::snprintf(ws->staSsid, sizeof(ws->staSsid), "Office-5G");
+    rt.compositor().invalidate(rt.compositor().contentRect());
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(std::memcmp(frameStaWithPass.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
+    const auto frameStaSsidPartial = fb;
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameStaSsidPartial.bytes, fb.bytes, sizeof(fb.bytes));
+
+    std::snprintf(ws->staIp, sizeof(ws->staIp), "10.0.0.99");
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameStaSsidPartial.bytes, fb.bytes, sizeof(fb.bytes));
 }
 
 void test_transfer_screen_displays_ap_password_on_dual_viewports() {

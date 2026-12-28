@@ -169,7 +169,7 @@
       },
       "transfer": {
         "title": "传书模式",
-        "lanLabel": "局域网",
+        "lanLabel": "网络",
         "apLabel": "热点",
         "passLabel": "密码",
         "pinLabel": "配对码",
