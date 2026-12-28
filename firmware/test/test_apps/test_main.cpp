@@ -1670,10 +1670,94 @@ void test_settings_hw_and_sw_info_pages_replace_device_info_dialog() {
     runHwSwInfoProfile(1);
 }
 
+void test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    const char* path = "/books/orient.txt";
+    const char* book = "Chapter 1 Orientation\nFresh canvas per frame must restore landscape viewport.\n";
+    TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>(book), std::strlen(book)));
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().readingOrientation = static_cast<uint8_t>(services::Orientation::kPortrait);
+
+    static gfx::StaticFramebuffer<296, 128> fb, refFb;
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000u;
+
+    auto renderFresh = [&]() {
+        // Mirror embedded loop(), which constructs a fresh default-landscape Canvas each iteration.
+        gfx::Canvas fresh = fb.makeCanvas();
+        return rt.render(fresh, font, panel);
+    };
+    auto act = [&](core::Action a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        renderFresh();
+    };
+
+    rt.start({0, 0, 296, 128}, now);
+    renderFresh();
+    refFb = fb;
+
+    // Open book in portrait: viewport switches to 128x296.
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    renderFresh();
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().h);
+
+    // Toggle Orientation from Portrait -> Landscape in Reader Layout subview.
+    act(core::Action::kConfirm);  // Reader menu
+    act(core::Action::kNext);     // Jump
+    act(core::Action::kNext);     // Type / Layout
+    act(core::Action::kConfirm);  // Enter Layout subview
+    act(core::Action::kNext);     // Layout preset
+    act(core::Action::kNext);     // Orientation
+    act(core::Action::kConfirm);  // Portrait -> Landscape
+
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::Orientation::kLandscape),
+                            rt.config().readingOrientation);
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().h);
+
+    // Back to body, verify full redraw consistency in landscape.
+    act(core::Action::kBack);
+    const auto landBody = fb;
+    rt.compositor().invalidateFull(false);
+    renderFresh();
+    TEST_ASSERT_EQUAL_MEMORY(landBody.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // Switch back to portrait, then press Home to return to landscape Launcher.
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // Landscape -> Portrait
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().h);
+
+    act(core::Action::kHome);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().h);
+    const auto homeAfterPortrait = fb;
+    rt.compositor().invalidateFull(true);
+    renderFresh();
+    TEST_ASSERT_EQUAL_MEMORY(homeAfterPortrait.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_all_7_apps_navigation_and_standby_on_dual_viewports);
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
+    RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);
     RUN_TEST(test_clock_regions_manual_sync_and_refresh);

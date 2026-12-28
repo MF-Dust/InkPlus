@@ -823,10 +823,9 @@ core::RefreshMode AppRuntime::render(gfx::Canvas& canvas, const gfx::FontRendere
                                      core::IPanel& panel) {
     IScreen* top = topScreen();
     const bool wantPortrait = top && top->wantsPortrait();
-    if (canvas.isPortrait() != wantPortrait) {
-        canvas.setPortrait(wantPortrait);
-        compositor_.setViewport(canvas.bounds());
-    }
+    canvas.setPortrait(wantPortrait);
+    // Sync viewport even when the caller passes a fresh landscape Canvas each frame.
+    compositor_.setViewport(canvas.bounds());
     if (lastInverted_ != config_.invertDisplayEnabled) {
         lastInverted_ = config_.invertDisplayEnabled;
         compositor_.invalidateFull(true);
