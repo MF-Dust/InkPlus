@@ -158,6 +158,7 @@ enum class StrId : uint16_t {
     kTransferTitle,
     kTransferLanLabel,
     kTransferApLabel,
+    kTransferPassLabel,
     kTransferPinLabel,
     kTransferSwitchHint,
     kTransferBackHint,

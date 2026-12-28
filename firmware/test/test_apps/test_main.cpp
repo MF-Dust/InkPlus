@@ -1753,11 +1753,90 @@ void test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas() {
     TEST_ASSERT_EQUAL_MEMORY(homeAfterPortrait.bytes, fb.bytes, sizeof(fb.bytes));
 }
 
+template <int16_t W, int16_t H>
+void verify_transfer_ap_password_viewport() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+
+    static gfx::StaticFramebuffer<W, H> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency, &emergency);
+    NullPanel panel;
+
+    rt.start(canvas.bounds(), 1000u);
+    rt.render(canvas, font, panel);
+
+    rt.commands().push(core::Command::pushApp(core::AppId::kTransfer));
+    rt.processCommands();
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kTransfer),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+
+    runtime::TransferWorkspace* ws = rt.arena().transfer();
+    TEST_ASSERT_NOT_NULL(ws);
+    TEST_ASSERT_TRUE(ws->isApMode);
+    TEST_ASSERT_TRUE(ws->apPass[0] != '\0');
+
+    // Render with password A.
+    std::snprintf(ws->apSsid, sizeof(ws->apSsid), "InkSlip-1A2B");
+    std::snprintf(ws->apPass, sizeof(ws->apPass), "abcd2345");
+    std::snprintf(ws->url, sizeof(ws->url), "http://192.168.4.1");
+    std::snprintf(ws->pairingPin, sizeof(ws->pairingPin), "123456");
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    const auto framePassA = fb;
+
+    // Changing apPass must visibly update the framebuffer in AP mode.
+    std::snprintf(ws->apPass, sizeof(ws->apPass), "wxyz6789");
+    rt.compositor().invalidate(rt.compositor().contentRect());
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(std::memcmp(framePassA.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
+
+    // Partial redraw of contentRect must match full redraw byte-for-byte.
+    const auto framePassBPartial = fb;
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(framePassBPartial.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // Toggling Wi-Fi QR via kNext must also match full redraw byte-for-byte.
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, 1100u));
+    rt.render(canvas, font, panel);
+    const auto frameQrPartial = fb;
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameQrPartial.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // In STA mode, apPass is never displayed even if non-empty.
+    ws->isApMode = false;
+    std::snprintf(ws->staIp, sizeof(ws->staIp), "192.168.1.42");
+    std::snprintf(ws->url, sizeof(ws->url), "http://192.168.1.42");
+    std::snprintf(ws->apPass, sizeof(ws->apPass), "wxyz6789");
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    const auto frameStaWithPass = fb;
+
+    ws->apPass[0] = '\0';
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameStaWithPass.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
+void test_transfer_screen_displays_ap_password_on_dual_viewports() {
+    verify_transfer_ap_password_viewport<296, 128>();
+    verify_transfer_ap_password_viewport<400, 300>();
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_all_7_apps_navigation_and_standby_on_dual_viewports);
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
     RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
+    RUN_TEST(test_transfer_screen_displays_ap_password_on_dual_viewports);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);
     RUN_TEST(test_clock_regions_manual_sync_and_refresh);

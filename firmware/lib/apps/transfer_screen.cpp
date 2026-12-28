@@ -30,6 +30,7 @@ void TransferScreen::onEnter(runtime::ScreenContext& ctx) {
     runtime::TransferWorkspace* ws = ctx.arena.acquireTransfer(core::AppId::kTransfer, &wsHandle_);
     if (ws && ws->pairingPin[0] == '\0') {
         INKSLIP_PGM_STRNCPY(ws->apSsid, INKSLIP_PSTR("InkSlip-AP"), sizeof(ws->apSsid) - 1u);
+        INKSLIP_PGM_STRNCPY(ws->apPass, INKSLIP_PSTR("00000000"), sizeof(ws->apPass) - 1u);
         INKSLIP_PGM_STRNCPY(ws->url, INKSLIP_PSTR("http://192.168.4.1"), sizeof(ws->url) - 1u);
         INKSLIP_PGM_STRNCPY(ws->pairingPin, INKSLIP_PSTR("000000"), sizeof(ws->pairingPin) - 1u);
         ws->isApMode = true;
@@ -107,14 +108,20 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const uint16_t infoW = static_cast<uint16_t>(divX > marginX * 2 + 16 ? divX - marginX * 2 : 16);
         const uint8_t prevPx = font.pixelSize();
         font.setTargetPixelSize(12);
+        const bool hasApPass = ws->isApMode && ws->apPass[0] != '\0';
 
         // High-contrast inverted mode header strip with Lucide icon. Balance the left info block
         // vertically against the centered QR code, reserving space for the bottom hint strip.
         const int16_t badgeH = large ? 22 : 18;
+        const int16_t badgeGap = large ? 14 : (hasApPass ? 4 : 6);
+        const int16_t lineStep = large ? 22 : (hasApPass ? 14 : 15);
+        const int16_t passStep = hasApPass ? (large ? 22 : 14) : 0;
+        const int16_t urlStep = large ? 26 : (hasApPass ? 15 : 18);
+        const int16_t pinLblStep = large ? 16 : 0;
         const int16_t medH = static_cast<int16_t>(
             gfx::displayNumeralsHeight(gfx::DisplayNumeralSize::kMedium));
         const int16_t infoBlockH = static_cast<int16_t>(
-            badgeH + (large ? 14 : 6) + (large ? 22 : 15) + (large ? 26 : 18) + (large ? 16 : 0) + medH);
+            badgeH + badgeGap + lineStep + passStep + urlStep + pinLblStep + medH);
         const int16_t bandBottom = static_cast<int16_t>(viewport.h - (large ? 34 : 24));
         const int16_t availableInfoH = static_cast<int16_t>(bandBottom - content.y);
         const int16_t infoOffsetY = availableInfoH > infoBlockH ? (availableInfoH - infoBlockH) / 2 : 0;
@@ -133,17 +140,24 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                   static_cast<int16_t>(badgeRect.y + (badgeH - 12) / 2),
                                   static_cast<uint16_t>(infoW - 28), modeBadge, false);
         }
-        cy = static_cast<int16_t>(cy + badgeH + (large ? 14 : 6));
+        cy = static_cast<int16_t>(cy + badgeH + badgeGap);
 
         char line[96];
         INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"),
                            tr(lang, ws->isApMode ? StrId::kTransferApLabel : StrId::kTransferLanLabel),
                            ws->isApMode ? ws->apSsid : ws->staIp);
         font.drawTextEllipsis(canvas, marginX, cy, infoW, line, true);
-        cy = static_cast<int16_t>(cy + (large ? 22 : 15));
+        cy = static_cast<int16_t>(cy + lineStep);
+
+        if (hasApPass) {
+            INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"),
+                               tr(lang, StrId::kTransferPassLabel), ws->apPass);
+            font.drawTextEllipsis(canvas, marginX, cy, infoW, line, true);
+            cy = static_cast<int16_t>(cy + passStep);
+        }
 
         font.drawTextEllipsis(canvas, marginX, cy, infoW, ws->url, true);
-        cy = static_cast<int16_t>(cy + (large ? 26 : 18));
+        cy = static_cast<int16_t>(cy + urlStep);
 
         // Grouped 6-digit Pairing PIN rendered in bold display numerals for instant scanning.
         char pinFmt[16]{};

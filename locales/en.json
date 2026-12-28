@@ -171,6 +171,7 @@
         "title": "TransferMode",
         "lanLabel": "LAN",
         "apLabel": "AP",
+        "passLabel": "Pass",
         "pinLabel": "PIN",
         "switchHint": "Short: next QR  Hold Back: exit",
         "backHint": "Hold Back to stop and exit",
