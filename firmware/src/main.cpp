@@ -11,9 +11,23 @@
 #include "weather_cache.h"
 
 #if defined(FIRMWARE_TARGET_NATIVE)
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <conio.h>
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/types.h>
+#include <termios.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -173,6 +187,380 @@ public:
     bool inverted = false;
 };
 
+// The live simulator deliberately keeps input semantic. The same Action values
+// reach AppRuntime here as reach it through InputDriver on an embedded target.
+class LiveActionQueue {
+public:
+    static constexpr size_t kCapacity = 32u;
+
+    void push(core::Action action) {
+        if (action == core::Action::kNone || count_ >= kCapacity) return;
+        actions_[tail_] = action;
+        tail_ = (tail_ + 1u) % kCapacity;
+        ++count_;
+    }
+
+    bool pop(core::Action& action) {
+        if (count_ == 0u) return false;
+        action = actions_[head_];
+        head_ = (head_ + 1u) % kCapacity;
+        --count_;
+        return true;
+    }
+
+private:
+    core::Action actions_[kCapacity]{};
+    size_t head_ = 0u;
+    size_t tail_ = 0u;
+    size_t count_ = 0u;
+};
+
+class TerminalLiveSurface final {
+public:
+    ~TerminalLiveSurface() { close(); }
+
+    bool open(uint16_t width, uint16_t height, uint8_t) {
+        width_ = width;
+        height_ = height;
+#if defined(_WIN32)
+        if (!_isatty(_fileno(stdin)) || !_isatty(_fileno(stdout))) return false;
+#else
+        if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return false;
+        if (tcgetattr(STDIN_FILENO, &savedTermios_) != 0) return false;
+        termios raw = savedTermios_;
+        raw.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO));
+        raw.c_cc[VMIN] = 0;
+        raw.c_cc[VTIME] = 0;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) return false;
+        savedFlags_ = fcntl(STDIN_FILENO, F_GETFL, 0);
+        if (savedFlags_ >= 0) (void)fcntl(STDIN_FILENO, F_SETFL, savedFlags_ | O_NONBLOCK);
+#endif
+        active_ = true;
+        std::fputs("\x1b[2J\x1b[H\x1b[?25l", stdout);
+        std::fflush(stdout);
+        return true;
+    }
+
+    void close() {
+        if (!active_) return;
+#if !defined(_WIN32)
+        (void)tcsetattr(STDIN_FILENO, TCSANOW, &savedTermios_);
+        if (savedFlags_ >= 0) (void)fcntl(STDIN_FILENO, F_SETFL, savedFlags_);
+#endif
+        std::fputs("\x1b[?25h\x1b[0m\n", stdout);
+        std::fflush(stdout);
+        active_ = false;
+    }
+
+    void pump() {
+#if defined(_WIN32)
+        while (_kbhit() != 0) {
+            const int first = _getch();
+            if (first == 0 || first == 224) {
+                const int second = _getch();
+                switch (second) {
+                    case 72: queue_.push(core::Action::kPrev); break;  // Up
+                    case 80: queue_.push(core::Action::kNext); break;  // Down
+                    case 75: queue_.push(core::Action::kPrev); break;  // Left
+                    case 77: queue_.push(core::Action::kNext); break;  // Right
+                    default: break;
+                }
+            } else {
+                acceptAscii(static_cast<char>(first));
+            }
+        }
+#else
+        char c = 0;
+        while (read(STDIN_FILENO, &c, 1) == 1) {
+            if (c == '\x1b') {
+                char sequence[2]{};
+                if (read(STDIN_FILENO, sequence, sizeof(sequence)) == 2 && sequence[0] == '[') {
+                    switch (sequence[1]) {
+                        case 'A': queue_.push(core::Action::kPrev); break;
+                        case 'B': queue_.push(core::Action::kNext); break;
+                        case 'D': queue_.push(core::Action::kPrev); break;
+                        case 'C': queue_.push(core::Action::kNext); break;
+                        default: break;
+                    }
+                } else {
+                    queue_.push(core::Action::kBack);
+                }
+            } else {
+                acceptAscii(c);
+            }
+        }
+#endif
+    }
+
+    bool nextAction(core::Action& action) { return queue_.pop(action); }
+    bool closed() const { return closed_; }
+    void present(const gfx::Canvas& canvas) {
+        const uint16_t w = canvas.width();
+        const uint16_t h = canvas.height();
+        const bool resized = (w != width_ || h != height_);
+        width_ = w;
+        height_ = h;
+        const uint16_t outW = static_cast<uint16_t>((width_ + 1u) / 2u);
+        const uint16_t outH = static_cast<uint16_t>((height_ + 1u) / 2u);
+        std::fputs(resized ? "\x1b[2J\x1b[H" : "\x1b[H", stdout);
+        for (uint16_t y = 0; y < outH; ++y) {
+            for (uint16_t x = 0; x < outW; ++x) {
+                bool ink = false;
+                for (uint16_t py = y * 2u; py < height_ && py < y * 2u + 2u; ++py) {
+                    for (uint16_t px = x * 2u; px < width_ && px < x * 2u + 2u; ++px) {
+                        ink = ink || !canvas.getPixel(static_cast<int16_t>(px), static_cast<int16_t>(py));
+                    }
+                }
+                std::fputc(ink ? '#' : ' ', stdout);
+            }
+            std::fputc('\n', stdout);
+        }
+        std::fprintf(stdout, "Keys: arrows/WASD move  Enter/Space confirm  Esc/B back  H home  Q quit\n");
+        std::fflush(stdout);
+    }
+
+private:
+    void acceptAscii(char c) {
+        switch (c) {
+            case 'q': case 'Q': closed_ = true; break;
+            case 'w': case 'W': case 'k': case 'K': queue_.push(core::Action::kPrev); break;
+            case 's': case 'S': case 'j': case 'J': queue_.push(core::Action::kNext); break;
+            case 'a': case 'A': queue_.push(core::Action::kPrev); break;
+            case 'd': case 'D': case 'l': case 'L': queue_.push(core::Action::kNext); break;
+            case 'h': case 'H': queue_.push(core::Action::kHome); break;
+            case '\r': case '\n': case ' ': queue_.push(core::Action::kConfirm); break;
+            case 'b': case 'B': case '\b': queue_.push(core::Action::kBack); break;
+            default: break;
+        }
+    }
+
+    uint16_t width_ = 0;
+    uint16_t height_ = 0;
+    bool active_ = false;
+    bool closed_ = false;
+    LiveActionQueue queue_{};
+#if !defined(_WIN32)
+    termios savedTermios_{};
+    int savedFlags_ = -1;
+#endif
+};
+
+#if defined(_WIN32)
+class GdiLiveSurface final {
+public:
+    ~GdiLiveSurface() {
+        if (window_) DestroyWindow(window_);
+        window_ = nullptr;
+        if (gdiModule_) FreeLibrary(gdiModule_);
+        gdiModule_ = nullptr;
+        if (instance_ == this) instance_ = nullptr;
+    }
+
+    bool open(uint16_t width, uint16_t height, uint8_t scale) {
+        width_ = width;
+        height_ = height;
+        scale_ = scale == 0u ? 1u : scale;
+        instance_ = this;
+
+        HINSTANCE module = GetModuleHandleA(nullptr);
+        WNDCLASSA wc{};
+        wc.hInstance = module;
+        wc.lpfnWndProc = &GdiLiveSurface::windowProc;
+        wc.lpszClassName = "InkSlipNativeSimulator";
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hbrBackground = nullptr;
+        if (RegisterClassA(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            instance_ = nullptr;
+            return false;
+        }
+
+        gdiModule_ = LoadLibraryA("gdi32.dll");
+        if (!gdiModule_) {
+            instance_ = nullptr;
+            return false;
+        }
+        const FARPROC stretchProc = GetProcAddress(gdiModule_, "StretchDIBits");
+        static_assert(sizeof(stretchProc) == sizeof(stretchDibBits_),
+                      "Windows function pointers must have the same size");
+        std::memcpy(&stretchDibBits_, &stretchProc, sizeof(stretchDibBits_));
+        if (!stretchDibBits_) {
+            FreeLibrary(gdiModule_);
+            gdiModule_ = nullptr;
+            instance_ = nullptr;
+            return false;
+        }
+
+        RECT wanted{0, 0, static_cast<LONG>(width_) * scale_, static_cast<LONG>(height_) * scale_};
+        AdjustWindowRect(&wanted, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
+        window_ = CreateWindowExA(0, wc.lpszClassName,
+                                  "InkSlip firmware simulator",
+                                  WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                                  CW_USEDEFAULT, CW_USEDEFAULT,
+                                  wanted.right - wanted.left, wanted.bottom - wanted.top,
+                                  nullptr, nullptr, module, this);
+        if (!window_) {
+            instance_ = nullptr;
+            return false;
+        }
+        ShowWindow(window_, SW_SHOW);
+        UpdateWindow(window_);
+        return true;
+    }
+
+    void pump() {
+        MSG msg{};
+        while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE) != 0) {
+            if (msg.message == WM_QUIT) closed_ = true;
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+
+    bool nextAction(core::Action& action) { return queue_.pop(action); }
+    bool closed() const { return closed_; }
+
+    void present(const gfx::Canvas& canvas) {
+        const uint16_t w = canvas.width();
+        const uint16_t h = canvas.height();
+        if (static_cast<size_t>(w) * h > kMaxPixels) return;
+        const bool resized = (w != width_ || h != height_);
+        width_ = w;
+        height_ = h;
+        for (uint16_t y = 0; y < h; ++y) {
+            for (uint16_t x = 0; x < w; ++x) {
+                pixels_[static_cast<size_t>(y) * w + x] =
+                    canvas.getPixel(static_cast<int16_t>(x), static_cast<int16_t>(y))
+                        ? 0x00FFFFFFu : 0x00000000u;
+            }
+        }
+        if (resized && window_) {
+            RECT wanted{0, 0, static_cast<LONG>(width_) * scale_,
+                        static_cast<LONG>(height_) * scale_};
+            AdjustWindowRect(&wanted, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
+            SetWindowPos(window_, nullptr, 0, 0, wanted.right - wanted.left,
+                         wanted.bottom - wanted.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (window_) InvalidateRect(window_, nullptr, FALSE);
+    }
+
+private:
+    static constexpr size_t kMaxPixels = 400u * 300u;
+    using StretchDibBitsFn = int (WINAPI*)(HDC, int, int, int, int, int, int, int, int,
+                                           const VOID*, const BITMAPINFO*, UINT, DWORD);
+
+    static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        GdiLiveSurface* self = reinterpret_cast<GdiLiveSurface*>(GetWindowLongPtrA(hwnd, GWLP_USERDATA));
+        if (message == WM_NCCREATE) {
+            const auto* create = reinterpret_cast<const CREATESTRUCTA*>(lParam);
+            self = static_cast<GdiLiveSurface*>(create->lpCreateParams);
+            SetWindowLongPtrA(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        }
+        return self ? self->handleMessage(hwnd, message, wParam, lParam)
+                    : DefWindowProcA(hwnd, message, wParam, lParam);
+    }
+
+    LRESULT handleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        switch (message) {
+            case WM_ERASEBKGND:
+                return 1;
+            case WM_CLOSE:
+                closed_ = true;
+                DestroyWindow(hwnd);
+                window_ = nullptr;
+                return 0;
+            case WM_DESTROY:
+                closed_ = true;
+                PostQuitMessage(0);
+                return 0;
+            case WM_KEYDOWN:
+                acceptKey(wParam);
+                return 0;
+            case WM_PAINT: {
+                PAINTSTRUCT paint{};
+                HDC dc = BeginPaint(hwnd, &paint);
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                BITMAPINFO info{};
+                info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                info.bmiHeader.biWidth = static_cast<LONG>(width_);
+                info.bmiHeader.biHeight = -static_cast<LONG>(height_);
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                info.bmiHeader.biCompression = BI_RGB;
+                stretchDibBits_(dc, 0, 0, client.right, client.bottom, 0, 0,
+                               width_, height_, pixels_, &info, DIB_RGB_COLORS, SRCCOPY);
+                EndPaint(hwnd, &paint);
+                return 0;
+            }
+            default:
+                break;
+        }
+        return DefWindowProcA(hwnd, message, wParam, lParam);
+    }
+
+    void acceptKey(WPARAM key) {
+        switch (key) {
+            case VK_UP: case VK_LEFT: queue_.push(core::Action::kPrev); break;
+            case VK_DOWN: case VK_RIGHT: queue_.push(core::Action::kNext); break;
+            case VK_RETURN: case VK_SPACE: queue_.push(core::Action::kConfirm); break;
+            case VK_ESCAPE: case VK_BACK: queue_.push(core::Action::kBack); break;
+            case VK_HOME: queue_.push(core::Action::kHome); break;
+            case 'Q': closed_ = true; if (window_) DestroyWindow(window_); break;
+            default: break;
+        }
+    }
+
+    static GdiLiveSurface* instance_;
+    HWND window_ = nullptr;
+    uint16_t width_ = 0;
+    uint16_t height_ = 0;
+    uint8_t scale_ = 1;
+    bool closed_ = false;
+    LiveActionQueue queue_{};
+    uint32_t pixels_[kMaxPixels]{};
+    HMODULE gdiModule_ = nullptr;
+    StretchDibBitsFn stretchDibBits_ = nullptr;
+};
+
+GdiLiveSurface* GdiLiveSurface::instance_ = nullptr;
+#endif
+
+extern runtime::AppRuntime gSimRuntime;
+
+template <typename Surface>
+void runLiveLoop(Surface& surface, gfx::Canvas& canvas, gfx::FontRenderer& font, SimPanel& panel,
+                 uint32_t& nowMs, uint8_t fps) {
+    const uint32_t frameMs = fps == 0u ? 33u : (1000u / fps);
+    const uint32_t simStartMs = nowMs;
+    const uint64_t baseUtcSeconds = gSimRuntime.state().utcSeconds;
+    const auto started = std::chrono::steady_clock::now();
+    surface.present(canvas);
+
+    while (!surface.closed()) {
+        const auto current = std::chrono::steady_clock::now();
+        const uint64_t elapsed = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(current - started).count());
+        nowMs = simStartMs + static_cast<uint32_t>(elapsed);
+
+        surface.pump();
+        core::Action action = core::Action::kNone;
+        bool hadAction = false;
+        while (surface.nextAction(action)) {
+            hadAction = true;
+            gSimRuntime.dispatchEvent(core::Event::makeAction(action, nowMs));
+        }
+
+        auto& state = gSimRuntime.mutableState();
+        const uint64_t liveUtc = baseUtcSeconds + elapsed / 1000u;
+        if (state.utcSeconds != liveUtc) state.utcSeconds = liveUtc;
+        gSimRuntime.tick(nowMs);
+        const core::RefreshMode mode = gSimRuntime.render(canvas, font, panel);
+        if (mode != core::RefreshMode::kNone || hadAction) surface.present(canvas);
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(frameMs));
+    }
+}
+
 bool writePbm(const char* path, const gfx::Canvas& canvas) {
     FILE* f = std::fopen(path, "wb");
     if (!f) return false;
@@ -211,9 +599,19 @@ int main(int argc, char** argv) {
     uint16_t vpW = 296, vpH = 128;
     const char* script = "";
     const char* outPbm = "sim_preview.pbm";
+    bool live = false;
+    uint8_t liveScale = 0u;
+    uint8_t liveFps = 30u;
 
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--viewport") == 0 && i + 1 < argc) {
+        if (std::strcmp(argv[i], "--help") == 0) {
+            std::printf("Usage: native_sim [--viewport WxH] [--script actions] [--out file.pbm]\n"
+                        "       native_sim --live [--scale N] [--fps N] [--script actions]\n");
+            std::printf("Live keys: arrows/WASD move, Enter/Space confirm, Esc/B back, H home, Q quit\n");
+            return 0;
+        } else if (std::strcmp(argv[i], "--live") == 0) {
+            live = true;
+        } else if (std::strcmp(argv[i], "--viewport") == 0 && i + 1 < argc) {
             unsigned w = 0, h = 0;
             if (std::sscanf(argv[++i], "%ux%u", &w, &h) == 2 && w >= 128 && w <= 400 && h >= 128 && h <= 300) {
                 vpW = static_cast<uint16_t>(w);
@@ -223,6 +621,12 @@ int main(int argc, char** argv) {
             script = argv[++i];
         } else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
             outPbm = argv[++i];
+        } else if (std::strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            const unsigned scale = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
+            if (scale >= 1u && scale <= 8u) liveScale = static_cast<uint8_t>(scale);
+        } else if (std::strcmp(argv[i], "--fps") == 0 && i + 1 < argc) {
+            const unsigned fps = static_cast<unsigned>(std::strtoul(argv[++i], nullptr, 10));
+            if (fps >= 1u && fps <= 120u) liveFps = static_cast<uint8_t>(fps);
         }
     }
 
@@ -347,6 +751,30 @@ int main(int argc, char** argv) {
             gSimRuntime.render(canvas, font, panel);
         }
         p = comma ? (comma + 1) : nullptr;
+    }
+
+    if (live) {
+        const uint8_t scale = liveScale != 0u ? liveScale : (vpW <= 296u ? 4u : 2u);
+#if defined(_WIN32)
+        static GdiLiveSurface window;
+        if (window.open(vpW, vpH, scale)) {
+            runLiveLoop(window, canvas, font, panel, nowMs, liveFps);
+        } else {
+            TerminalLiveSurface terminal;
+            if (!terminal.open(vpW, vpH, scale)) {
+                std::fprintf(stderr, "Unable to open a live simulator window or terminal.\n");
+                return 2;
+            }
+            runLiveLoop(terminal, canvas, font, panel, nowMs, liveFps);
+        }
+#else
+        TerminalLiveSurface terminal;
+        if (!terminal.open(vpW, vpH, scale)) {
+            std::fprintf(stderr, "Live simulator requires an interactive terminal.\n");
+            return 2;
+        }
+        runLiveLoop(terminal, canvas, font, panel, nowMs, liveFps);
+#endif
     }
 
     if (outPbm && outPbm[0]) {

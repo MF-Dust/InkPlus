@@ -74,6 +74,16 @@ python ../tools/check_sim.py .pio/build/native_sim/program
 - **可用指令**：`prev`、`next`、`confirm`、`back`、`home`；快捷跳转 `app:clock`、`app:weather`、`app:transfer`、`app:settings`、`settings:hw`、`settings:sw`。
 - **JSON 字段**：`activeApp`（0–6 依次为首页、阅读、文件、时钟、天气、传书、设置）、`flushes`、`lastMode`、`lastDirty`、`inkPixels`、`frameHash`。模拟器使用内存文件系统，每次运行重置。
 
+### 实时渲染
+
+使用 `--live` 进入实时模式：
+
+```powershell
+.pio/build/native_sim/program.exe --live --viewport 296x128 --fps 30
+```
+
+实时模式每帧执行 `AppRuntime::tick()`、`AppRuntime::render()` 和模拟面板 `flush()`。Windows 使用 GDI 窗口显示单帧 framebuffer，Linux/macOS 使用交互式终端并将画面缩小为 ASCII 字符。方向键或 WASD 发送 `Prev/Next`，Enter/Space 发送 `Confirm`，Esc/B 发送 `Back`，H 发送 `Home`，Q 退出。`--scale N` 仅影响 Windows 窗口，`--fps N` 支持 1–120；`--script` 可用于启动时预先导航。
+
 ## 嵌入式构建与资源预算
 
 ```sh
