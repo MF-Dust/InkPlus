@@ -195,6 +195,20 @@ void ReaderScreen::onSuspend(runtime::ScreenContext& ctx) {
 }
 
 void ReaderScreen::onResume(runtime::ScreenContext& ctx) {
+    if (bookPath_[0] != '\0' && !ctx.vfs.exists(bookPath_) &&
+        (ctx.config.lastBookPath[0] == '\0' || std::strcmp(ctx.config.lastBookPath, bookPath_) != 0)) {
+        bookPath_[0] = '\0';
+        currentOffset_ = 0u;
+        currentPage_ = 0u;
+        progressDirty_ = false;
+        unsavedTurns_ = 0u;
+        identity_ = {};
+        if (ctx.config.lastBookPath[0] == '\0') {
+            mountWorkspaceAndBook(ctx, nullptr, false);
+            (void)ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+            return;
+        }
+    }
     const char* path = bookPath_[0] ? bookPath_
                                     : (ctx.state.pendingBookPath[0] ? ctx.state.pendingBookPath
                                                                     : ctx.config.lastBookPath);

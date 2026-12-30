@@ -656,12 +656,12 @@ struct VfsSd::Impl {
         return idx >= 0 && info[idx].state == core::PartitionState::kMounted;
     }
 
-    // Opens a read-only file/dir on vol, falling back to segment-by-segment GB2312 SFN
+    // Opens a file/dir on vol with `oflag`, falling back to segment-by-segment GB2312 SFN
     // matching when a path component is a FAT 8.3 short name without an LFN entry.
-    bool openReadOnlyLocked(FatVolume* vol, const char* relPath, FatFile& outFile) {
+    bool openPathLocked(FatVolume* vol, const char* relPath, oflag_t oflag, FatFile& outFile) {
         if (!vol || !relPath || !relPath[0]) return false;
         outFile.close();
-        if (outFile.open(vol, relPath, O_RDONLY)) return true;
+        if (outFile.open(vol, relPath, oflag)) return true;
 
         bool hasNonAscii = false;
         for (const char* p = relPath; *p; ++p) {
@@ -691,12 +691,17 @@ struct VfsSd::Impl {
                 walkCur_.close();
                 return false;
             }
+            const char* tail = p;
+            while (*tail == '/') ++tail;
+            const bool isLast = (*tail == '\0');
+            const oflag_t segFlag = isLast ? oflag : O_RDONLY;
+
             std::memcpy(seg, start, segLen);
             seg[segLen] = '\0';
             walkedAny = true;
 
             walkNext_.close();
-            if (!walkNext_.open(&walkCur_, seg, O_RDONLY)) {
+            if (!walkNext_.open(&walkCur_, seg, segFlag)) {
                 bool found = false;
                 if (walkCur_.isDir()) {
                     walkCur_.rewind();
@@ -709,9 +714,14 @@ struct VfsSd::Impl {
                         if (!entFile_.isLFN() && !gfx::isValidUtf8(rawName, rawLen) &&
                             vfs::decodeGb2312ToUtf8(rawName, rawLen, utf8Name, sizeof(utf8Name)) &&
                             std::strcmp(utf8Name, seg) == 0) {
-                            walkNext_ = entFile_;
-                            entFile_ = FatFile{};
-                            found = true;
+                            if (segFlag == O_RDONLY) {
+                                walkNext_ = entFile_;
+                                entFile_ = FatFile{};
+                                found = true;
+                            } else {
+                                entFile_.close();
+                                found = walkNext_.open(&walkCur_, rawName, segFlag);
+                            }
                             break;
                         }
                     }
@@ -731,6 +741,36 @@ struct VfsSd::Impl {
         }
         outFile = walkCur_;
         walkCur_ = FatFile{};
+        return true;
+    }
+
+    bool openReadOnlyLocked(FatVolume* vol, const char* relPath, FatFile& outFile) {
+        return openPathLocked(vol, relPath, O_RDONLY, outFile);
+    }
+
+    // Opens the parent directory of `relPath` (resolving GB2312 SFN components) and returns
+    // a pointer into `relPath` for the final leaf segment.
+    bool openParentLocked(FatVolume* vol, const char* relPath, FatFile& outParent,
+                          const char*& outLeaf) {
+        outParent.close();
+        outLeaf = nullptr;
+        if (!vol || !relPath || !relPath[0]) return false;
+        const char* lastSlash = std::strrchr(relPath, '/');
+        if (!lastSlash || lastSlash == relPath) {
+            outLeaf = (relPath[0] == '/') ? (relPath + 1) : relPath;
+            return outLeaf[0] != '\0' && outParent.openRoot(vol);
+        }
+        const size_t parentLen = static_cast<size_t>(lastSlash - relPath);
+        if (parentLen == 0u || parentLen >= vfs::MountTable::kMaxPathLen) return false;
+        char parent[vfs::MountTable::kMaxPathLen]{};
+        std::memcpy(parent, relPath, parentLen);
+        parent[parentLen] = '\0';
+        outLeaf = lastSlash + 1;
+        if (outLeaf[0] == '\0') return false;
+        if (!openPathLocked(vol, parent, O_RDONLY, outParent) || !outParent.isDir()) {
+            outParent.close();
+            return false;
+        }
         return true;
     }
 
@@ -890,7 +930,17 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         FatVolume* vol = slots[slot].vol;
-        const bool ok = vol->exists(relPath) || vol->mkdir(relPath);
+        if (openPathLocked(vol, relPath, O_RDONLY, readFile_)) {
+            const bool isDir = readFile_.isDir();
+            readFile_.close();
+            return isDir;
+        }
+        const char* leaf = nullptr;
+        if (!openParentLocked(vol, relPath, dirFile_, leaf)) return false;
+        readFile_.close();
+        const bool ok = readFile_.mkdir(&dirFile_, leaf, false);
+        readFile_.close();
+        dirFile_.close();
         if (ok) invalidateFreeStatsLocked(number);
         return ok;
     }
@@ -903,7 +953,19 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         FatVolume* vol = slots[slot].vol;
-        const bool ok = vol->remove(relPath) || vol->rmdir(relPath);
+        if (!openPathLocked(vol, relPath, O_RDONLY, readFile_)) return false;
+        const bool isDir = readFile_.isDir();
+        bool ok = false;
+        if (isDir) {
+            ok = readFile_.rmdir();
+            readFile_.close();
+        } else {
+            readFile_.close();
+            if (openPathLocked(vol, relPath, O_WRONLY, readFile_)) {
+                ok = readFile_.remove();
+                readFile_.close();
+            }
+        }
         if (ok) invalidateFreeStatsLocked(number);
         return ok;
     }
@@ -915,7 +977,16 @@ struct VfsSd::Impl {
         closeReadCacheForPartitionLocked(number);
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
-        const bool ok = slots[slot].vol->rename(oldRel, newRel);
+        FatVolume* vol = slots[slot].vol;
+        if (!openPathLocked(vol, oldRel, O_RDONLY, readFile_)) return false;
+        const char* dstLeaf = nullptr;
+        if (!openParentLocked(vol, newRel, dirFile_, dstLeaf)) {
+            readFile_.close();
+            return false;
+        }
+        const bool ok = readFile_.rename(&dirFile_, dstLeaf);
+        readFile_.close();
+        dirFile_.close();
         if (ok) invalidateFreeStatsLocked(number);
         return ok;
     }
@@ -1029,9 +1100,30 @@ bool VfsSd::Impl::StreamWriter::open(Impl* owner, uint8_t partNumber, const char
     if (slot < 0) return false;
     FatVolume* vol = owner->slots[slot].vol;
     std::strcpy(path_, relPath);
-    std::snprintf(part_, sizeof(part_), "%s.part", path_);
-    if (vol->exists(part_)) return false;
-    if (!file_.open(vol, part_, O_WRONLY | O_CREAT | O_EXCL)) {
+    const char* leaf = nullptr;
+    if (!owner->openParentLocked(vol, path_, owner->dirFile_, leaf)) return false;
+    const int partLen = std::snprintf(part_, sizeof(part_), "%s.part", leaf);
+    if (partLen <= 0 || static_cast<size_t>(partLen) >= sizeof(part_)) {
+        owner->dirFile_.close();
+        return false;
+    }
+    // Remove any leftover .part from a previously interrupted upload so retries succeed.
+    owner->readFile_.close();
+    if (owner->readFile_.open(&owner->dirFile_, part_, O_RDONLY)) {
+        const bool isDir = owner->readFile_.isDir();
+        owner->readFile_.close();
+        if (isDir) {
+            owner->dirFile_.close();
+            return false;
+        }
+        if (owner->readFile_.open(&owner->dirFile_, part_, O_WRONLY)) {
+            (void)owner->readFile_.remove();
+            owner->readFile_.close();
+        }
+    }
+    const bool opened = file_.open(&owner->dirFile_, part_, O_WRONLY | O_CREAT | O_TRUNC);
+    owner->dirFile_.close();
+    if (!opened) {
         (void)owner->probeCardAliveLocked();
         return false;
     }
@@ -1074,30 +1166,78 @@ bool VfsSd::Impl::StreamWriter::write(const uint8_t* data, size_t len) {
 bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol) {
     if (!vol) return false;
     owner_->closeReadCacheForPartitionLocked(number_);
+    const char* leaf = nullptr;
+    if (!owner_->openParentLocked(vol, path_, owner_->dirFile_, leaf)) return false;
     owner_->readFile_.close();
-    if (!owner_->readFile_.open(vol, part_, O_RDONLY)) return false;
+    if (!owner_->readFile_.open(&owner_->dirFile_, part_, O_RDONLY)) {
+        owner_->dirFile_.close();
+        return false;
+    }
     const bool complete = !owner_->readFile_.isDir() &&
                           static_cast<uint32_t>(owner_->readFile_.fileSize()) == bytes_;
     owner_->readFile_.close();
-    if (!complete) return false;
-    char backup[sizeof(path_) + 4];
-    std::snprintf(backup, sizeof(backup), "%s.old", path_);
-    if (vol->exists(backup)) return false;
-    const bool replace = vol->exists(path_);
-    if (replace) {
+    if (!complete) {
+        owner_->dirFile_.close();
+        return false;
+    }
+    char backup[76]{};
+    const int bLen = std::snprintf(backup, sizeof(backup), "%s.old", leaf);
+    if (bLen <= 0 || static_cast<size_t>(bLen) >= sizeof(backup)) {
+        owner_->dirFile_.close();
+        return false;
+    }
+    // Remove any stale .old backup left behind by a prior interrupted commit.
+    if (owner_->readFile_.open(&owner_->dirFile_, backup, O_RDONLY)) {
+        const bool isDir = owner_->readFile_.isDir();
         owner_->readFile_.close();
-        if (!owner_->readFile_.open(vol, path_, O_RDONLY) || owner_->readFile_.isDir()) {
+        if (isDir) {
+            owner_->dirFile_.close();
+            return false;
+        }
+        if (owner_->readFile_.open(&owner_->dirFile_, backup, O_WRONLY)) {
+            (void)owner_->readFile_.remove();
             owner_->readFile_.close();
+        }
+    }
+    bool replace = false;
+    if (owner_->readFile_.open(&owner_->dirFile_, leaf, O_RDONLY)) {
+        if (owner_->readFile_.isDir()) {
+            owner_->readFile_.close();
+            owner_->dirFile_.close();
+            return false;
+        }
+        replace = true;
+        if (!owner_->readFile_.rename(&owner_->dirFile_, backup)) {
+            owner_->readFile_.close();
+            owner_->dirFile_.close();
             return false;
         }
         owner_->readFile_.close();
-        if (!vol->rename(path_, backup)) return false;
     }
-    if (!vol->rename(part_, path_)) {
-        if (replace) (void)vol->rename(backup, path_);
+    bool renamed = false;
+    if (owner_->readFile_.open(&owner_->dirFile_, part_, O_RDONLY)) {
+        renamed = owner_->readFile_.rename(&owner_->dirFile_, leaf);
+        owner_->readFile_.close();
+    }
+    if (!renamed) {
+        if (replace && owner_->readFile_.open(&owner_->dirFile_, backup, O_RDONLY)) {
+            (void)owner_->readFile_.rename(&owner_->dirFile_, leaf);
+            owner_->readFile_.close();
+        }
+        owner_->dirFile_.close();
         return false;
     }
-    return !replace || vol->remove(backup);
+    bool ok = true;
+    if (replace) {
+        if (owner_->readFile_.open(&owner_->dirFile_, backup, O_WRONLY)) {
+            ok = owner_->readFile_.remove();
+            owner_->readFile_.close();
+        } else {
+            ok = false;
+        }
+    }
+    owner_->dirFile_.close();
+    return ok;
 }
 
 bool VfsSd::Impl::StreamWriter::commit() {
@@ -1132,17 +1272,30 @@ bool VfsSd::Impl::StreamWriter::commit() {
 
 void VfsSd::Impl::StreamWriter::discardLocked(FatVolume* vol) {
     file_.close();
-    if (vol && vol->exists(part_) && !vol->remove(part_)) {
-        if (owner_ && !owner_->probeCardAliveLocked()) {
-            state_ = State::kIdle;
-            if (owner_->activeWriterSlot_ == slot_) owner_->activeWriterSlot_ = -1;
-            slot_ = -1;
-            return;
-        }
-        if (removeRetries_ && vol->exists(part_)) {
-            --removeRetries_;
-            state_ = State::kAborting;
-            return;
+    if (vol && owner_) {
+        const char* leaf = nullptr;
+        if (owner_->openParentLocked(vol, path_, owner_->dirFile_, leaf)) {
+            bool exists = false;
+            bool removed = true;
+            if (owner_->readFile_.open(&owner_->dirFile_, part_, O_WRONLY)) {
+                exists = true;
+                removed = owner_->readFile_.remove();
+                owner_->readFile_.close();
+            }
+            owner_->dirFile_.close();
+            if (exists && !removed) {
+                if (!owner_->probeCardAliveLocked()) {
+                    state_ = State::kIdle;
+                    if (owner_->activeWriterSlot_ == slot_) owner_->activeWriterSlot_ = -1;
+                    slot_ = -1;
+                    return;
+                }
+                if (removeRetries_) {
+                    --removeRetries_;
+                    state_ = State::kAborting;
+                    return;
+                }
+            }
         }
     }
     state_ = State::kIdle;

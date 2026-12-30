@@ -1,4 +1,5 @@
 #include "files_screen.h"
+#include "book_repository.h"
 #include "fhs_paths.h"
 #include "file_browser.h"
 #include "i18n_generated.h"
@@ -21,6 +22,79 @@ bool isSimpleMode(const services::Config* cfg) {
 bool isUnderSdPath(const char* path) {
     uint8_t number = 0u;
     return path && vfs::parseSdPartitionPath(path, &number);
+}
+
+// Temporarily unlocks MicroSD writes for a single user-confirmed file mutation in FilesScreen,
+// unconditionally restoring read-only policy on scope exit so reading stays strictly read-only.
+class ScopedSdWrite {
+public:
+    ScopedSdWrite(runtime::ScreenContext& ctx, const char* path)
+        : ctx_(ctx), active_(isUnderSdPath(path) && !ctx.state.transferActive) {
+        if (!active_) return;
+        if (ctx_.sdStorage) {
+            ctx_.sdStorage->setReadOnly(false);
+        } else {
+            uint8_t num = 0u;
+            if (vfs::parseSdPartitionPath(path, &num) &&
+                vfs::formatSdPartitionPath(num, mountPrefix_, sizeof(mountPrefix_))) {
+                wasReadOnly_ = ctx_.vfs.isReadOnly(mountPrefix_);
+                if (wasReadOnly_) (void)ctx_.vfs.setReadOnly(mountPrefix_, false);
+            }
+        }
+    }
+    ~ScopedSdWrite() {
+        if (!active_) return;
+        if (ctx_.sdStorage) {
+            ctx_.sdStorage->setReadOnly(true);
+        } else if (wasReadOnly_ && mountPrefix_[0]) {
+            (void)ctx_.vfs.setReadOnly(mountPrefix_, true);
+        }
+    }
+
+private:
+    runtime::ScreenContext& ctx_;
+    bool active_ = false;
+    bool wasReadOnly_ = false;
+    char mountPrefix_[32]{};
+};
+
+void clearDeletedReferences(runtime::ScreenContext& ctx, const char* deletedPath) {
+    if (!deletedPath || !deletedPath[0]) return;
+    bool configChanged = false;
+    if (ctx.config.lastBookPath[0] != '\0' &&
+        vfs::pathHasPrefix(ctx.config.lastBookPath, deletedPath)) {
+        ctx.config.lastBookPath[0] = '\0';
+        ctx.config.lastBookOffset = 0u;
+        configChanged = true;
+    }
+    if (ctx.config.readingFontPath[0] != '\0' &&
+        vfs::pathHasPrefix(ctx.config.readingFontPath, deletedPath)) {
+        ctx.config.readingFontPath[0] = '\0';
+        configChanged = true;
+    }
+    if (ctx.config.uiFontPath[0] != '\0' &&
+        vfs::pathHasPrefix(ctx.config.uiFontPath, deletedPath)) {
+        ctx.config.uiFontPath[0] = '\0';
+        configChanged = true;
+    }
+    if (configChanged) {
+        (void)ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+    }
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+bool removeFileWithCleanup(runtime::ScreenContext& ctx, const char* fullPath) {
+    if (!vfs::hasExtensionIgnoreCase(fullPath, ".rfnt")) {
+        reader::BookRepository repo(ctx.vfs);
+        (void)repo.deleteBookState(fullPath);
+    }
+    ScopedSdWrite sdWrite(ctx, fullPath);
+    vfs::FileBrowser browser(ctx.vfs, ctx.sdStorage);
+    if (!browser.remove(fullPath)) return false;
+    clearDeletedReferences(ctx, fullPath);
+    return true;
 }
 
 void formatCapacity(uint64_t freeBytes, uint64_t totalBytes, char* out, size_t cap) {
@@ -502,6 +576,7 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                         char restored[vfs::MountTable::kMaxPathLen];
                         std::snprintf(restored, sizeof(restored), "%.*s",
                                       static_cast<int>(len - 4u), fullPath);
+                        ScopedSdWrite sdWrite(ctx, fullPath);
                         vfs::FileBrowser browser(ctx.vfs, ctx.sdStorage);
                         if (browser.rename(fullPath, restored)) {
                             reloadDir(ctx, ws->currentDir);
@@ -520,10 +595,16 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 ctx.compositor.setOverlay(dlg);
             }
         } else if (ev.data.dialog.requestId == kDlgDeleteConfirm) {
-            vfs::FileBrowser browser(ctx.vfs, ctx.sdStorage);
-            if (browser.remove(fullPath)) {
+            const uint16_t prevSelected = list_.selected();
+            if (removeFileWithCleanup(ctx, fullPath)) {
                 ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesDeleted)));
                 reloadDir(ctx, ws->currentDir);
+                if (ws->count > 0u) {
+                    const uint16_t nextSel = prevSelected < ws->count
+                                                 ? prevSelected
+                                                 : static_cast<uint16_t>(ws->count - 1u);
+                    list_.setSelected(nextSel);
+                }
             } else {
                 ctx.commands.push(core::Command::toast(tr(lang, StrId::kErrorDeleteFailed)));
             }

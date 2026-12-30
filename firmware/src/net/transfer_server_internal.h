@@ -96,6 +96,10 @@ private:
 
     void sendOk();
     bool authorize(services::AuthLevel level, bool csrfRequired);
+    bool checkAuthNoSend(services::AuthLevel level, bool csrfRequired,
+                         uint16_t& errStatus, char (&errCode)[Pgm::kCap]);
+    void clearDeletedConfigRefs(const char* deletedPath);
+    void updateMovedConfigRefs(const char* fromPath, const char* toPath);
     bool isApMode() const { return wifi_.mode() == WifiManager::Mode::kAp; }
     void tickCaptiveDns();
     void stopCaptiveDns();
@@ -166,9 +170,11 @@ private:
     services::AuthService auth_;
     core::IStreamWriter* uploadWriter_ = nullptr;
     char uploadPath_[vfs::MountTable::kMaxPathLen]{};
+    bool uploadSeen_ = false;
     bool uploadAuthorized_ = false;
-    bool uploadResponded_ = false;
     bool uploadFailed_ = false;
+    uint16_t uploadErrStatus_ = 0u;
+    char uploadErrCode_[Pgm::kCap]{};
     core::IStreamWriter* wallpaperWriter_ = nullptr;
     uint32_t wallpaperBytes_ = 0u;
     bool wallpaperAuthorized_ = false;

@@ -27,12 +27,13 @@ public:
     static constexpr size_t kMaxNodes = 16;
     static constexpr size_t kMaxBytes = 2048;
 
+    bool readOnly = false;
     bool isMounted() const override { return true; }
-    bool isReadOnly() const override { return false; }
+    bool isReadOnly() const override { return readOnly; }
     core::VfsStat stat(const char* p) const override {
-        if (std::strcmp(p, "/") == 0) return {0u, true, true, false};
+        if (std::strcmp(p, "/") == 0) return {0u, true, true, readOnly};
         const int i = find(p);
-        return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, nodes_[i].isDir, false};
+        return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, nodes_[i].isDir, readOnly};
     }
     size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
         const int i = find(p);
@@ -186,8 +187,10 @@ public:
     void refresh() override {}
     void refreshStorageStats() override { ++refreshStorageStatsCalls; }
     uint32_t refreshStorageStatsCalls = 0u;
+    SimBackend* boundBackend = nullptr;
     void setReadOnly(bool ro) override {
         for (uint8_t i = 0; i < count; ++i) parts[i].readOnly = ro;
+        if (boundBackend) boundBackend->readOnly = ro;
     }
 };
 
@@ -1847,12 +1850,102 @@ void test_transfer_screen_displays_ap_password_on_dual_viewports() {
     verify_transfer_ap_password_viewport<400, 300>();
 }
 
+void test_files_delete_on_readonly_sd_and_active_reading_book() {
+    SimBackend flash;
+    SimBackend sdBackend;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &sdBackend, false));
+    TEST_ASSERT_TRUE(vfs.mkdir("/books"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/fonts"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/etc"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/state"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/state/books"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/cache"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/cache/idx"));
+    const uint8_t novel[] = "Chapter 1\nThe quick brown fox jumps over the lazy dog.\n";
+    TEST_ASSERT_TRUE(vfs.writeAll("/mnt/mmcblk0p1/novel.txt", novel, sizeof(novel) - 1u));
+    // Mirror hardware policy: MicroSD is mounted strictly read-only during reading.
+    sdBackend.readOnly = true;
+
+    FakeSdStorage sd;
+    sd.count = 1u;
+    sd.boundBackend = &sdBackend;
+    sd.parts[0] = {};
+    sd.parts[0].number = 1u;
+    sd.parts[0].startLba = 2048u;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    sd.parts[0].totalBytes = 4u * 1024u * 1024u;
+    sd.parts[0].freeBytes = 2u * 1024u * 1024u;
+    sd.parts[0].readOnly = true;
+    std::snprintf(sd.parts[0].path, sizeof(sd.parts[0].path), "/mnt/mmcblk0p1");
+    std::snprintf(sd.parts[0].label, sizeof(sd.parts[0].label), "Books");
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapSd);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+
+    static gfx::StaticFramebuffer<296, 128> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t nowMs = 1000u;
+    rt.start(canvas.bounds(), nowMs);
+
+    // Open the SD book in ReaderScreen so it becomes the currently reading book.
+    rt.commands().push(core::Command::openBook("/mnt/mmcblk0p1/novel.txt"));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kReader),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+    TEST_ASSERT_EQUAL_STRING("/mnt/mmcblk0p1/novel.txt", rt.config().lastBookPath);
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+
+    // Push FilesScreen on top of ReaderScreen (as from Reader menu -> Books).
+    rt.commands().push(core::Command::pushApp(core::AppId::kFiles));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kFiles),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+
+    auto act = [&](core::Action a) {
+        nowMs += 100u;
+        rt.dispatchEvent(core::Event::makeAction(a, nowMs));
+        rt.render(canvas, font, panel);
+    };
+
+    // Simple mode root: row 0 = Internal, row 1 = SD Partition 1.
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // enter /mnt/mmcblk0p1
+    act(core::Action::kConfirm);  // open ActionSheet for novel.txt (row 0)
+    act(core::Action::kNext);     // select Delete (item 1)
+    act(core::Action::kConfirm);  // open ConfirmDialog
+    act(core::Action::kNext);     // focus Delete confirm button
+    act(core::Action::kConfirm);  // confirm deletion
+
+    // The currently reading book on read-only SD must be deleted, readOnly restored, and lastBookPath cleared.
+    TEST_ASSERT_FALSE(vfs.exists("/mnt/mmcblk0p1/novel.txt"));
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+    TEST_ASSERT_EQUAL_STRING("", rt.config().lastBookPath);
+    TEST_ASSERT_EQUAL_UINT32(0u, rt.config().lastBookOffset);
+
+    // Popping FilesScreen back to ReaderScreen must unwind cleanly to Launcher instead of leaving a dead reader.
+    act(core::Action::kBack);  // back to simple root
+    act(core::Action::kBack);  // pop FilesScreen -> ReaderScreen::onResume -> pop ReaderScreen
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_all_7_apps_navigation_and_standby_on_dual_viewports);
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
     RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
     RUN_TEST(test_transfer_screen_displays_ap_password_on_dual_viewports);
+    RUN_TEST(test_files_delete_on_readonly_sd_and_active_reading_book);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);
     RUN_TEST(test_clock_regions_manual_sync_and_refresh);

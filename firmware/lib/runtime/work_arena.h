@@ -38,7 +38,7 @@ struct FilesWorkspace {
 
 struct TransferWorkspace {
     static constexpr size_t kIoBufBytes = 2048;
-    static constexpr size_t kMaxFileEntries = 16;
+    static constexpr size_t kMaxFileEntries = 48;
     uint8_t ioBuf[kIoBufBytes]{};
     core::VfsDirEntry fileEntries[kMaxFileEntries]{};
     reader::BookState bookState{};

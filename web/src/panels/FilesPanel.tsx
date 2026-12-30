@@ -43,7 +43,13 @@ import {
 } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
-import { fileBaseName, formatBytes, isSdPartitionPath, joinVfsPath } from '../utils/format';
+import {
+  fileBaseName,
+  formatBytes,
+  isSdPartitionPath,
+  joinVfsPath,
+  utf8ByteLength,
+} from '../utils/format';
 import { apiErrorText } from '../utils/errors';
 
 interface FilesPanelProps {
@@ -195,18 +201,21 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
         onToast(`${file.name}: ${t.transfer.emptyFile}`, 'err');
         continue;
       }
-      attempted = i + 1;
       const targetPath = joinVfsPath(dir, file.name);
+      if (utf8ByteLength(file.name) > 63 || utf8ByteLength(targetPath) >= 160) {
+        onToast(`${file.name}: ${t.fonts.nameTooLong}`, 'err');
+        continue;
+      }
+      attempted += 1;
       setUploadLabel(t.transfer.uploadingProgress(i + 1, list.length, file.name));
       setUploadPct(0);
       try {
         await uploadFsFile(targetPath, file, file.name, (pct) => setUploadPct(pct));
         succeeded += 1;
       } catch (err) {
-        onToast(`${file.name}: ${apiErrorText(t, err, t.transfer.uploadFail)}`, 'err');
         setUploadPct(null);
         setUploadLabel('');
-        onToast(t.transfer.uploadPartial(succeeded, list.length), succeeded > 0 ? 'info' : 'err');
+        onToast(`${file.name}: ${apiErrorText(t, err, t.transfer.uploadFail)}`, 'err');
         await refresh(dir);
         return;
       }
@@ -426,17 +435,22 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
               variant="primary"
               label={t.files.uploadHere}
               multiple
+              disabled={uploadPct !== null || mutating}
               onFiles={(files) => void uploadList(files)}
             >
               <Upload size={ICON_SIZE.sm} />
             </FileButton>
-            <IconButton label={t.files.newFolder} onClick={() => setMkdirOpen(true)}>
+            <IconButton
+              label={t.files.newFolder}
+              onClick={() => setMkdirOpen(true)}
+              disabled={uploadPct !== null || mutating}
+            >
               <FolderPlus size={ICON_SIZE.md} />
             </IconButton>
             <IconButton
               label={t.common.refresh}
               onClick={() => void refresh(dir)}
-              disabled={loading}
+              disabled={loading || uploadPct !== null}
             >
               <RefreshCw size={ICON_SIZE.md} />
             </IconButton>

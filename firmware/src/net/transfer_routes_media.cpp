@@ -5,14 +5,12 @@ namespace net {
 
 bool TransferServer::appendFonts(const char* dir, runtime::TransferWorkspace& ws, size_t& count) {
     if (!rt_.vfs() || count >= runtime::TransferWorkspace::kMaxFileEntries) return true;
-    static_assert(sizeof(ws.ioBuf) >=
-                  sizeof(core::VfsDirEntry) * runtime::TransferWorkspace::kMaxFileEntries +
-                      vfs::MountTable::kMaxPathLen);
+    constexpr size_t kMaxFontScan =
+        (sizeof(ws.ioBuf) - vfs::MountTable::kMaxPathLen) / sizeof(core::VfsDirEntry);
+    static_assert(kMaxFontScan >= 16u);
     auto* entries = reinterpret_cast<core::VfsDirEntry*>(ws.ioBuf);
-    char* path = reinterpret_cast<char*>(ws.ioBuf + sizeof(core::VfsDirEntry) *
-                                                        runtime::TransferWorkspace::kMaxFileEntries);
-    const size_t n = rt_.vfs()->listDir(dir, entries,
-                                         runtime::TransferWorkspace::kMaxFileEntries);
+    char* path = reinterpret_cast<char*>(ws.ioBuf + sizeof(core::VfsDirEntry) * kMaxFontScan);
+    const size_t n = rt_.vfs()->listDir(dir, entries, kMaxFontScan);
     for (size_t i = 0; i < n && count < runtime::TransferWorkspace::kMaxFileEntries; ++i) {
         if (entries[i].isDir || !vfs::hasExtensionIgnoreCase(entries[i].name, ".rfnt")) continue;
         if (!vfs::joinPath(dir, entries[i].name, path, vfs::MountTable::kMaxPathLen)) continue;

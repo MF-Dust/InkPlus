@@ -40,7 +40,7 @@ private:
 
     private:
         File file_{};
-        char path_[128]{};
+        char path_[160]{};
         bool open_ = false;
     };
     StreamWriter writer_{};
