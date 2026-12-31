@@ -218,7 +218,7 @@ export const CONFIG_FIELD_SPECS: readonly ConfigFieldSpec[] = [
   { id: "showSystemFilesEnabled", type: "bool", access: "public", group: "system", defaultValue: false },
   { id: "startupScreen", type: "choice", access: "public", group: "system", defaultValue: "launcher", choices: ["launcher", "reader", "last"] },
   { id: "lastApp", type: "u8", access: "internal", group: "internal", defaultValue: 0, min: 0, max: 4 },
-  { id: "lastBookPath", type: "text", access: "internal", group: "internal", defaultValue: "", maxLength: 127, preserveOnReset: true },
+  { id: "lastBookPath", type: "text", access: "internal", group: "internal", defaultValue: "", maxLength: 239, preserveOnReset: true },
   { id: "lastBookOffset", type: "u32", access: "internal", group: "internal", defaultValue: 0, min: 0, max: 4294967295, preserveOnReset: true },
 ] as const;
 

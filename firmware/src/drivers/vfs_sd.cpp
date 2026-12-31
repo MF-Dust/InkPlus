@@ -154,6 +154,8 @@ struct VfsSd::Impl {
         bool remove(const char* relPath) override;
         bool rename(const char* oldRelPath, const char* newRelPath) override;
         size_t listDir(const char* relPath, core::VfsDirEntry* out, size_t maxEntries) const override;
+        size_t listDirStream(const char* relPath, core::DirEntryVisitor visitor, void* user,
+                             size_t maxEntries) const override;
         core::StorageStats storageStats() const override;
     };
 
@@ -171,7 +173,7 @@ struct VfsSd::Impl {
         uint32_t bgnLba = 0u;
         uint32_t endLba = 0u;
         uint32_t lastUse = 0u;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         bool open = false;
         bool contiguous = false;
         bool valid = false;
@@ -197,8 +199,8 @@ struct VfsSd::Impl {
         int8_t slot_ = -1;
         uint8_t number_ = 0u;
         FatFile file_{};
-        char path_[160]{};
-        char part_[168]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
+        char part_[vfs::MountTable::kMaxPathLen + 8u]{};
         uint32_t bytes_ = 0u;
         State state_ = State::kIdle;
         uint8_t removeRetries_ = 0u;
@@ -678,9 +680,9 @@ struct VfsSd::Impl {
 
         const char* p = relPath;
         bool walkedAny = false;
-        char seg[64]{};
-        char rawName[64]{};
-        char utf8Name[64]{};
+        char seg[vfs::MountTable::kMaxPathLen]{};
+        char rawName[32]{};
+        char utf8Name[48]{};
         while (*p) {
             while (*p == '/') ++p;
             if (!*p) break;
@@ -991,8 +993,9 @@ struct VfsSd::Impl {
         return ok;
     }
 
-    size_t listDir(uint8_t number, const char* relPath, core::VfsDirEntry* out, size_t maxEntries) {
-        if (!relPath || !out || maxEntries == 0u || !isPartitionAvailable(number)) return 0u;
+    size_t listDirStream(uint8_t number, const char* relPath, core::DirEntryVisitor visitor,
+                         void* user, size_t maxEntries) {
+        if (!relPath || !visitor || maxEntries == 0u || !isPartitionAvailable(number)) return 0u;
         BusGuard guard(bus, BusMode::kSpiSd);
         if (!guard.acquired()) return 0u;
         const int8_t slot = ensureSlotLocked(number, true);
@@ -1004,30 +1007,55 @@ struct VfsSd::Impl {
             return 0u;
         }
         size_t count = 0u;
+        char full[vfs::MountTable::kMaxPathLen]{};
+        char decoded[64]{};
         while (count < maxEntries) {
             entFile_.close();
             if (!entFile_.openNext(&dirFile_, O_RDONLY)) break;
-            out[count] = {};
-            char full[192]{};
+            full[0] = '\0';
             entFile_.getName(full, sizeof(full));
             const char* base = vfs::baseName(full);
             const size_t baseLen = std::strlen(base);
+            const char* outName = base;
             if (!entFile_.isLFN() && !gfx::isValidUtf8(base, baseLen) &&
-                vfs::decodeGb2312ToUtf8(base, baseLen, out[count].name, sizeof(out[count].name))) {
+                vfs::decodeGb2312ToUtf8(base, baseLen, decoded, sizeof(decoded))) {
                 // Decoded GB2312 8.3 short name to UTF-8 (openReadOnlyLocked resolves it back).
-            } else {
-                gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
+                outName = decoded;
             }
-            out[count].isDir = entFile_.isDir();
-            out[count].isHidden = entFile_.isSystem() || entFile_.isHidden();
-            out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(entFile_.fileSize());
+            const bool isDir = entFile_.isDir();
+            const bool isHidden = entFile_.isSystem() || entFile_.isHidden();
+            const uint32_t size = isDir ? 0u : static_cast<uint32_t>(entFile_.fileSize());
             entFile_.close();
             ++count;
+            if (!visitor(user, outName, size, isDir, isHidden)) break;
         }
         dirFile_.close();
         if (count == 0u) (void)probeCardAliveLocked();
         platform::yieldCpu();
         return count;
+    }
+
+    size_t listDir(uint8_t number, const char* relPath, core::VfsDirEntry* out, size_t maxEntries) {
+        if (!out || maxEntries == 0u) return 0u;
+        struct Ctx {
+            core::VfsDirEntry* out;
+            size_t maxEntries;
+            size_t count;
+        } ctx{out, maxEntries, 0u};
+        auto cb = [](void* user, const char* name, uint32_t size,
+                     bool isDir, bool isHidden) -> bool {
+            auto* c = static_cast<Ctx*>(user);
+            if (c->count >= c->maxEntries) return false;
+            c->out[c->count] = {};
+            gfx::copyUtf8Truncated(c->out[c->count].name, sizeof(c->out[c->count].name), name);
+            c->out[c->count].size = size;
+            c->out[c->count].isDir = isDir;
+            c->out[c->count].isHidden = isHidden;
+            ++c->count;
+            return c->count < c->maxEntries;
+        };
+        (void)listDirStream(number, relPath, cb, &ctx, maxEntries);
+        return ctx.count;
     }
 
     core::StorageStats storageStats(uint8_t number) {
@@ -1345,6 +1373,10 @@ bool VfsSd::Impl::Backend::rename(const char* oldRelPath, const char* newRelPath
 size_t VfsSd::Impl::Backend::listDir(const char* relPath, core::VfsDirEntry* out,
                                      size_t maxEntries) const {
     return owner ? owner->listDir(number, relPath, out, maxEntries) : 0u;
+}
+size_t VfsSd::Impl::Backend::listDirStream(const char* relPath, core::DirEntryVisitor visitor,
+                                           void* user, size_t maxEntries) const {
+    return owner ? owner->listDirStream(number, relPath, visitor, user, maxEntries) : 0u;
 }
 core::StorageStats VfsSd::Impl::Backend::storageStats() const {
     return owner ? owner->storageStats(number) : core::StorageStats{};

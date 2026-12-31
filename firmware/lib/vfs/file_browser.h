@@ -19,6 +19,9 @@ public:
     // When showSystemFiles is false, hides dotfiles, FAT hidden/system entries, and OS system folders/files.
     size_t list(const char* vfsPath, core::VfsDirEntry* out, size_t maxEntries,
                 const char* extFilter = nullptr, bool showSystemFiles = false) const;
+    // Streams untruncated UTF-8 filenames into a packed DirEntryListView.
+    size_t list(const char* vfsPath, core::DirEntryListView& out,
+                const char* extFilter = nullptr, bool showSystemFiles = false) const;
 
     bool mkdir(const char* vfsPath);
     bool rename(const char* oldVfsPath, const char* newVfsPath);
@@ -27,7 +30,9 @@ public:
 private:
     static bool isProtectedRootItself(const char* norm);
     static void sortEntries(core::VfsDirEntry* entries, size_t count);
+    static void sortEntries(core::DirEntryListView& list);
     size_t appendMountedSdRoots(core::VfsDirEntry* out, size_t count, size_t maxEntries) const;
+    void appendMountedSdRoots(core::DirEntryListView& out) const;
 
     MountTable& vfs_;
     const core::ISdStorage* sd_ = nullptr;

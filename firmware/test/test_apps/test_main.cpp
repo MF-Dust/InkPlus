@@ -108,6 +108,29 @@ public:
         }
         return cnt;
     }
+    size_t listDirStream(const char* dir, core::DirEntryVisitor visitor, void* user,
+                         size_t maxOut) const override {
+        if (!visitor || maxOut == 0u) return 0u;
+        const size_t dl = std::strlen(dir);
+        const bool isRoot = (dl == 1u && dir[0] == '/');
+        size_t cnt = 0;
+        for (size_t i = 0; i < kMaxNodes && cnt < maxOut; ++i) {
+            if (!nodes_[i].used) continue;
+            const char* p = nodes_[i].path;
+            const char* child = nullptr;
+            if (isRoot) {
+                if (p[0] != '/' || p[1] == '\0') continue;
+                child = p + 1;
+            } else {
+                if (std::strncmp(p, dir, dl) != 0 || p[dl] != '/') continue;
+                child = p + dl + 1;
+            }
+            if (std::strchr(child, '/') != nullptr) continue;
+            ++cnt;
+            if (!visitor(user, child, nodes_[i].size, nodes_[i].isDir, false)) break;
+        }
+        return cnt;
+    }
     uint64_t overrideTotalBytes = 0u;
     uint64_t overrideUsedBytes = 0u;
     core::StorageStats storageStats() const override {
@@ -120,7 +143,7 @@ private:
         bool used = false;
         bool isDir = false;
         uint32_t size = 0;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         uint8_t data[kMaxBytes]{};
     };
     class Writer final : public core::IStreamWriter {
@@ -1430,7 +1453,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     auto* ws = rt.arena().files();
     TEST_ASSERT_NOT_NULL(ws);
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
-    TEST_ASSERT_EQUAL_STRING("internal.txt", ws->entries[0].name);
+    TEST_ASSERT_EQUAL_STRING("internal.txt", ws->entries.nameAt(0));
     act(core::Action::kBack);     // internal storage, focus on books
     TEST_ASSERT_EQUAL_STRING("内部存储", rt.topScreen()->barTitle());
     act(core::Action::kBack);     // root, focus internal
@@ -1439,13 +1462,13 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     // First SD entry is partition 2 because its start LBA is lower.
     ws = rt.arena().files();
     TEST_ASSERT_NOT_NULL(ws);
-    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", ws->entries[1].name);
+    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", ws->entries.nameAt(1));
     act(core::Action::kNext);
     act(core::Action::kConfirm);
     TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", rt.topScreen()->barTitle());
     ws = rt.arena().files();
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
-    TEST_ASSERT_EQUAL_STRING("books", ws->entries[0].name);
+    TEST_ASSERT_EQUAL_STRING("books", ws->entries.nameAt(0));
 
     // Simulated card removal while browsing a partition prompts and returns to safe root.
     sd.parts[1].state = core::PartitionState::kMountFailed;
@@ -1472,7 +1495,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     ws = rt.arena().files();
     TEST_ASSERT_NOT_NULL(ws);
     TEST_ASSERT_EQUAL_UINT(4u, ws->count);  // books, fonts, mnt/mmcblk0p2, mnt/mmcblk0p1
-    TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p2", ws->entries[2].name);
+    TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p2", ws->entries.nameAt(2));
     expectedCanvas.clear(true);
     refList.configure({0, barH, static_cast<int16_t>(canvas.width()),
                        static_cast<int16_t>(canvas.height() - barH)}, 4u, rowH);
@@ -1939,6 +1962,99 @@ void test_files_delete_on_readonly_sd_and_active_reading_book() {
                             static_cast<uint8_t>(rt.topScreen()->appId()));
 }
 
+void test_files_open_long_utf8_book_path_and_config_roundtrip() {
+    SimBackend internal;
+    SimBackend sdBackend;
+    internal.mkdir("/etc");
+    internal.mkdir("/books");
+    internal.mkdir("/fonts");
+    internal.mkdir("/var");
+    internal.mkdir("/var/state");
+    internal.mkdir("/var/state/books");
+    internal.mkdir("/var/cache");
+    internal.mkdir("/var/cache/idx");
+
+    // 159-byte UTF-8 filename -> 181-byte full VFS path (exceeds legacy 64/128/160 B limits).
+    static constexpr const char* kLongName =
+        "龙族全套 共5册（龙族1火之晨曦_龙族2悼亡者之瞳_龙族3黑月之潮上册_龙族3黑月之潮中册_龙族3黑月之潮下册） - 江南.txt";
+    static constexpr const char* kRelPath =
+        "/小说/龙族全套 共5册（龙族1火之晨曦_龙族2悼亡者之瞳_龙族3黑月之潮上册_龙族3黑月之潮中册_龙族3黑月之潮下册） - 江南.txt";
+    static constexpr const char* kFullPath =
+        "/mnt/mmcblk0p1/小说/龙族全套 共5册（龙族1火之晨曦_龙族2悼亡者之瞳_龙族3黑月之潮上册_龙族3黑月之潮中册_龙族3黑月之潮下册） - 江南.txt";
+    TEST_ASSERT_GREATER_THAN_UINT(150u, std::strlen(kLongName));
+    TEST_ASSERT_GREATER_THAN_UINT(180u, std::strlen(kFullPath));
+
+    sdBackend.mkdir("/小说");
+    const char* bookText = "Chapter 1\nLong UTF-8 filename book body on MicroSD.\n";
+    TEST_ASSERT_TRUE(sdBackend.writeAll(
+        kRelPath, reinterpret_cast<const uint8_t*>(bookText), std::strlen(bookText)));
+    sdBackend.readOnly = true;
+
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &internal));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &sdBackend));
+
+    FakeSdStorage sd;
+    sd.count = 1u;
+    sd.boundBackend = &sdBackend;
+    sd.parts[0] = {};
+    sd.parts[0].number = 1u;
+    sd.parts[0].startLba = 2048u;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    sd.parts[0].totalBytes = 4u * 1024u * 1024u;
+    sd.parts[0].freeBytes = 2u * 1024u * 1024u;
+    sd.parts[0].readOnly = true;
+    std::snprintf(sd.parts[0].path, sizeof(sd.parts[0].path), "/mnt/mmcblk0p1");
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapSd);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+
+    static gfx::StaticFramebuffer<296, 128> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t nowMs = 1000u;
+    rt.start(canvas.bounds(), nowMs);
+
+    rt.commands().push(core::Command::pushApp(core::AppId::kFiles));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+
+    auto act = [&](core::Action a) {
+        nowMs += 100u;
+        rt.dispatchEvent(core::Event::makeAction(a, nowMs));
+        rt.render(canvas, font, panel);
+    };
+
+    // Simple root: row 0 = Internal, row 1 = SD Partition 1.
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // enter /mnt/mmcblk0p1
+    act(core::Action::kConfirm);  // enter /mnt/mmcblk0p1/小说
+    const auto* fws = rt.arena().files();
+    TEST_ASSERT_NOT_NULL(fws);
+    TEST_ASSERT_EQUAL_UINT(1u, fws->count);
+    TEST_ASSERT_EQUAL_STRING(kLongName, fws->entries.nameAt(0));
+
+    act(core::Action::kConfirm);  // open file ActionSheet
+    act(core::Action::kConfirm);  // choose Open (item 0)
+
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kReader),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+    const auto* rws = rt.arena().reader();
+    TEST_ASSERT_NOT_NULL(rws);
+    TEST_ASSERT_TRUE(rws->doc.isOpen());
+    TEST_ASSERT_EQUAL_STRING(kFullPath, rws->doc.vfsPath());
+    TEST_ASSERT_EQUAL_STRING(kFullPath, rt.config().lastBookPath);
+
+    // ConfigStore must round-trip the full 181-byte lastBookPath without line overflow.
+    services::Config loaded{};
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+    TEST_ASSERT_EQUAL_STRING(kFullPath, loaded.lastBookPath);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_all_7_apps_navigation_and_standby_on_dual_viewports);
@@ -1946,6 +2062,7 @@ int main() {
     RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
     RUN_TEST(test_transfer_screen_displays_ap_password_on_dual_viewports);
     RUN_TEST(test_files_delete_on_readonly_sd_and_active_reading_book);
+    RUN_TEST(test_files_open_long_utf8_book_path_and_config_roundtrip);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);
     RUN_TEST(test_clock_regions_manual_sync_and_refresh);

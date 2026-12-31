@@ -26,10 +26,10 @@ bool loadSingleFile(const vfs::MountTable& vfs, const char* path, Config* out, u
 
     if (out) configInitDefaults(*out, false);
 
-    // Stack-safe streaming parser: 128 B chunk buffer + 160 B line buffer (<= 288 B total).
+    // Stack-safe streaming parser: 128 B chunk buffer + 256 B line buffer (each <= 256 B).
     // Larger chunks halve LittleFS open/seek/read cycles compared with 64 B reads.
     uint8_t chunk[128];
-    char line[160];
+    char line[256];
     size_t lineLen = 0;
     bool lineOverflow = false;
     bool sawVersion = false;
@@ -133,8 +133,8 @@ bool writeTempConfig(vfs::MountTable& vfs, const char* tmpPath, const Config& cf
     if (!writer) return false;
 
     uint32_t crc = 2166136261u;
-    // Single reusable 144 B line/value buffer keeps ESP8266 stack usage tiny (ADR-0011).
-    char buf[144];
+    // Single reusable 240 B value buffer keeps ESP8266 stack usage <= 256 B (ADR-0011).
+    char buf[240];
     std::snprintf(buf, sizeof(buf), "# version=%u\n", static_cast<unsigned>(kConfigSchemaVersion));
     if (!writeText(writer, &crc, buf)) {
         writer->abort();

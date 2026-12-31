@@ -122,6 +122,30 @@ public:
         return count;
     }
 
+    size_t listDirStream(const char* relPath, core::DirEntryVisitor visitor, void* user,
+                         size_t maxEntries) const override {
+        if (!mounted || !visitor || maxEntries == 0u) return 0u;
+        const size_t dirLen = std::strlen(relPath);
+        const bool isRoot = (dirLen == 1u && relPath[0] == '/');
+        size_t count = 0;
+        for (size_t i = 0; i < kMaxNodes && count < maxEntries; ++i) {
+            if (!nodes_[i].used) continue;
+            const char* p = nodes_[i].path;
+            const char* child = nullptr;
+            if (isRoot) {
+                if (p[0] != '/' || p[1] == '\0') continue;
+                child = p + 1;
+            } else {
+                if (std::strncmp(p, relPath, dirLen) != 0 || p[dirLen] != '/') continue;
+                child = p + dirLen + 1;
+            }
+            if (std::strchr(child, '/') != nullptr) continue;
+            ++count;
+            if (!visitor(user, child, nodes_[i].size, nodes_[i].isDir, false)) break;
+        }
+        return count;
+    }
+
     core::StorageStats storageStats() const override {
         uint64_t used = 0;
         for (size_t i = 0; i < kMaxNodes; ++i) {

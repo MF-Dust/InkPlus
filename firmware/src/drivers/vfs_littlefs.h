@@ -2,6 +2,7 @@
 
 #include "boards/board_select.h"
 #include "interfaces.h"
+#include "mount_table.h"
 
 #if INKSLIP_TARGET_EMBEDDED
 #include <FS.h>
@@ -26,6 +27,8 @@ public:
     bool remove(const char* relPath) override;
     bool rename(const char* oldRelPath, const char* newRelPath) override;
     size_t listDir(const char* relPath, core::VfsDirEntry* out, size_t maxEntries) const override;
+    size_t listDirStream(const char* relPath, core::DirEntryVisitor visitor, void* user,
+                         size_t maxEntries) const override;
     core::StorageStats storageStats() const override;
 
 private:
@@ -40,7 +43,7 @@ private:
 
     private:
         File file_{};
-        char path_[160]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
         bool open_ = false;
     };
     StreamWriter writer_{};

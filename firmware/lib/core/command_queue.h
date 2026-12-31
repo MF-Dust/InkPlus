@@ -31,7 +31,7 @@ enum class CommandType : uint8_t {
 };
 
 struct Command {
-    static constexpr size_t kTextCap = 128;
+    static constexpr size_t kTextCap = 96;
 
     CommandType type;
     AppId appId;
@@ -65,7 +65,7 @@ struct Command {
     static Command openBook(const char* vfsPath) {
         Command cmd{};
         cmd.type = CommandType::kOpenBook;
-        if (vfsPath) std::snprintf(cmd.text, sizeof(cmd.text), "%.127s", vfsPath);
+        if (vfsPath) std::snprintf(cmd.text, sizeof(cmd.text), "%.95s", vfsPath);
         return cmd;
     }
 
@@ -133,6 +133,22 @@ public:
         return true;
     }
 
+    static constexpr size_t kOpenBookPathCap = 240;
+
+    bool pushOpenBook(const char* vfsPath) {
+        if (!vfsPath || !vfsPath[0]) return false;
+        const size_t len = std::strlen(vfsPath);
+        if (len >= kOpenBookPathCap) return false;
+        Command cmd{};
+        cmd.type = CommandType::kOpenBook;
+        cmd.arg16 = 1u;  // Signals AppRuntime to read full path from openBookPath()
+        if (!push(cmd)) return false;
+        std::memcpy(openBookPath_, vfsPath, len + 1u);
+        return true;
+    }
+
+    const char* openBookPath() const { return openBookPath_; }
+
     bool pop(Command& out) {
         if (count_ == 0u) return false;
         out = items_[head_];
@@ -177,6 +193,7 @@ private:
     }
 
     Command items_[Capacity];
+    char openBookPath_[kOpenBookPathCap];
     size_t head_;
     size_t tail_;
     size_t count_;

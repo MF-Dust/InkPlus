@@ -125,7 +125,7 @@ private:
     const services::ReadingRun* readingRunRef_ = nullptr;
     const services::AutoTurnController* autoTurnRef_ = nullptr;
     reader::BookIdentity identity_{};
-    char bookPath_[128]{};
+    char bookPath_[vfs::MountTable::kMaxPathLen]{};
     char clockText_[9]{};
     compositor::BatteryIndicator battery_{};
     bool freezeAfterDismiss_ = false;

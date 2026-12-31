@@ -202,6 +202,15 @@ size_t MountTable::listDir(const char* vfsPath, core::VfsDirEntry* out, size_t m
     return m->backend->listDir(rel, out, maxEntries);
 }
 
+size_t MountTable::listDirStream(const char* vfsPath, core::DirEntryVisitor visitor, void* user,
+                                 size_t maxEntries) const {
+    if (!visitor || maxEntries == 0u) return 0u;
+    char rel[kMaxPathLen];
+    const MountEntry* m = resolve(vfsPath, rel, sizeof(rel));
+    if (!m) return 0u;
+    return m->backend->listDirStream(rel, visitor, user, maxEntries);
+}
+
 core::StorageStats MountTable::storageStats(const char* prefix) const {
     char rel[kMaxPathLen];
     const MountEntry* m = resolve(prefix, rel, sizeof(rel));

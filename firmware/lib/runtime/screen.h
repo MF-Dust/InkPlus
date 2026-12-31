@@ -47,7 +47,7 @@ struct AppState {
     bool sdMounted = false;
     bool transferActive = false;
     bool autoTurnActive = false;
-    char pendingBookPath[128]{};
+    char pendingBookPath[vfs::MountTable::kMaxPathLen]{};
     services::WeatherSnapshot weather{};
 };
 

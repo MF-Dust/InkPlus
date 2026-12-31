@@ -129,37 +129,60 @@ bool VfsLittleFs::rename(const char* oldRelPath, const char* newRelPath) {
     return mounted_ && oldRelPath && newRelPath && LittleFS.rename(oldRelPath, newRelPath);
 }
 
-size_t VfsLittleFs::listDir(const char* relPath, core::VfsDirEntry* out, size_t maxEntries) const {
-    if (!mounted_ || !relPath || !out || maxEntries == 0u) return 0u;
-    size_t count = 0;
+size_t VfsLittleFs::listDirStream(const char* relPath, core::DirEntryVisitor visitor, void* user,
+                                  size_t maxEntries) const {
+    if (!mounted_ || !relPath || !visitor || maxEntries == 0u) return 0u;
+    size_t count = 0u;
 #if defined(FIRMWARE_TARGET_ESP8266)
     Dir d = LittleFS.openDir(relPath);
     while (count < maxEntries && d.next()) {
-        out[count] = {};
         const String nm = d.fileName();
         const char* base = vfs::baseName(nm.c_str());
-        gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
-        out[count].isDir = d.isDirectory();
-        out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(d.fileSize());
+        const bool isDir = d.isDirectory();
+        const uint32_t size = isDir ? 0u : static_cast<uint32_t>(d.fileSize());
         ++count;
+        if (!visitor(user, base, size, isDir, false)) break;
     }
 #else
     File dir = LittleFS.open(relPath);
     if (!dir || !dir.isDirectory()) return 0u;
     File ent = dir.openNextFile();
     while (ent && count < maxEntries) {
-        out[count] = {};
         const char* base = vfs::baseName(ent.name());
-        gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
-        out[count].isDir = ent.isDirectory();
-        out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(ent.size());
+        const bool isDir = ent.isDirectory();
+        const uint32_t size = isDir ? 0u : static_cast<uint32_t>(ent.size());
         ++count;
+        const bool cont = visitor(user, base, size, isDir, false);
         ent.close();
+        if (!cont) break;
         ent = dir.openNextFile();
     }
     dir.close();
 #endif
     return count;
+}
+
+size_t VfsLittleFs::listDir(const char* relPath, core::VfsDirEntry* out, size_t maxEntries) const {
+    if (!out || maxEntries == 0u) return 0u;
+    struct Ctx {
+        core::VfsDirEntry* out;
+        size_t maxEntries;
+        size_t count;
+    } ctx{out, maxEntries, 0u};
+    auto cb = [](void* user, const char* name, uint32_t size,
+                 bool isDir, bool isHidden) -> bool {
+        auto* c = static_cast<Ctx*>(user);
+        if (c->count >= c->maxEntries) return false;
+        c->out[c->count] = {};
+        gfx::copyUtf8Truncated(c->out[c->count].name, sizeof(c->out[c->count].name), name);
+        c->out[c->count].size = size;
+        c->out[c->count].isDir = isDir;
+        c->out[c->count].isHidden = isHidden;
+        ++c->count;
+        return c->count < c->maxEntries;
+    };
+    (void)listDirStream(relPath, cb, &ctx, maxEntries);
+    return ctx.count;
 }
 
 core::StorageStats VfsLittleFs::storageStats() const {

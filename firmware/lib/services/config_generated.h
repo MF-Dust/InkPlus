@@ -139,7 +139,7 @@ struct Config {
     bool showSystemFilesEnabled;
     uint8_t startupScreen;  // StartupScreen
     uint8_t lastApp;
-    char lastBookPath[128];
+    char lastBookPath[240];
     uint32_t lastBookOffset;
 };
 

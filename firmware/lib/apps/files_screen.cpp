@@ -288,13 +288,14 @@ void FilesScreen::reloadDir(runtime::ScreenContext& ctx, const char* dir) {
     }
     std::snprintf(ws->currentDir, sizeof(ws->currentDir), "%s", norm);
     if (std::strlen(norm) < sizeof(savedDir_)) {
-        std::snprintf(savedDir_, sizeof(savedDir_), "%.127s", norm);
+        std::snprintf(savedDir_, sizeof(savedDir_), "%s", norm);
     } else {
         std::snprintf(savedDir_, sizeof(savedDir_), "/");
     }
     vfs::FileBrowser browser(ctx.vfs, ctx.sdStorage);
-    ws->count = browser.list(ws->currentDir, ws->entries, runtime::FilesWorkspace::kMaxEntries,
-                             nullptr, ctx.config.showSystemFilesEnabled);
+    auto listView = ws->entries.view();
+    ws->count = browser.list(ws->currentDir, listView, nullptr, ctx.config.showSystemFilesEnabled);
+    ws->entries.syncFrom(listView);
     if (isSimpleMode(cfg_)) simpleView_ = kSimpleDir;
     syncList(ctx.compositor.viewport());
     list_.setSelected(0u);
@@ -310,10 +311,8 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
     simpleView_ = kSimpleRoot;
     simpleRootRows_ = 0u;
     std::snprintf(ws->currentDir, sizeof(ws->currentDir), "/");
-    ws->entries[0] = {};
-    std::snprintf(ws->entries[0].name, sizeof(ws->entries[0].name), "%s",
-                  tr(lang, StrId::kFilesInternalStorage));
-    ws->entries[0].isDir = true;
+    ws->entries.clear();
+    (void)ws->entries.append(tr(lang, StrId::kFilesInternalStorage), 0u, true, false);
     simpleRootNumbers_[0] = 0u;
     simpleRootRows_ = 1u;
     ws->internalStats = ctx.vfs.storageStats("/");
@@ -349,18 +348,18 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
         }
         for (uint8_t i = 0u; i < partCount && simpleRootRows_ < 5u; ++i) {
             const uint8_t row = simpleRootRows_;
-            ws->entries[row] = {};
             char base[32]{};
+            char labelBuf[64]{};
             std::snprintf(base, sizeof(base), tr(lang, StrId::kFilesSdPartitionFmt),
                           static_cast<unsigned>(parts[i].number));
             if (parts[i].info.state == core::PartitionState::kMounted &&
                 parts[i].info.label[0] != '\0') {
-                std::snprintf(ws->entries[row].name, sizeof(ws->entries[row].name),
-                              "%s - %s", base, parts[i].info.label);
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s - %s", base, parts[i].info.label);
             } else {
-                std::snprintf(ws->entries[row].name, sizeof(ws->entries[row].name), "%s", base);
+                std::snprintf(labelBuf, sizeof(labelBuf), "%s", base);
             }
-            ws->entries[row].isDir = parts[i].info.state == core::PartitionState::kMounted;
+            (void)ws->entries.append(labelBuf, 0u,
+                                     parts[i].info.state == core::PartitionState::kMounted, false);
             simpleRootNumbers_[row] = parts[i].number;
             simpleRootRows_ = static_cast<uint8_t>(row + 1u);
         }
@@ -383,15 +382,10 @@ void FilesScreen::reloadSimpleInternal(runtime::ScreenContext& ctx) {
     using services::i18n::tr;
     simpleView_ = kSimpleInternal;
     std::snprintf(ws->currentDir, sizeof(ws->currentDir), "/");
-    ws->count = 2u;
-    ws->entries[0] = {};
-    ws->entries[1] = {};
-    std::snprintf(ws->entries[0].name, sizeof(ws->entries[0].name), "%s",
-                  tr(lang, StrId::kFilesBooksDir));
-    std::snprintf(ws->entries[1].name, sizeof(ws->entries[1].name), "%s",
-                  tr(lang, StrId::kFilesFontsDir));
-    ws->entries[0].isDir = true;
-    ws->entries[1].isDir = true;
+    ws->entries.clear();
+    (void)ws->entries.append(tr(lang, StrId::kFilesBooksDir), 0u, true, false);
+    (void)ws->entries.append(tr(lang, StrId::kFilesFontsDir), 0u, true, false);
+    ws->count = ws->entries.count;
     syncList(ctx.compositor.viewport());
     list_.setSelected(0u);
     ctx.compositor.invalidate(ctx.compositor.contentRect());
@@ -406,7 +400,7 @@ void FilesScreen::resetToRoot(runtime::ScreenContext& ctx, uint16_t focusRow) {
         reloadDir(ctx, "/");
         if (runtime::FilesWorkspace* ws = workspace()) {
             for (uint16_t i = 0u; i < ws->count; ++i) {
-                if (ws->entries[i].isDir && std::strcmp(ws->entries[i].name, "books") == 0) {
+                if (ws->entries.items[i].isDir && std::strcmp(ws->entries.nameAt(i), "books") == 0) {
                     list_.setSelected(i);
                     break;
                 }
@@ -430,7 +424,7 @@ bool FilesScreen::buildSelectedPath(char* out, size_t cap) const {
     const runtime::FilesWorkspace* ws = workspace();
     if (!ws || ws->count == 0u || list_.selected() >= ws->count) return false;
     if (simpleView_ == kSimpleRoot || simpleView_ == kSimpleInternal) return false;
-    return vfs::joinPath(ws->currentDir, ws->entries[list_.selected()].name, out, cap);
+    return vfs::joinPath(ws->currentDir, ws->entries.nameAt(list_.selected()), out, cap);
 }
 
 bool FilesScreen::guardStorageDuringAction(runtime::ScreenContext& ctx) {
@@ -462,7 +456,8 @@ bool FilesScreen::guardStorageDuringAction(runtime::ScreenContext& ctx) {
 void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
     runtime::FilesWorkspace* ws = workspace();
     if (!ws || ws->count == 0u || list_.selected() >= ws->count) return;
-    const auto& ent = ws->entries[list_.selected()];
+    const auto& ent = ws->entries.items[list_.selected()];
+    const char* entName = ws->entries.nameAt(list_.selected());
     if (ent.isDir) return;
 
     const auto lang = services::i18n::langFromConfig(ctx.config.locale);
@@ -472,8 +467,8 @@ void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
     char fullPath[vfs::MountTable::kMaxPathLen];
     if (!buildSelectedPath(fullPath, sizeof(fullPath))) return;
 
-    const bool isFont = vfs::hasExtensionIgnoreCase(ent.name, ".rfnt");
-    const bool isDeleted = vfs::hasExtensionIgnoreCase(ent.name, ".del");
+    const bool isFont = vfs::hasExtensionIgnoreCase(entName, ".rfnt");
+    const bool isDeleted = vfs::hasExtensionIgnoreCase(entName, ".del");
     const bool isActiveBook = !isFont && !isDeleted &&
                               ctx.config.lastBookPath[0] != '\0' &&
                               std::strcmp(ctx.config.lastBookPath, fullPath) == 0;
@@ -524,7 +519,7 @@ void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
     }
 
     char titleBuf[64]{};
-    const char* sheetTitle = formatDisplayName(ent.name, titleBuf, sizeof(titleBuf));
+    const char* sheetTitle = formatDisplayName(entName, titleBuf, sizeof(titleBuf));
     auto* sheet = ctx.overlaySlot.emplace<uikit::ActionSheet>(
         kDlgActions, sheetTitle, items, itemCount, 0u, titleIcon, icons, hints, true);
     ctx.compositor.setOverlay(sheet);
@@ -567,7 +562,7 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     ctx.compositor.setOverlay(dlg);
                 }
             } else if (value == 0) {
-                const auto& ent = ws->entries[list_.selected()];
+                const auto& ent = ws->entries.items[list_.selected()];
                 if (ent.isDir) {
                     reloadDir(ctx, fullPath);
                 } else if (vfs::hasExtensionIgnoreCase(fullPath, ".del")) {
@@ -585,7 +580,7 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                         }
                     }
                 } else {
-                    ctx.commands.push(core::Command::openBook(fullPath));
+                    ctx.commands.pushOpenBook(fullPath);
                 }
             } else if (value == 1) {
                 auto* dlg = ctx.overlaySlot.emplace<uikit::ConfirmDialog>(
@@ -661,10 +656,11 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
             }
             char fullPath[vfs::MountTable::kMaxPathLen];
             if (!buildSelectedPath(fullPath, sizeof(fullPath))) return;
-            const auto& ent = ws->entries[list_.selected()];
+            const auto& ent = ws->entries.items[list_.selected()];
+            const char* entName = ws->entries.nameAt(list_.selected());
             if (ent.isDir) {
                 if (simpleView_ == kSimpleNone && std::strcmp(ws->currentDir, "/") == 0 &&
-                    ctx.sdStorage && std::strncmp(ent.name, "mnt/", 4) == 0) {
+                    ctx.sdStorage && std::strncmp(entName, "mnt/", 4) == 0) {
                     ctx.sdStorage->refresh();
                     if (!ctx.vfs.isMounted(fullPath)) {
                         ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesSdRemoved)));
@@ -722,7 +718,7 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     const char* exitedName = vfs::baseName(ws->currentDir);
                     reloadDir(ctx, parent);
                     for (uint16_t i = 0u; i < ws->count; ++i) {
-                        if (ws->entries[i].isDir && std::strcmp(ws->entries[i].name, exitedName) == 0) {
+                        if (ws->entries.items[i].isDir && std::strcmp(ws->entries.nameAt(i), exitedName) == 0) {
                             list_.setSelected(i);
                             break;
                         }
@@ -745,7 +741,7 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     reloadDir(ctx, parent);
                     if (exitedName[0]) {
                         for (uint16_t i = 0; i < ws->count; ++i) {
-                            if (ws->entries[i].isDir && std::strcmp(ws->entries[i].name, exitedName) == 0) {
+                            if (ws->entries.items[i].isDir && std::strcmp(ws->entries.nameAt(i), exitedName) == 0) {
                                 list_.setSelected(i);
                                 break;
                             }
@@ -785,8 +781,9 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     char capBuf[24]{};
     char nameBuf[64]{};
     list_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
-        const auto& e = ws->entries[idx];
-        const char* displayName = formatDisplayName(e.name, nameBuf, sizeof(nameBuf));
+        const auto& e = ws->entries.items[idx];
+        const char* eName = ws->entries.nameAt(idx);
+        const char* displayName = formatDisplayName(eName, nameBuf, sizeof(nameBuf));
         if (simpleView_ == kSimpleInternal) {
             return {displayName, nullptr, gfx::icons::kFolder16, false, true};
         }
@@ -798,29 +795,29 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     formatCapacity(st.totalBytes - st.usedBytes, st.totalBytes,
                                    capBuf, sizeof(capBuf));
                 }
-                return {e.name, capBuf[0] ? capBuf : nullptr, gfx::icons::kFolder16,
+                return {eName, capBuf[0] ? capBuf : nullptr, gfx::icons::kFolder16,
                         false, true};
             }
             core::PartitionInfo info{};
             if (!findSimplePartition(simpleRootNumbers_[idx], info)) {
-                return {e.name, nullptr, gfx::icons::kHardDrive16, false, false};
+                return {eName, nullptr, gfx::icons::kHardDrive16, false, false};
             }
             if (info.state == core::PartitionState::kMounted) {
                 formatCapacity(info.freeBytes, info.totalBytes, capBuf, sizeof(capBuf));
-                return {e.name, capBuf, gfx::icons::kHardDrive16, false, true};
+                return {eName, capBuf, gfx::icons::kHardDrive16, false, true};
             }
-            return {e.name, partitionStateText(info.state, lang), gfx::icons::kHardDrive16, false, false};
+            return {eName, partitionStateText(info.state, lang), gfx::icons::kHardDrive16, false, false};
         }
-        const bool isFont = !e.isDir && vfs::hasExtensionIgnoreCase(e.name, ".rfnt");
-        const bool isDel = !e.isDir && vfs::hasExtensionIgnoreCase(e.name, ".del");
+        const bool isFont = !e.isDir && vfs::hasExtensionIgnoreCase(eName, ".rfnt");
+        const bool isDel = !e.isDir && vfs::hasExtensionIgnoreCase(eName, ".del");
         const uint8_t* icon = e.isDir
                                   ? gfx::icons::kFolder16
                                   : (isFont ? gfx::icons::kType16
                                             : (isDel ? gfx::icons::kTrash16 : gfx::icons::kBookOpen16));
         if (e.isDir) {
-            if (std::strcmp(ws->currentDir, "/") == 0 && std::strncmp(e.name, "mnt/", 4) == 0) {
+            if (std::strcmp(ws->currentDir, "/") == 0 && std::strncmp(eName, "mnt/", 4) == 0) {
                 char mountPath[32]{};
-                std::snprintf(mountPath, sizeof(mountPath), "/%s", e.name);
+                std::snprintf(mountPath, sizeof(mountPath), "/%s", eName);
                 uint8_t partNum = 0u;
                 if (vfs::parseSdPartitionPath(mountPath, &partNum)) {
                     core::PartitionInfo info{};
@@ -836,7 +833,7 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             return {displayName, tr(lang, StrId::kFilesDirTag), icon, false, true};
         }
         char fullPath[vfs::MountTable::kMaxPathLen];
-        const bool hasPath = vfs::joinPath(ws->currentDir, e.name, fullPath, sizeof(fullPath));
+        const bool hasPath = vfs::joinPath(ws->currentDir, eName, fullPath, sizeof(fullPath));
         const bool isReading = hasPath && cfg_ && cfg_->lastBookPath[0] != '\0' &&
                                std::strcmp(cfg_->lastBookPath, fullPath) == 0;
         const bool isActiveFont = isFont && hasPath && cfg_ &&

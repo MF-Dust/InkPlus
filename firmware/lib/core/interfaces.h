@@ -61,6 +61,86 @@ struct VfsDirEntry {
     bool isHidden = false;  // FAT hidden/system attribute (fits in existing padding)
 };
 
+// Streaming directory-entry callback used by listDirStream() to preserve full UTF-8 names
+// without fixed-width truncation. Return false to stop iteration early.
+using DirEntryVisitor = bool (*)(void* user, const char* name, uint32_t size,
+                                 bool isDir, bool isHidden);
+
+struct DirListItem {
+    uint16_t nameOff = 0u;
+    uint32_t size = 0u;
+    bool isDir = false;
+    bool isHidden = false;
+};
+
+// Non-owning view over a bounded DirListItem table + packed NUL-terminated UTF-8 name pool.
+struct DirEntryListView {
+    DirListItem* items = nullptr;
+    size_t maxItems = 0u;
+    char* pool = nullptr;
+    size_t poolCap = 0u;
+    size_t count = 0u;
+    size_t poolUsed = 0u;
+
+    void clear() {
+        count = 0u;
+        poolUsed = 0u;
+    }
+
+    const char* nameAt(size_t idx) const {
+        return (idx < count && items && pool) ? (pool + items[idx].nameOff) : "";
+    }
+
+    bool append(const char* name, uint32_t size, bool isDir, bool isHidden) {
+        if (!items || !pool || !name || count >= maxItems) return false;
+        size_t len = 0u;
+        while (name[len] != '\0') ++len;
+        if (len + 1u > poolCap - poolUsed || poolUsed > 0xFFFFu) return false;
+        const uint16_t off = static_cast<uint16_t>(poolUsed);
+        for (size_t i = 0u; i <= len; ++i) pool[poolUsed + i] = name[i];
+        poolUsed += len + 1u;
+        items[count++] = {off, size, isDir, isHidden};
+        return true;
+    }
+};
+
+template <size_t MaxItems, size_t PoolBytes>
+struct DirEntryList {
+    static constexpr size_t kMaxItems = MaxItems;
+    static constexpr size_t kPoolBytes = PoolBytes;
+    static_assert(PoolBytes <= 65535u, "DirEntryList pool offsets must fit uint16_t");
+
+    DirListItem items[MaxItems]{};
+    char pool[PoolBytes]{};
+    size_t count = 0u;
+    size_t poolUsed = 0u;
+
+    void clear() {
+        count = 0u;
+        poolUsed = 0u;
+    }
+
+    const char* nameAt(size_t idx) const {
+        return (idx < count) ? (pool + items[idx].nameOff) : "";
+    }
+
+    DirEntryListView view() {
+        return {items, MaxItems, pool, PoolBytes, count, poolUsed};
+    }
+
+    void syncFrom(const DirEntryListView& v) {
+        count = v.count <= MaxItems ? v.count : MaxItems;
+        poolUsed = v.poolUsed <= PoolBytes ? v.poolUsed : PoolBytes;
+    }
+
+    bool append(const char* name, uint32_t size, bool isDir, bool isHidden) {
+        DirEntryListView v = view();
+        const bool ok = v.append(name, size, isDir, isHidden);
+        syncFrom(v);
+        return ok;
+    }
+};
+
 struct StorageStats {
     uint64_t totalBytes = 0;
     uint64_t usedBytes = 0;
@@ -124,6 +204,16 @@ public:
     virtual bool remove(const char* relPath) = 0;
     virtual bool rename(const char* oldRelPath, const char* newRelPath) = 0;
     virtual size_t listDir(const char* relPath, VfsDirEntry* out, size_t maxEntries) const = 0;
+    // Streams untruncated UTF-8 entry names to `visitor`. Real filesystems override this so
+    // long filenames (> 63 B UTF-8) are preserved without inflating VfsDirEntry.
+    virtual size_t listDirStream(const char* relPath, DirEntryVisitor visitor, void* user,
+                                 size_t maxEntries) const {
+        (void)relPath;
+        (void)visitor;
+        (void)user;
+        (void)maxEntries;
+        return 0u;
+    }
     virtual StorageStats storageStats() const = 0;
 };
 

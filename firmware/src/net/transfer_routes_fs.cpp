@@ -34,8 +34,9 @@ void TransferServer::handleFsList() {
         }
     }
     vfs::FileBrowser browser(*rt_.vfs(), rt_.sdStorage());
-    const size_t count = browser.list(path, ws->fileEntries, runtime::TransferWorkspace::kMaxFileEntries,
-                                      nullptr, rt_.config().showSystemFilesEnabled);
+    auto listView = ws->fileEntries.view();
+    const size_t count = browser.list(path, listView, nullptr, rt_.config().showSystemFilesEnabled);
+    ws->fileEntries.syncFrom(listView);
     JsonWriter w;
     beginJson(200, w);
     w.objectStart();
@@ -44,10 +45,10 @@ void TransferServer::handleFsList() {
     w.key(PGM_C(api::kModelFsListResponseEntries));
     w.arrayStart();
     for (size_t i = 0; i < count; ++i) {
-        const core::VfsDirEntry& entry = ws->fileEntries[i];
+        const core::DirListItem& entry = ws->fileEntries.items[i];
         w.objectStart();
         w.key(PGM_C(api::kModelFsEntryName));
-        w.str(entry.name);
+        w.str(ws->fileEntries.nameAt(i));
         w.key(PGM_C(api::kModelFsEntrySize));
         w.u32(entry.size);
         w.key(PGM_C(api::kModelFsEntryIsDir));

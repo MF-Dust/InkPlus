@@ -30,17 +30,19 @@ struct ReaderWorkspace {
 
 struct FilesWorkspace {
     static constexpr size_t kMaxEntries = 48;
-    core::VfsDirEntry entries[kMaxEntries]{};
+    static constexpr size_t kNamePoolBytes = 3840;
+    core::DirEntryList<kMaxEntries, kNamePoolBytes> entries{};
     size_t count = 0;
-    char currentDir[160]{};
+    char currentDir[vfs::MountTable::kMaxPathLen]{};
     core::StorageStats internalStats{};
 };
 
 struct TransferWorkspace {
     static constexpr size_t kIoBufBytes = 2048;
     static constexpr size_t kMaxFileEntries = 48;
+    static constexpr size_t kNamePoolBytes = 3840;
     uint8_t ioBuf[kIoBufBytes]{};
-    core::VfsDirEntry fileEntries[kMaxFileEntries]{};
+    core::DirEntryList<kMaxFileEntries, kNamePoolBytes> fileEntries{};
     reader::BookState bookState{};
     reader::BookIdentity bookIdentity{};
     vfs::VfsReadStream bookStream{};

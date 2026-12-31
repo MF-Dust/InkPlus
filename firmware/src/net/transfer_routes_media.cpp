@@ -14,12 +14,8 @@ bool TransferServer::appendFonts(const char* dir, runtime::TransferWorkspace& ws
     for (size_t i = 0; i < n && count < runtime::TransferWorkspace::kMaxFileEntries; ++i) {
         if (entries[i].isDir || !vfs::hasExtensionIgnoreCase(entries[i].name, ".rfnt")) continue;
         if (!vfs::joinPath(dir, entries[i].name, path, vfs::MountTable::kMaxPathLen)) continue;
-        const size_t pathLen = std::strlen(path);
-        if (pathLen >= sizeof(ws.fileEntries[count].name)) continue;
-        std::memcpy(ws.fileEntries[count].name, path, pathLen + 1u);
-        ws.fileEntries[count].size = entries[i].size;
-        ws.fileEntries[count].isDir = false;
-        ++count;
+        if (!ws.fileEntries.append(path, entries[i].size, false, false)) break;
+        count = ws.fileEntries.count;
     }
     return true;
 }
@@ -32,6 +28,7 @@ void TransferServer::handleFontsList() {
         return;
     }
     size_t count = 0u;
+    ws->fileEntries.clear();
     appendFonts(vfs::kSystemFontsDir, *ws, count);
     appendFonts(vfs::kFontsDir, *ws, count);
     if (const core::ISdStorage* sd = rt_.sdStorage()) {
@@ -55,17 +52,18 @@ void TransferServer::handleFontsList() {
     w.key(PGM_C(api::kModelFontsListResponseEntries));
     w.arrayStart();
     for (size_t i = 0; i < count; ++i) {
-        const auto& entry = ws->fileEntries[i];
+        const auto& entry = ws->fileEntries.items[i];
+        const char* entryPath = ws->fileEntries.nameAt(i);
         w.objectStart();
         w.key(PGM_C(api::kModelFontEntryPath));
-        w.str(entry.name);
+        w.str(entryPath);
         w.key(PGM_C(api::kModelFontEntrySize));
         w.u32(entry.size);
-        const bool system = vfs::pathHasPrefix(entry.name, vfs::kSystemFontsDir);
+        const bool system = vfs::pathHasPrefix(entryPath, vfs::kSystemFontsDir);
         w.key(PGM_C(api::kModelFontEntrySystem));
         w.boolean(system);
         w.key(PGM_C(api::kModelFontEntryValid));
-        w.boolean(services::ResourcePackageValidator::validateRfntFile(*rt_.vfs(), entry.name).ok());
+        w.boolean(services::ResourcePackageValidator::validateRfntFile(*rt_.vfs(), entryPath).ok());
         w.objectEnd();
     }
     w.arrayEnd();

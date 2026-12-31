@@ -52,11 +52,10 @@ int strCaseCmpPgm(const char* ram, const char* pgm) {
     return -static_cast<int>(INKSLIP_PGM_READ_U8(pgm));
 }
 
-bool isHiddenSystemEntry(const core::VfsDirEntry& entry) {
-    if (entry.isHidden) return true;
-    const char* name = entry.name;
+bool isHiddenSystemEntry(const char* name, bool isDir, bool isHidden) {
+    if (isHidden) return true;
     if (!name || name[0] == '\0' || name[0] == '.') return true;
-    if (entry.isDir) {
+    if (isDir) {
         if (strCaseCmpPgm(name, INKSLIP_PSTR("System Volume Information")) == 0 ||
             strCaseCmpPgm(name, INKSLIP_PSTR("$RECYCLE.BIN")) == 0 ||
             strCaseCmpPgm(name, INKSLIP_PSTR("RECYCLER")) == 0 ||
@@ -75,6 +74,10 @@ bool isHiddenSystemEntry(const core::VfsDirEntry& entry) {
            strCaseCmpPgm(name, INKSLIP_PSTR("pagefile.sys")) == 0 ||
            strCaseCmpPgm(name, INKSLIP_PSTR("hiberfil.sys")) == 0 ||
            strCaseCmpPgm(name, INKSLIP_PSTR("swapfile.sys")) == 0;
+}
+
+bool isHiddenSystemEntry(const core::VfsDirEntry& entry) {
+    return isHiddenSystemEntry(entry.name, entry.isDir, entry.isHidden);
 }
 
 }  // namespace
@@ -190,6 +193,114 @@ size_t FileBrowser::list(const char* vfsPath, core::VfsDirEntry* out, size_t max
     }
     sortEntries(out, kept);
     return kept;
+}
+
+void FileBrowser::appendMountedSdRoots(core::DirEntryListView& out) const {
+    struct SdRoot {
+        char path[32]{};
+        uint32_t lba = 0u;
+        uint8_t number = 0u;
+    };
+    SdRoot roots[kMaxSdPartitions]{};
+    size_t n = 0u;
+    if (sd_) {
+        const uint8_t total = sd_->partitionCount();
+        for (uint8_t i = 0u; i < total && n < kMaxSdPartitions; ++i) {
+            core::PartitionInfo info{};
+            if (!sd_->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
+            roots[n].number = info.number;
+            roots[n].lba = info.startLba;
+            std::snprintf(roots[n].path, sizeof(roots[n].path), "%s", info.path);
+            ++n;
+        }
+    } else {
+        const size_t mounts = vfs_.mountCount();
+        for (size_t i = 0u; i < mounts && n < kMaxSdPartitions; ++i) {
+            const char* prefix = vfs_.mountPrefixAt(i);
+            uint8_t num = 0u;
+            if (prefix && isSdPartitionRoot(prefix) && parseSdPartitionPath(prefix, &num)) {
+                std::snprintf(roots[n].path, sizeof(roots[n].path), "%s", prefix);
+                roots[n].number = num;
+                roots[n].lba = num;
+                ++n;
+            }
+        }
+    }
+    for (size_t i = 1u; i < n; ++i) {
+        SdRoot key = roots[i];
+        size_t j = i;
+        while (j > 0u && (key.lba < roots[j - 1u].lba ||
+                          (key.lba == roots[j - 1u].lba && key.number < roots[j - 1u].number))) {
+            roots[j] = roots[j - 1u];
+            --j;
+        }
+        roots[j] = key;
+    }
+    for (size_t i = 0u; i < n; ++i) {
+        if (!vfs_.isMounted(roots[i].path)) continue;
+        if (!out.append(roots[i].path + 1, 0u, true, false)) break;
+    }
+}
+
+void FileBrowser::sortEntries(core::DirEntryListView& list) {
+    for (size_t i = 1u; i < list.count; ++i) {
+        const core::DirListItem key = list.items[i];
+        const char* keyName = list.pool + key.nameOff;
+        size_t j = i;
+        while (j > 0u) {
+            const core::DirListItem& prev = list.items[j - 1u];
+            const bool keyLess = (key.isDir != prev.isDir)
+                                     ? key.isDir
+                                     : (strCaseCmp(keyName, list.pool + prev.nameOff) < 0);
+            if (!keyLess) break;
+            list.items[j] = prev;
+            --j;
+        }
+        list.items[j] = key;
+    }
+}
+
+size_t FileBrowser::list(const char* vfsPath, core::DirEntryListView& out,
+                         const char* extFilter, bool showSystemFiles) const {
+    out.clear();
+    if (!out.items || !out.pool || out.maxItems == 0u || out.poolCap == 0u) return 0u;
+    char norm[MountTable::kMaxPathLen];
+    if (!normalizePath(vfsPath, norm, sizeof(norm))) return 0u;
+
+    if (std::strcmp(norm, "/") == 0) {
+        (void)out.append("books", 0u, true, false);
+        (void)out.append("fonts", 0u, true, false);
+        appendMountedSdRoots(out);
+        return out.count;
+    }
+
+    if (!isUserVisiblePath(norm)) return 0u;
+
+    struct Collector {
+        core::DirEntryListView* out;
+        const char* extFilter;
+        bool showSystemFiles;
+    } ctx{&out, extFilter, showSystemFiles};
+
+    auto visitor = [](void* user, const char* name, uint32_t size,
+                      bool isDir, bool isHidden) -> bool {
+        auto* c = static_cast<Collector*>(user);
+        if (!name || name[0] == '\0' || std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) {
+            return true;
+        }
+        if (!c->showSystemFiles && isHiddenSystemEntry(name, isDir, isHidden)) {
+            return true;
+        }
+        if (!isDir && c->extFilter && c->extFilter[0] != '\0') {
+            if (!hasExtensionIgnoreCase(name, c->extFilter)) return true;
+        }
+        (void)c->out->append(name, size, isDir, isHidden);
+        return c->out->count < c->out->maxItems;
+    };
+
+    (void)vfs_.listDirStream(norm, visitor, &ctx, out.maxItems * 4u);
+    sortEntries(out);
+    return out.count;
 }
 
 bool FileBrowser::mkdir(const char* vfsPath) {

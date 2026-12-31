@@ -11,7 +11,7 @@ namespace vfs {
 class MountTable {
 public:
     static constexpr size_t kMaxMounts = 5;  // internal root + up to 4 SD partitions
-    static constexpr size_t kMaxPathLen = 160;
+    static constexpr size_t kMaxPathLen = 240;
 
     bool mount(const char* prefix, core::IVfsBackend* backend, bool forceReadOnly = false);
     bool unmount(const char* prefix);
@@ -30,6 +30,8 @@ public:
     bool remove(const char* vfsPath);
     bool rename(const char* oldVfsPath, const char* newVfsPath);
     size_t listDir(const char* vfsPath, core::VfsDirEntry* out, size_t maxEntries) const;
+    size_t listDirStream(const char* vfsPath, core::DirEntryVisitor visitor, void* user,
+                         size_t maxEntries) const;
     core::StorageStats storageStats(const char* prefix) const;
 
     // Remove all files inside a directory (non-recursive or 1-level cache clear).
