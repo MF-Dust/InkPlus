@@ -705,6 +705,138 @@ void test_draw_text_ellipsis_keep_ext() {
     assertFallsBack("long_file.txt", static_cast<uint16_t>(font.measureText("...txt") + 1u));
 }
 
+void test_stream_rfnt_lookup_reads_and_no_double_search_on_missing() {
+    class CountingStream final : public core::IReadStream {
+    public:
+        CountingStream(const uint8_t* data, uint32_t size) : data_(data), size_(size) {}
+        uint32_t size() const override { return size_; }
+        size_t readAt(uint32_t offset, uint8_t* dst, size_t len) const override {
+            ++reads;
+            if (!dst || offset >= size_) return 0u;
+            const size_t avail = static_cast<size_t>(size_ - offset);
+            const size_t take = (len < avail) ? len : avail;
+            std::memcpy(dst, data_ + offset, take);
+            return take;
+        }
+        mutable uint32_t reads = 0u;
+    private:
+        const uint8_t* data_;
+        uint32_t size_;
+    };
+
+    // 95 ASCII + 4096 CJK (every 5th codepoint in U+4E00..U+9FFF) + 4 full-width = 4195 glyphs
+    constexpr uint32_t kAsciiCount = 95u;
+    constexpr uint32_t kCjkCount = 4096u;
+    constexpr uint32_t kTailCount = 4u;
+    constexpr uint32_t kGlyphCount = kAsciiCount + kCjkCount + kTailCount;
+    constexpr uint32_t kBaseOff = sizeof(gfx::RfntHeader) + kGlyphCount * sizeof(gfx::RfntGlyphEntry);
+    static uint8_t buf[kBaseOff + 2u]{};
+    std::memset(buf, 0, sizeof(buf));
+    buf[kBaseOff] = 0xAAu;
+    buf[kBaseOff + 1u] = 0x55u;
+
+    gfx::RfntHeader hdr{};
+    std::memcpy(hdr.magic, "RFNT", 4);
+    hdr.version = 1u;
+    hdr.pixelSize = 16u;
+    hdr.lineHeight = 18u;
+    hdr.ascent = 14u;
+    hdr.glyphCount = kGlyphCount;
+    std::memcpy(buf, &hdr, sizeof(hdr));
+
+    auto writeEntry = [&](uint32_t i, uint32_t cp, uint8_t adv) {
+        gfx::RfntGlyphEntry e{cp, kBaseOff, 8u, 2u, adv, 0};
+        std::memcpy(buf + sizeof(hdr) + i * sizeof(e), &e, sizeof(e));
+    };
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < kAsciiCount; ++i) writeEntry(n++, 0x20u + i, 8u);
+    for (uint32_t i = 0u; i < kCjkCount; ++i) writeEntry(n++, 0x4E00u + i * 5u, 16u);
+    writeEntry(n++, 0xFF01u, 16u);
+    writeEntry(n++, 0xFF0Cu, 16u);
+    writeEntry(n++, 0xFF1Au, 16u);
+    writeEntry(n++, 0xFF1Fu, 16u);
+
+    CountingStream stream(buf, sizeof(buf));
+    gfx::StreamRfntFont font;
+    TEST_ASSERT_TRUE(font.open(&stream));
+
+    // CJK lookup: interpolated probe + local gallop + batch tail + 1 bitmap read (vs 14+ binary probes)
+    uint8_t scratch[72]{};
+    gfx::GlyphMetrics gm{};
+    stream.reads = 0u;
+    const uint32_t targetCjk = 0x4E00u + 2000u * 5u;
+    TEST_ASSERT_TRUE(font.loadGlyph(targetCjk, gm, scratch, sizeof(scratch)));
+    TEST_ASSERT_EQUAL_UINT8(16u, gm.advanceX);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(8u, stream.reads);
+
+    // Upper-range full-width punctuation (past U+9FFF) uses cjkHiIdx_ bracket
+    stream.reads = 0u;
+    TEST_ASSERT_TRUE(font.loadGlyph(0xFF0Cu, gm, scratch, sizeof(scratch)));
+    TEST_ASSERT_EQUAL_UINT8(16u, gm.advanceX);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(3u, stream.reads);
+
+    // Absent non-CJK glyph in measureCodepoint must not run a duplicate loadGlyph() search
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer renderer(&font, &emergency);
+    stream.reads = 0u;
+    uint8_t adv = 0u;
+    TEST_ASSERT_FALSE(font.measureAdvance(0x2605u, adv));
+    const uint32_t singleSearchReads = stream.reads;
+    stream.reads = 0u;
+    (void)renderer.measureCodepoint(0x2605u);
+    TEST_ASSERT_EQUAL_UINT32(singleSearchReads, stream.reads);
+}
+
+void test_font_renderer_fffd_draws_hollow_box_not_font_glyph() {
+    // Build a font whose U+FFFD glyph is a solid 12x11 black square (like Fusion Pixel black-box ?).
+    constexpr uint32_t kBaseOff = sizeof(gfx::RfntHeader) + sizeof(gfx::RfntGlyphEntry);
+    uint8_t buf[kBaseOff + 22u]{};
+    gfx::RfntHeader hdr{};
+    std::memcpy(hdr.magic, "RFNT", 4);
+    hdr.version = 1u;
+    hdr.pixelSize = 12u;
+    hdr.lineHeight = 14u;
+    hdr.ascent = 10u;
+    hdr.glyphCount = 1u;
+    std::memcpy(buf, &hdr, sizeof(hdr));
+
+    gfx::RfntGlyphEntry e{0xFFFDu, kBaseOff, 12u, 11u, 12u, 1};
+    std::memcpy(buf + sizeof(hdr), &e, sizeof(e));
+    std::memset(buf + kBaseOff, 0xFF, 22u);
+
+    MemoryReadStream stream(buf, sizeof(buf));
+    gfx::StreamRfntFont font;
+    TEST_ASSERT_TRUE(font.open(&stream));
+
+    gfx::FontRenderer renderer(&font, nullptr);
+    static gfx::StaticFramebuffer<64, 32> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    canvas.clear(true);
+
+    const uint16_t w = renderer.drawText(canvas, 4, 4, "\xEF\xBF\xBD", true);
+    TEST_ASSERT_EQUAL_UINT16(12u, w);
+    // Border of hollow missing box at (5, 5) is black ink (true)
+    TEST_ASSERT_TRUE(canvas.getPixel(5, 5));
+    // Interior center at (9, 9) must remain white paper (false), not filled black
+    TEST_ASSERT_FALSE(canvas.getPixel(9, 9));
+}
+
+void test_copy_utf8_truncated_preserves_multibyte_boundaries() {
+    const char* src = "\xE9\x9C\x9E\xE9\xB9\x9C\xE6\x96\x87\xE6\xA5\xB7\xE7\xAD\x89\xE5\xAE\xBD" "16.rfnt";
+    char dst[32]{};
+    for (size_t cap = 1u; cap <= 28u; ++cap) {
+        const size_t n = gfx::copyUtf8Truncated(dst, cap, src);
+        TEST_ASSERT_LESS_THAN_UINT(cap, n);
+        TEST_ASSERT_EQUAL_CHAR('\0', dst[n]);
+        TEST_ASSERT_TRUE(gfx::isValidUtf8(dst, n));
+    }
+    const char* emoji = "A\xF0\x9F\x98\x80Z";
+    TEST_ASSERT_EQUAL_UINT(1u, gfx::copyUtf8Truncated(dst, 5u, emoji));
+    TEST_ASSERT_EQUAL_STRING("A", dst);
+    TEST_ASSERT_EQUAL_UINT(5u, gfx::copyUtf8Truncated(dst, 6u, emoji));
+    TEST_ASSERT_TRUE(gfx::isValidUtf8(dst, 5u));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_canvas_dual_viewports_and_clipping);
@@ -720,6 +852,9 @@ int main() {
     RUN_TEST(test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph);
     RUN_TEST(test_scaled_clock_glyphs_use_the_same_grid_under_clipping);
     RUN_TEST(test_scaled_temperatures_keep_sign_and_decimal_under_clipping);
+    RUN_TEST(test_stream_rfnt_lookup_reads_and_no_double_search_on_missing);
+    RUN_TEST(test_font_renderer_fffd_draws_hollow_box_not_font_glyph);
+    RUN_TEST(test_copy_utf8_truncated_preserves_multibyte_boundaries);
     RUN_TEST(test_lucide_icons_and_qr_and_utf8);
     RUN_TEST(test_draw_text_ellipsis_keep_ext);
     return UNITY_END();

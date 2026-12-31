@@ -3,6 +3,7 @@
 #include "boards/board_select.h"
 #include "fhs_paths.h"
 #include "progmem.h"
+#include "utf8.h"
 
 #if INKSLIP_TARGET_EMBEDDED
 #include <LittleFS.h>
@@ -137,7 +138,7 @@ size_t VfsLittleFs::listDir(const char* relPath, core::VfsDirEntry* out, size_t 
         out[count] = {};
         const String nm = d.fileName();
         const char* base = vfs::baseName(nm.c_str());
-        std::snprintf(out[count].name, sizeof(out[count].name), "%s", base);
+        gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
         out[count].isDir = d.isDirectory();
         out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(d.fileSize());
         ++count;
@@ -149,7 +150,7 @@ size_t VfsLittleFs::listDir(const char* relPath, core::VfsDirEntry* out, size_t 
     while (ent && count < maxEntries) {
         out[count] = {};
         const char* base = vfs::baseName(ent.name());
-        std::snprintf(out[count].name, sizeof(out[count].name), "%s", base);
+        gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
         out[count].isDir = ent.isDirectory();
         out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(ent.size());
         ++count;

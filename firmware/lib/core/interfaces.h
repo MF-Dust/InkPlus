@@ -81,7 +81,7 @@ struct PartitionInfo {
     uint32_t startLba = 0;
     uint32_t sectorCount = 0;
     char path[32]{};
-    char label[16]{};
+    char label[20]{};
     uint64_t totalBytes = 0;
     uint64_t freeBytes = 0;
     bool readOnly = true;
@@ -141,7 +141,7 @@ public:
 class IClock {
 public:
     virtual ~IClock() = default;
-    virtual uint32_t nowUtcSeconds() const = 0;
+    virtual uint64_t nowUtcSeconds() const = 0;
     virtual uint32_t uptimeMs() const = 0;
     virtual bool isTimeValid() const = 0;
     virtual bool isRtcBacked() const = 0;

@@ -8,6 +8,7 @@
 #include "net/network_transport.h"
 #include "net/time_sync.h"
 
+#include "api_codecs.h"
 #include "app_runtime.h"
 #include "fhs_paths.h"
 #include "net/transfer_server.h"
@@ -106,7 +107,6 @@ void releaseSession() {
         gSync.ownsWifi = false;
     }
 }
-
 void finishFailure(runtime::AppRuntime& rt, services::WeatherSyncError err, uint32_t nowMs) {
     const bool manual = gSync.session ? gSync.session->manual : gSync.manualPending;
     releaseSession();
@@ -129,7 +129,7 @@ void finishSuccess(runtime::AppRuntime& rt, uint32_t nowMs) {
         return;
     }
     const bool manual = gSync.session->manual;
-    const uint32_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0u;
+    const uint64_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0ULL;
     if (!services::finalizeSyncedWeather(gSync.session->staged, utcSec)) {
         finishFailure(rt, services::WeatherSyncError::kParseFailed, nowMs);
         return;
@@ -242,7 +242,7 @@ bool parseCompletedStep(runtime::AppRuntime& rt, uint32_t nowMs) {
         ok = (s->step == 0u) ? services::parseAmapLive(s->body, s->staged)
                              : services::parseAmapForecast(s->body, s->staged);
     } else if (provider == services::WeatherProvider::kCustomHttp) {
-        const uint32_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0u;
+        const uint64_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0ULL;
         ok = services::parseCustomHttpWeather(s->body, utcSec, s->staged);
     }
     if (!ok) {

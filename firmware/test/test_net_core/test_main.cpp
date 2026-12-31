@@ -558,7 +558,7 @@ void test_weather_json_parse_valid_and_invalid() {
     TEST_ASSERT_EQUAL_INT16(180, snap.minTenths);
     TEST_ASSERT_EQUAL_INT16(265, snap.maxTenths);
     TEST_ASSERT_EQUAL_UINT8(60u, snap.humidityPct);
-    TEST_ASSERT_EQUAL_UINT32(1700000000u, snap.updatedUtcSec);
+    TEST_ASSERT_TRUE(snap.updatedUtcSec == 1700000000ULL);
     TEST_ASSERT_EQUAL_UINT8(2u, snap.forecastCount);
     TEST_ASSERT_EQUAL_INT8(-2, snap.days[1].lowC);
     TEST_ASSERT_EQUAL_INT8(5, snap.days[1].highC);
@@ -571,13 +571,17 @@ void test_weather_json_parse_valid_and_invalid() {
     TEST_ASSERT_FALSE(parseWeatherJson(
         "{\"condCode\":1,\"tempTenths\":200,\"days\":[{\"lowC\":1,\"highC\":2,\"popPct\":101}]}",
         100u, snap));
-    // Version v2 snapshots are rejected so stale persistent binaries drop cleanly (ADR-0030).
+    // Version v3 snapshots (2020-epoch u32) are rejected so stale persistent binaries drop cleanly.
     WeatherSnapshot legacy = WeatherSnapshot::empty();
     legacy.condCode = 1;
     legacy.tempTenths = 200;
-    legacy.version = 2;
+    legacy.version = 3;
     legacy.checksum = WeatherStore::computeChecksum(legacy);
     TEST_ASSERT_FALSE(WeatherStore::validate(legacy));
+
+    // Out-of-range updatedUtcSec (pre-2020 non-zero or post-2099 / overflow) is rejected.
+    TEST_ASSERT_FALSE(parseWeatherJson("{\"condCode\":1,\"tempTenths\":200,\"updatedUtcSec\":12345}", 0u, snap));
+    TEST_ASSERT_FALSE(parseWeatherJson("{\"condCode\":1,\"tempTenths\":200,\"updatedUtcSec\":4102444800}", 0u, snap));
 
     // Missing condition and condCode -> hasData() is false -> rejected
     TEST_ASSERT_FALSE(parseWeatherJson("{\"tempTenths\":200}", 100u, snap));
@@ -594,23 +598,41 @@ void test_weather_json_parse_valid_and_invalid() {
 }
 
 void test_system_time_unix_epoch_and_calendar_limits() {
-    uint32_t seconds = 123;
+    uint64_t seconds = 123ULL;
     TEST_ASSERT_FALSE(runtimeUtcSeconds(-1, seconds));
     TEST_ASSERT_FALSE(runtimeUtcSeconds(1577836800LL + (1LL << 32), seconds));
-    TEST_ASSERT_EQUAL_UINT32(123, seconds);
+    TEST_ASSERT_TRUE(seconds == 123ULL);
     TEST_ASSERT_TRUE(parseSystemTimeJson(R"({"utcSeconds":1577836800})", seconds));
-    TEST_ASSERT_EQUAL_UINT32(0, seconds);
+    TEST_ASSERT_TRUE(seconds == 1577836800ULL);
     TEST_ASSERT_TRUE(parseSystemTimeJson(R"({"utcSeconds":1709164800})", seconds));
     const auto leapDay = telemetry::DateTime::fromSeconds(seconds);
     TEST_ASSERT_EQUAL_UINT16(2024, leapDay.year);
     TEST_ASSERT_EQUAL_UINT8(2, leapDay.month);
     TEST_ASSERT_EQUAL_UINT8(29, leapDay.day);
-    TEST_ASSERT_EQUAL_UINT32(1709164800u, systemUnixSeconds(leapDay.seconds()));
+    TEST_ASSERT_TRUE(leapDay.seconds() == 1709164800ULL);
+    // Beyond signed 32-bit Y2038 limit (2040-01-01 00:00:00 UTC) and up to 2099-12-31 23:59:59 UTC.
+    TEST_ASSERT_TRUE(parseSystemTimeJson(R"({"utcSeconds":2208988800})", seconds));
+    const auto y2040 = telemetry::DateTime::fromSeconds(seconds);
+    TEST_ASSERT_EQUAL_UINT16(2040, y2040.year);
+    TEST_ASSERT_EQUAL_UINT8(1, y2040.month);
+    TEST_ASSERT_EQUAL_UINT8(1, y2040.day);
     TEST_ASSERT_TRUE(parseSystemTimeJson(R"({"utcSeconds":4102444799})", seconds));
+    TEST_ASSERT_TRUE(seconds == 4102444799ULL);
+    const auto y2099 = telemetry::DateTime::fromSeconds(seconds);
+    TEST_ASSERT_EQUAL_UINT16(2099, y2099.year);
+    TEST_ASSERT_EQUAL_UINT8(12, y2099.month);
+    TEST_ASSERT_EQUAL_UINT8(31, y2099.day);
+    TEST_ASSERT_EQUAL_UINT8(23, y2099.hour);
+    TEST_ASSERT_EQUAL_UINT8(59, y2099.minute);
+    TEST_ASSERT_EQUAL_UINT8(59, y2099.second);
     TEST_ASSERT_FALSE(parseSystemTimeJson(R"({"utcSeconds":4102444800})", seconds));
     TEST_ASSERT_FALSE(parseSystemTimeJson(R"({"utcSeconds":1577836799})", seconds));
     TEST_ASSERT_FALSE(parseSystemTimeJson(R"({"utcSeconds":-1600000000})", seconds));
     TEST_ASSERT_FALSE(parseSystemTimeJson(R"({"utcSeconds":4294967296})", seconds));
+    TEST_ASSERT_FALSE(parseSystemTimeJson(R"({"utcSeconds":18446744073709551615})", seconds));
+    TEST_ASSERT_FALSE(parseSystemTimeJson(R"({"utcSeconds":18446744073709551616})", seconds));
+    TEST_ASSERT_FALSE(telemetry::DateTime::fromSeconds(0ULL).valid());
+    TEST_ASSERT_FALSE(telemetry::DateTime::fromSeconds(UINT64_MAX).valid());
 }
 
 int main() {

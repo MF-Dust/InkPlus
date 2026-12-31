@@ -5,9 +5,8 @@ namespace net {
 void TransferServer::handleSystemInfo() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
     const runtime::AppState& st = rt_.state();
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelSystemInfoApiVersion));
     w.u32(api::kApiVersion);
@@ -34,7 +33,7 @@ void TransferServer::handleSystemInfo() {
     w.key(PGM_C(api::kModelSystemInfoTimeValid));
     w.boolean(st.timeValid);
     w.key(PGM_C(api::kModelSystemInfoUtcSeconds));
-    w.u32(st.timeValid ? services::systemUnixSeconds(st.utcSeconds) : 0u);
+    w.u64(st.timeValid ? st.utcSeconds : 0ULL);
     w.key(PGM_C(api::kModelSystemInfoBatteryValid));
     w.boolean(st.batteryValid);
     w.key(PGM_C(api::kModelSystemInfoBatteryPct));
@@ -90,7 +89,7 @@ void TransferServer::handleSystemInfo() {
 void TransferServer::handleSystemTime() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
     String body = server_.arg(String(F("plain")));
-    uint32_t parsed;
+    uint64_t parsed = 0u;
     if (body.length() > 64u || !services::parseSystemTimeJson(body.c_str(), parsed)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
@@ -180,9 +179,8 @@ void TransferServer::handleCacheClear() {
 
 void TransferServer::handleConfigGet() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     if (!services::writePublicConfigJson(rt_.config(), w)) {
         endJson(w);
         return;
@@ -263,9 +261,8 @@ void TransferServer::handleWifiScan() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
     WifiManager::ScanNetwork networks[WifiManager::kMaxScanNetworks]{};
     const size_t count = wifi_.scan(networks, WifiManager::kMaxScanNetworks);
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelWifiScanResponseNetworks));
     w.arrayStart();
@@ -288,9 +285,8 @@ void TransferServer::handleWifiScan() {
 
 void TransferServer::handleWifiNetworks() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelWifiSavedNetworksResponseMaxNetworks));
     w.u32(0);  // Storage-limited, no fixed network count.

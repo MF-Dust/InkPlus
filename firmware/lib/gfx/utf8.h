@@ -20,6 +20,10 @@ Utf8Result decodeUtf8(const char* data, size_t len);
 // Strict validation of a complete buffer, including any partial final character.
 bool isValidUtf8(const char* data, size_t len);
 
+// Copy UTF-8 text into [dst, dst + cap) without splitting a multi-byte character.
+// Always NUL-terminates when cap > 0 and returns the number of bytes written (excluding NUL).
+size_t copyUtf8Truncated(char* dst, size_t cap, const char* src);
+
 inline bool isAsciiWordChar(uint32_t cp) {
     return (cp >= '0' && cp <= '9') ||
            (cp >= 'A' && cp <= 'Z') ||

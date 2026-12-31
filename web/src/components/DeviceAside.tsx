@@ -1,5 +1,5 @@
 import type { SystemActionName } from '../api';
-import type { SystemInfo } from '../generated/schema';
+import type { SystemInfo, TimeRegion } from '../generated/schema';
 import type { Messages } from '../i18n';
 import { formatBytes, formatUtcTime } from '../utils/format';
 import { Clock3, Eraser, LogOut, Moon, Power, RefreshCw, Trash2, ICON_SIZE } from './Icons';
@@ -9,6 +9,7 @@ export interface DeviceAsideProps {
   t: Messages;
   system: SystemInfo | null;
   utcOffsetMinutes: number;
+  timeRegion: TimeRegion;
   online: boolean;
   busy: boolean;
   onRefresh: () => void;
@@ -35,6 +36,7 @@ export function DeviceAsideContent({
   t,
   system,
   utcOffsetMinutes,
+  timeRegion,
   online,
   busy,
   onRefresh,
@@ -86,7 +88,7 @@ export function DeviceAsideContent({
             <span class="status-label">{t.overview.clock}</span>
             <span class="status-value">
               {system?.timeValid
-                ? formatUtcTime(system.utcSeconds, utcOffsetMinutes)
+                ? formatUtcTime(system.utcSeconds, utcOffsetMinutes, timeRegion)
                 : '--:--'}
             </span>
           </div>

@@ -41,6 +41,7 @@ struct FilesWorkspace {
     bool saveImageWhenIdle = false;
     char currentDir[160]{};
     char partitionTitle[36]{};
+    core::StorageStats internalStats{};
     vfs::VfsReadStream previewStream;
     gfx::ImagePreview preview;
 

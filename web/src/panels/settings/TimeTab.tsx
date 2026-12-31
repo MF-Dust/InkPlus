@@ -2,13 +2,21 @@ import { Clock3, ICON_SIZE } from '../../components/Icons';
 import { Button } from '../../components/ui/Button';
 import { FieldGroup, SelectField, TextField, ToggleField } from '../../components/ui/Form';
 import type { PublicConfig } from '../../generated/schema';
-import { formatUtcOffset } from '../../utils/format';
+import { formatUtcOffset, resolveUtcOffsetMinutes } from '../../utils/format';
 import type { SettingsFormProps } from './types';
 
 export function TimeTab({ t, draft, setField, errors }: SettingsFormProps) {
+  const effectiveOffset = resolveUtcOffsetMinutes(
+    Math.floor(Date.now() / 1000),
+    draft.timeRegion,
+    draft.utcOffsetMinutes,
+  );
+  const fixedMode = draft.timeRegion === 'fixed';
+
   function applyBrowserTimezone() {
     const offset = -new Date().getTimezoneOffset();
     const clamped = Math.max(-720, Math.min(840, Math.round(offset / 15) * 15));
+    setField('timeRegion', 'fixed');
     setField('utcOffsetMinutes', clamped);
   }
 
@@ -30,7 +38,7 @@ export function TimeTab({ t, draft, setField, errors }: SettingsFormProps) {
       <div class="field">
         <label class="field-label" for="settings-tz-offset">
           <span>{t.settings.lblZone}</span>
-          <span class="tz-badge">{formatUtcOffset(draft.utcOffsetMinutes)}</span>
+          <span class="tz-badge">{formatUtcOffset(effectiveOffset)}</span>
         </label>
         <div class="input-row tz-row">
           <input
@@ -40,6 +48,7 @@ export function TimeTab({ t, draft, setField, errors }: SettingsFormProps) {
             min={-720}
             max={840}
             step={15}
+            disabled={!fixedMode}
             value={draft.utcOffsetMinutes}
             aria-invalid={errors.utcOffsetMinutes ? 'true' : undefined}
             onInput={(event) => setField('utcOffsetMinutes', Number(event.currentTarget.value))}

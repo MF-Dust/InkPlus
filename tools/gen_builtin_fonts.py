@@ -438,11 +438,15 @@ def generate_system_rfnt(
     required = set(collect_ui_chars([], locales))
     cps = set(required)
     if charset == "full":
-        # Full Fusion Pixel CJK/BMP/non-BMP Han minus precomposed Hangul syllables and C1 controls.
+        # Full Fusion Pixel CJK/BMP/non-BMP Han minus precomposed Hangul syllables, C1 controls,
+        # BOM/noncharacters, and U+FFFD (FontRenderer draws a crisp hollow '□' for U+FFFD).
         cps.update(
             cp
             for cp in fusion_codepoints(font_path)
-            if cp >= 0x20 and not (0xAC00 <= cp <= 0xD7A3) and not (0x7F <= cp <= 0x9F)
+            if cp >= 0x20
+            and not (0xAC00 <= cp <= 0xD7A3)
+            and not (0x7F <= cp <= 0x9F)
+            and cp not in (0xFEFF, 0xFFFD, 0xFFFE, 0xFFFF)
         )
     else:
         # Standard charset: GB2312 + General Standard Chinese Characters + typography + UI chars.

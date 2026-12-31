@@ -18,6 +18,8 @@ public:
     // Configures enabled/max-frequency/read-only policy and mounts/unmounts partitions in vfs.
     bool configure(vfs::MountTable& vfs, bool enabled, uint32_t maxFreqHz, bool readOnly = true);
     bool end();
+    // Closes short-lived cached read handles at the end of a render/loop iteration.
+    void finishReads();
 
     uint32_t maxReadUs() const;
     uint32_t mountHz() const;

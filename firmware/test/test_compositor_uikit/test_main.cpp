@@ -756,6 +756,70 @@ void test_listview_and_actionsheet_preserve_file_extension() {
     TEST_ASSERT_TRUE(std::memcmp(cKeep.data(), cPlain.data(), cKeep.bufferBytes()) != 0);
 }
 
+void test_listview_option_kinds_and_partial_focus_redraw() {
+    static gfx::StaticFramebuffer<296, 128> fbPartial;
+    static gfx::StaticFramebuffer<296, 128> fbFull;
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    const core::Rect vp{0, 0, 296, 128};
+    const core::Rect area{0, 18, 296, 110};
+
+    auto fetch = [](uint16_t idx) -> uikit::ListItemView {
+        switch (idx) {
+            case 0: return uikit::ListItemView::toggle("Toggle On", true, gfx::icons::kPower16);
+            case 1: return uikit::ListItemView::toggle("Toggle Off", false, gfx::icons::kPower16);
+            case 2: return uikit::ListItemView::selector("Layout", "Standard", gfx::icons::kList16);
+            case 3: return uikit::ListItemView::stepper("Sleep", "10 min", gfx::icons::kClock16);
+            case 4: return uikit::ListItemView::action("Clean", "Run", gfx::icons::kEraser16);
+            case 5: return uikit::ListItemView::statusBadge("Book", "Reading", gfx::icons::kBookOpen16);
+            case 6: return uikit::ListItemView::navigation("Submenu", "Info", gfx::icons::kFolder16);
+            default: return uikit::ListItemView::plain("Info", "4 MB", nullptr);
+        }
+    };
+
+    // 1. Toggle ON vs OFF render distinct pixels.
+    uikit::ListView list;
+    list.configure(area, 8u, 21);  // 8 items > 5 visible -> scrollbar active
+    list.setSelected(2u);          // Keep rows 0 and 1 unfocused
+    gfx::Canvas cFull = fbFull.makeCanvas();
+    cFull.clear(true);
+    list.render(cFull, font, vp, fetch);
+    const core::Rect r0 = list.rowRect(0u);
+    const core::Rect r1 = list.rowRect(1u);
+    bool toggleDiff = false;
+    for (int16_t y = 0; y < r0.h && !toggleDiff; ++y) {
+        for (int16_t x = r0.right() - 32; x < r0.right(); ++x) {
+            if (cFull.getPixel(x, static_cast<int16_t>(r0.y + y)) !=
+                cFull.getPixel(x, static_cast<int16_t>(r1.y + y))) {
+                toggleDiff = true;
+                break;
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(toggleDiff);
+
+    // 2. Focused row leaves 1px top/bottom white clearance and 4px right black padding when scrolling.
+    const core::Rect r2 = list.rowRect(2u);
+    TEST_ASSERT_FALSE(cFull.getPixel(r2.x + 10, r2.y));
+    TEST_ASSERT_TRUE(cFull.getPixel(r2.x + 10, static_cast<int16_t>(r2.y + 1)));
+    TEST_ASSERT_FALSE(cFull.getPixel(r2.x + 10, static_cast<int16_t>(r2.bottom() - 1)));
+    // Rightmost 2 columns of focused row remain solid black (controls inset by rightPad=4).
+    TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.right() - 1), static_cast<int16_t>(r2.y + 10)));
+    TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.right() - 2), static_cast<int16_t>(r2.y + 10)));
+
+    // 3. Moving focus 2 -> 3 with partial damage matches full redraw byte-for-byte.
+    gfx::Canvas cPart = fbPartial.makeCanvas();
+    std::memcpy(cPart.data(), cFull.data(), cFull.bufferBytes());
+    const auto d = list.moveFocus(1);
+    TEST_ASSERT_TRUE(d.changed);
+    TEST_ASSERT_FALSE(d.scrolled);
+    list.render(cPart, font, d.damage, fetch);
+
+    cFull.clear(true);
+    list.render(cFull, font, vp, fetch);
+    TEST_ASSERT_EQUAL_INT(0, std::memcmp(cPart.data(), cFull.data(), cFull.bufferBytes()));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_refresh_scheduler_keeps_partial_damage_and_periodic_clean);
@@ -770,6 +834,7 @@ int main() {
     RUN_TEST(test_listview_scrollbar_aligns_with_right_margin);
     RUN_TEST(test_modal_list_and_header_align_with_shared_margins);
     RUN_TEST(test_listview_and_actionsheet_preserve_file_extension);
+    RUN_TEST(test_listview_option_kinds_and_partial_focus_redraw);
     RUN_TEST(test_standard_dialogs_and_overlay_slot_budget);
     RUN_TEST(test_partial_redraw_matches_full_redraw_byte_for_byte_and_flush_recovery);
     RUN_TEST(test_async_panel_busy_completion_and_timeout_recovery);

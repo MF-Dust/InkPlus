@@ -49,7 +49,7 @@ class DriverTests(unittest.TestCase):
             "src/drivers/sensor_driver.cpp", "src/drivers/vfs_sd.cpp",
             "src/net/wifi_manager.cpp", "src/panels/panel_il3820.cpp", "lib/services/telemetry.cpp",
             "lib/input/key_state_machine.cpp", "lib/input/keymap.cpp", "lib/gfx/canvas.cpp",
-            "lib/vfs/mount_table.cpp", "lib/vfs/partition_table.cpp",
+            "lib/gfx/utf8.cpp", "lib/vfs/mount_table.cpp", "lib/vfs/partition_table.cpp",
         ]
         with tempfile.TemporaryDirectory() as out:
             exe = Path(out) / ("drivers.exe" if os.name == "nt" else "drivers")

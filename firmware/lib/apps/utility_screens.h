@@ -23,7 +23,7 @@ private:
 
     const runtime::AppState* state_ = nullptr;
     const services::Config* config_ = nullptr;
-    uint32_t lastMinute_ = 0;
+    uint32_t lastMinute_ = 0;       // Unix minutes (u32 covers 1970..10141)
     uint32_t lastCleanMinute_ = 0;
     uint16_t lastIndoorGen_ = 0;
     uint16_t lastWeatherGen_ = 0;

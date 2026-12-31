@@ -17,6 +17,7 @@
 #include <new>
 
 #include "partition_table.h"
+#include "utf8.h"
 
 namespace drivers {
 
@@ -163,6 +164,20 @@ struct VfsSd::Impl {
         uint32_t lastUse = 0u;
     };
 
+    struct CachedReadFile {
+        FatFile file{};
+        uint8_t number = 0u;
+        uint32_t fileSize = 0u;
+        uint32_t bgnLba = 0u;
+        uint32_t endLba = 0u;
+        uint32_t lastUse = 0u;
+        char path[128]{};
+        bool open = false;
+        bool contiguous = false;
+        bool valid = false;
+    };
+    static constexpr uint8_t kReadCacheSlots = 2u;
+
     class StreamWriter final : public core::IStreamWriter {
     public:
         bool open(Impl* owner, uint8_t partNumber, const char* relPath);
@@ -201,6 +216,8 @@ struct VfsSd::Impl {
     bool cardReady = false;
     bool cardLost = false;
     bool tableReady = false;
+    bool hasCardCid_ = false;
+    cid_t cardCid_{};
     uint32_t tableSig = 0u;
     mutable uint32_t maxReadUs = 0u;
     uint32_t useCounter = 0u;
@@ -212,12 +229,87 @@ struct VfsSd::Impl {
 
     core::PartitionInfo info[vfs::kMaxPartitionDescriptors]{};
     bool freeStatsValid[vfs::kMaxPartitionDescriptors]{};
+    uint16_t fsInfoSector[vfs::kMaxPartitionDescriptors]{};
+    bool fsInfoDirty[vfs::kMaxPartitionDescriptors]{};
     uint8_t infoCount = 0u;
     Backend backends[vfs::kMaxPartitionDescriptors]{};
     uint8_t sector[512]{};
     FatFile readFile_{};
     FatFile dirFile_{};
     FatFile entFile_{};
+    FatFile walkCur_{};
+    FatFile walkNext_{};
+    CachedReadFile readCache_[kReadCacheSlots]{};
+    uint32_t readCacheCounter_ = 0u;
+    uint8_t readSectorBuf_[512]{};
+    uint32_t readSectorLba_ = 0u;
+    bool readSectorValid_ = false;
+
+    void closeReadCacheSlotLocked(uint8_t idx) {
+        if (idx >= kReadCacheSlots) return;
+        if (readCache_[idx].open) {
+            readCache_[idx].file.close();
+            readCache_[idx].open = false;
+        }
+        readCache_[idx].number = 0u;
+        readCache_[idx].fileSize = 0u;
+        readCache_[idx].bgnLba = 0u;
+        readCache_[idx].endLba = 0u;
+        readCache_[idx].lastUse = 0u;
+        readCache_[idx].path[0] = '\0';
+        readCache_[idx].contiguous = false;
+        readCache_[idx].valid = false;
+    }
+
+    void closeReadCacheLocked() {
+        for (uint8_t i = 0u; i < kReadCacheSlots; ++i) closeReadCacheSlotLocked(i);
+        readSectorValid_ = false;
+    }
+
+    void closeReadHandlesKeepContiguousLocked() {
+        for (uint8_t i = 0u; i < kReadCacheSlots; ++i) {
+            if (readCache_[i].open) {
+                readCache_[i].file.close();
+                readCache_[i].open = false;
+            }
+            if (!readCache_[i].contiguous) {
+                closeReadCacheSlotLocked(i);
+            }
+        }
+    }
+
+    void closeReadCacheForPartitionLocked(uint8_t number) {
+        for (uint8_t i = 0u; i < kReadCacheSlots; ++i) {
+            if (readCache_[i].valid && readCache_[i].number == number) {
+                closeReadCacheSlotLocked(i);
+            }
+        }
+        readSectorValid_ = false;
+    }
+
+    bool readContiguousLocked(uint32_t bgnLba, uint32_t endLba, uint32_t offset,
+                              uint8_t* dst, size_t len) {
+        size_t done = 0u;
+        while (done < len) {
+            const uint32_t cur = offset + static_cast<uint32_t>(done);
+            const uint32_t lba = bgnLba + (cur >> 9u);
+            if (lba > endLba) return false;
+            if (!readSectorValid_ || readSectorLba_ != lba) {
+                if (!card_.readSector(lba, readSectorBuf_)) {
+                    readSectorValid_ = false;
+                    return false;
+                }
+                readSectorLba_ = lba;
+                readSectorValid_ = true;
+            }
+            const size_t secOff = static_cast<size_t>(cur & 511u);
+            size_t chunk = 512u - secOff;
+            if (chunk > len - done) chunk = len - done;
+            std::memcpy(dst + done, readSectorBuf_ + secOff, chunk);
+            done += chunk;
+        }
+        return true;
+    }
 
     int findInfoByNumber(uint8_t number) const {
         for (uint8_t i = 0u; i < infoCount; ++i) {
@@ -229,14 +321,19 @@ struct VfsSd::Impl {
     bool probeCardAliveLocked() {
         if (!cardReady) return false;
         if (probeSdCmd13(board::kPinSdCs)) return true;
+        closeReadCacheLocked();
         cardLost = true;
         cardReady = false;
         tableReady = false;
+        hasCardCid_ = false;
         return false;
     }
 
     void unmountSlotLocked(uint8_t idx) {
         if (idx >= kVolumeCacheSlots) return;
+        if (slots[idx].number != 0u) {
+            closeReadCacheForPartitionLocked(slots[idx].number);
+        }
         if (slots[idx].vol) {
             delete slots[idx].vol;
             slots[idx].vol = nullptr;
@@ -261,17 +358,21 @@ struct VfsSd::Impl {
     }
 
     void clearAllLocked() {
+        closeReadCacheLocked();
         unmountVolumesLocked();
         unmountVfsMountsLocked();
         for (uint8_t i = 0u; i < vfs::kMaxPartitionDescriptors; ++i) {
             info[i] = {};
             freeStatsValid[i] = false;
+            fsInfoSector[i] = 0u;
+            fsInfoDirty[i] = false;
             backends[i].owner = this;
             backends[i].number = 0u;
         }
         infoCount = 0u;
         tableSig = 0u;
         tableReady = false;
+        hasCardCid_ = false;
     }
 
     bool initCardLocked() {
@@ -345,11 +446,23 @@ struct VfsSd::Impl {
     }
 
     // freeClusterCount() scans the entire FAT table on SdFat without
-    // MAINTAIN_FREE_CLUSTER_COUNT, so only call this from explicit stats queries.
+    // MAINTAIN_FREE_CLUSTER_COUNT. Use FAT32 FSInfo in O(1) when available
+    // and clean; fall back to full FAT scan otherwise.
     bool updateFreeStatsLocked(uint8_t infoIdx, FatVolume* vol) {
         if (infoIdx >= infoCount || !vol) return false;
         updateCapacityLocked(infoIdx, vol);
         if (freeStatsValid[infoIdx]) return true;
+        if (fsInfoSector[infoIdx] > 0u && !fsInfoDirty[infoIdx]) {
+            const uint32_t fsiLba = info[infoIdx].startLba + fsInfoSector[infoIdx];
+            uint32_t fsiFree = 0u;
+            if (card_.readSector(fsiLba, sector) &&
+                vfs::parseFat32FsInfoFreeClusters(sector, vol->clusterCount(), fsiFree)) {
+                info[infoIdx].freeBytes =
+                    static_cast<uint64_t>(fsiFree) * vol->bytesPerCluster();
+                freeStatsValid[infoIdx] = true;
+                return true;
+            }
+        }
         const int32_t freeClusters = vol->freeClusterCount();
         if (freeClusters < 0) {
             info[infoIdx].freeBytes = 0u;
@@ -363,7 +476,10 @@ struct VfsSd::Impl {
 
     void invalidateFreeStatsLocked(uint8_t number) {
         const int idx = findInfoByNumber(number);
-        if (idx >= 0) freeStatsValid[idx] = false;
+        if (idx >= 0) {
+            freeStatsValid[idx] = false;
+            fsInfoDirty[idx] = true;  // SdFat writes do not update FAT32 FSInfo on disk.
+        }
     }
 
     uint32_t computeTableSignature(const vfs::PartitionScan& scan, const cid_t& cid) const {
@@ -424,6 +540,8 @@ struct VfsSd::Impl {
             p.readOnly = readOnly;
             (void)vfs::formatSdPartitionPath(d.number, p.path, sizeof(p.path));
             std::snprintf(p.label, sizeof(p.label), "%s", d.label);
+            fsInfoSector[i] = d.fsInfoSector;
+            fsInfoDirty[i] = false;
             backends[i].owner = this;
             backends[i].number = d.number;
         }
@@ -447,6 +565,18 @@ struct VfsSd::Impl {
             return false;
         }
         if (!writer_.idle()) return tableReady;  // never remount during active upload
+        // Fast path: if the same card is still alive in SPI mode, its partition table
+        // and volume labels cannot have changed (removal powers off the card and drops SPI mode).
+        if (!initial && cardReady && tableReady && hasCardCid_) {
+            cid_t cid{};
+            if (card_.readCID(&cid) && std::memcmp(&cid, &cardCid_, sizeof(cid_t)) == 0) {
+                return true;
+            }
+            closeReadCacheLocked();
+            cardReady = false;
+            hasCardCid_ = false;
+        }
+        bool reinitialized = false;
         if (!cardReady) {
             if (!initCardLocked()) {
                 clearAllLocked();
@@ -454,6 +584,7 @@ struct VfsSd::Impl {
                 tableReady = false;
                 return false;
             }
+            reinitialized = true;
         }
         LbaBlockDevice whole{};
         whole.card = &card_;
@@ -488,14 +619,22 @@ struct VfsSd::Impl {
         const bool haveCid = card_.readCID(&cid);
         const uint32_t sig = haveCid ? computeTableSignature(scan, cid)
                                      : (2166136261u ^ static_cast<uint32_t>(scan.count));
-        if (!initial && tableReady && sig == tableSig && infoCount == scan.count) {
+        if (!initial && !reinitialized && tableReady && sig == tableSig && infoCount == scan.count) {
             for (uint8_t i = 0u; i < infoCount; ++i) {
                 std::snprintf(info[i].label, sizeof(info[i].label), "%s", scan.parts[i].label);
+            }
+            if (haveCid) {
+                cardCid_ = cid;
+                hasCardCid_ = true;
             }
             return true;
         }
         rebuildFromScanLocked(scan);
         tableSig = sig;
+        if (haveCid) {
+            cardCid_ = cid;
+            hasCardCid_ = true;
+        }
         return tableReady;
     }
 
@@ -517,6 +656,84 @@ struct VfsSd::Impl {
         return idx >= 0 && info[idx].state == core::PartitionState::kMounted;
     }
 
+    // Opens a read-only file/dir on vol, falling back to segment-by-segment GB2312 SFN
+    // matching when a path component is a FAT 8.3 short name without an LFN entry.
+    bool openReadOnlyLocked(FatVolume* vol, const char* relPath, FatFile& outFile) {
+        if (!vol || !relPath || !relPath[0]) return false;
+        outFile.close();
+        if (outFile.open(vol, relPath, O_RDONLY)) return true;
+
+        bool hasNonAscii = false;
+        for (const char* p = relPath; *p; ++p) {
+            if (static_cast<uint8_t>(*p) >= 0x80u) {
+                hasNonAscii = true;
+                break;
+            }
+        }
+        if (!hasNonAscii) return false;
+
+        walkCur_.close();
+        walkNext_.close();
+        if (!walkCur_.openRoot(vol)) return false;
+
+        const char* p = relPath;
+        bool walkedAny = false;
+        char seg[64]{};
+        char rawName[64]{};
+        char utf8Name[64]{};
+        while (*p) {
+            while (*p == '/') ++p;
+            if (!*p) break;
+            const char* start = p;
+            while (*p && *p != '/') ++p;
+            const size_t segLen = static_cast<size_t>(p - start);
+            if (segLen == 0u || segLen >= sizeof(seg)) {
+                walkCur_.close();
+                return false;
+            }
+            std::memcpy(seg, start, segLen);
+            seg[segLen] = '\0';
+            walkedAny = true;
+
+            walkNext_.close();
+            if (!walkNext_.open(&walkCur_, seg, O_RDONLY)) {
+                bool found = false;
+                if (walkCur_.isDir()) {
+                    walkCur_.rewind();
+                    while (true) {
+                        entFile_.close();
+                        if (!entFile_.openNext(&walkCur_, O_RDONLY)) break;
+                        rawName[0] = '\0';
+                        entFile_.getName(rawName, sizeof(rawName));
+                        const size_t rawLen = std::strlen(rawName);
+                        if (!entFile_.isLFN() && !gfx::isValidUtf8(rawName, rawLen) &&
+                            vfs::decodeGb2312ToUtf8(rawName, rawLen, utf8Name, sizeof(utf8Name)) &&
+                            std::strcmp(utf8Name, seg) == 0) {
+                            walkNext_ = entFile_;
+                            entFile_ = FatFile{};
+                            found = true;
+                            break;
+                        }
+                    }
+                    entFile_.close();
+                }
+                if (!found) {
+                    walkCur_.close();
+                    return false;
+                }
+            }
+            walkCur_ = walkNext_;
+            walkNext_ = FatFile{};
+        }
+        if (!walkedAny) {
+            walkCur_.close();
+            return false;
+        }
+        outFile = walkCur_;
+        walkCur_ = FatFile{};
+        return true;
+    }
+
     // ---- backend operations ----
 
     core::VfsStat stat(uint8_t number, const char* relPath) {
@@ -526,8 +743,7 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return {};
         FatVolume* vol = slots[slot].vol;
-        readFile_.close();
-        if (!readFile_.open(vol, relPath, O_RDONLY)) {
+        if (!openReadOnlyLocked(vol, relPath, readFile_)) {
             (void)probeCardAliveLocked();
             return {};
         }
@@ -545,8 +761,91 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return 0u;
         FatVolume* vol = slots[slot].vol;
-        readFile_.close();
-        if (!readFile_.open(vol, relPath, O_RDONLY) || readFile_.isDir()) {
+
+        const size_t pathLen = std::strlen(relPath);
+        if (pathLen < sizeof(readCache_[0].path)) {
+            int8_t cacheIdx = -1;
+            for (uint8_t i = 0u; i < kReadCacheSlots; ++i) {
+                if (readCache_[i].valid && readCache_[i].number == number &&
+                    std::strcmp(readCache_[i].path, relPath) == 0) {
+                    cacheIdx = static_cast<int8_t>(i);
+                    break;
+                }
+            }
+            if (cacheIdx < 0) {
+                uint32_t oldest = UINT32_MAX;
+                for (uint8_t i = 0u; i < kReadCacheSlots; ++i) {
+                    if (!readCache_[i].valid) {
+                        cacheIdx = static_cast<int8_t>(i);
+                        break;
+                    }
+                    if (readCache_[i].lastUse < oldest) {
+                        oldest = readCache_[i].lastUse;
+                        cacheIdx = static_cast<int8_t>(i);
+                    }
+                }
+                closeReadCacheSlotLocked(static_cast<uint8_t>(cacheIdx));
+                CachedReadFile& entry = readCache_[cacheIdx];
+                if (!openReadOnlyLocked(vol, relPath, entry.file) || entry.file.isDir()) {
+                    entry.file.close();
+                    (void)probeCardAliveLocked();
+                    return 0u;
+                }
+                entry.number = number;
+                entry.fileSize = static_cast<uint32_t>(entry.file.fileSize());
+                std::memcpy(entry.path, relPath, pathLen + 1u);
+                entry.open = true;
+                entry.valid = true;
+                uint32_t bgnSec = 0u;
+                uint32_t endSec = 0u;
+                if (entry.fileSize > 0u && entry.file.contiguousRange(&bgnSec, &endSec)) {
+                    entry.bgnLba = slots[slot].dev.startLba + bgnSec;
+                    entry.endLba = slots[slot].dev.startLba + endSec;
+                    entry.contiguous = true;
+                    entry.file.close();
+                    entry.open = false;
+                }
+            }
+            CachedReadFile& entry = readCache_[cacheIdx];
+            entry.lastUse = ++readCacheCounter_;
+            if (offset >= entry.fileSize) return 0u;
+            const uint32_t avail = entry.fileSize - offset;
+            const size_t want = (len < avail) ? len : static_cast<size_t>(avail);
+            if (entry.contiguous) {
+                if (!readContiguousLocked(entry.bgnLba, entry.endLba, offset, dst, want)) {
+                    closeReadCacheSlotLocked(static_cast<uint8_t>(cacheIdx));
+                    (void)probeCardAliveLocked();
+                    return 0u;
+                }
+                const uint32_t elapsed = micros() - start;
+                if (elapsed > maxReadUs) maxReadUs = elapsed;
+                return want;
+            }
+            if (!entry.open && (!openReadOnlyLocked(vol, relPath, entry.file) || entry.file.isDir())) {
+                closeReadCacheSlotLocked(static_cast<uint8_t>(cacheIdx));
+                (void)probeCardAliveLocked();
+                return 0u;
+            }
+            entry.open = true;
+            if (entry.file.curPosition() != offset && !entry.file.seekSet(offset)) {
+                closeReadCacheSlotLocked(static_cast<uint8_t>(cacheIdx));
+                (void)probeCardAliveLocked();
+                return 0u;
+            }
+            const int result = entry.file.read(dst, want);
+            const size_t got = result > 0 && static_cast<size_t>(result) <= want
+                                   ? static_cast<size_t>(result) : 0u;
+            if (got == 0u && offset < entry.fileSize) {
+                closeReadCacheSlotLocked(static_cast<uint8_t>(cacheIdx));
+                (void)probeCardAliveLocked();
+            }
+            platform::yieldCpu();
+            const uint32_t elapsed = micros() - start;
+            if (elapsed > maxReadUs) maxReadUs = elapsed;
+            return got;
+        }
+
+        if (!openReadOnlyLocked(vol, relPath, readFile_) || readFile_.isDir()) {
             readFile_.close();
             (void)probeCardAliveLocked();
             return 0u;
@@ -587,6 +886,7 @@ struct VfsSd::Impl {
         if (!relPath || readOnly || !isPartitionAvailable(number)) return false;
         BusGuard guard(bus, BusMode::kSpiSd);
         if (!guard.acquired()) return false;
+        closeReadCacheForPartitionLocked(number);
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         FatVolume* vol = slots[slot].vol;
@@ -599,6 +899,7 @@ struct VfsSd::Impl {
         if (!relPath || readOnly || !isPartitionAvailable(number)) return false;
         BusGuard guard(bus, BusMode::kSpiSd);
         if (!guard.acquired()) return false;
+        closeReadCacheForPartitionLocked(number);
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         FatVolume* vol = slots[slot].vol;
@@ -611,6 +912,7 @@ struct VfsSd::Impl {
         if (!oldRel || !newRel || readOnly || !isPartitionAvailable(number)) return false;
         BusGuard guard(bus, BusMode::kSpiSd);
         if (!guard.acquired()) return false;
+        closeReadCacheForPartitionLocked(number);
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         const bool ok = slots[slot].vol->rename(oldRel, newRel);
@@ -625,8 +927,7 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return 0u;
         FatVolume* vol = slots[slot].vol;
-        dirFile_.close();
-        if (!dirFile_.open(vol, relPath, O_RDONLY) || !dirFile_.isDir()) {
+        if (!openReadOnlyLocked(vol, relPath, dirFile_) || !dirFile_.isDir()) {
             dirFile_.close();
             (void)probeCardAliveLocked();
             return 0u;
@@ -638,7 +939,14 @@ struct VfsSd::Impl {
             out[count] = {};
             char full[192]{};
             entFile_.getName(full, sizeof(full));
-            std::snprintf(out[count].name, sizeof(out[count].name), "%.63s", vfs::baseName(full));
+            const char* base = vfs::baseName(full);
+            const size_t baseLen = std::strlen(base);
+            if (!entFile_.isLFN() && !gfx::isValidUtf8(base, baseLen) &&
+                vfs::decodeGb2312ToUtf8(base, baseLen, out[count].name, sizeof(out[count].name))) {
+                // Decoded GB2312 8.3 short name to UTF-8 (openReadOnlyLocked resolves it back).
+            } else {
+                gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
+            }
             out[count].isDir = entFile_.isDir();
             out[count].isHidden = entFile_.isSystem() || entFile_.isHidden();
             out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(entFile_.fileSize());
@@ -720,6 +1028,7 @@ bool VfsSd::Impl::StreamWriter::open(Impl* owner, uint8_t partNumber, const char
     const int8_t slot = owner->ensureSlotLocked(partNumber, true);
     if (slot < 0) return false;
     FatVolume* vol = owner->slots[slot].vol;
+    owner->closeReadCacheForPartitionLocked(partNumber);
     std::strcpy(path_, relPath);
     std::snprintf(part_, sizeof(part_), "%s.part", path_);
     if (vol->exists(part_)) return false;
@@ -765,6 +1074,7 @@ bool VfsSd::Impl::StreamWriter::write(const uint8_t* data, size_t len) {
 
 bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol) {
     if (!vol) return false;
+    owner_->closeReadCacheForPartitionLocked(number_);
     owner_->readFile_.close();
     if (!owner_->readFile_.open(vol, part_, O_RDONLY)) return false;
     const bool complete = !owner_->readFile_.isDir() &&
@@ -959,6 +1269,10 @@ bool VfsSd::end() {
     return true;
 }
 
+void VfsSd::finishReads() {
+    if (impl_) impl_->closeReadHandlesKeepContiguousLocked();
+}
+
 uint32_t VfsSd::maxReadUs() const { return impl_ ? impl_->maxReadUs : 0u; }
 uint32_t VfsSd::mountHz() const { return impl_ ? impl_->mountHz : 0u; }
 bool VfsSd::isMounted() const { return impl_ && impl_->anyMounted(); }
@@ -1024,6 +1338,7 @@ bool VfsSd::configure(vfs::MountTable&, bool enabled, uint32_t, bool readOnly) {
     return false;
 }
 bool VfsSd::end() { return true; }
+void VfsSd::finishReads() {}
 uint32_t VfsSd::maxReadUs() const { return 0u; }
 uint32_t VfsSd::mountHz() const { return 0u; }
 bool VfsSd::isMounted() const { return false; }

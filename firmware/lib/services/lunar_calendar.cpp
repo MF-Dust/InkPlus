@@ -55,13 +55,14 @@ uint16_t yearDays(uint32_t code) {
     return static_cast<uint16_t>(sum + leapDays(code));
 }
 
-// Days since 2019-02-05 (Lunar 2019-01-01).
-// 2019-02-05 to 2020-01-01 is 330 days (2019 is non-leap: 23+31+30+31+30+31+31+30+31+30+31 = 330).
+// Days since 2019-02-05 00:00:00 UTC (Lunar 2019-01-01).
 int32_t daysSinceLunar2019(const telemetry::DateTime& d) {
-    static constexpr uint32_t kDaySec = 86400u;
-    // Reuse telemetry::DateTime::seconds() which counts from 2020-01-01.
+    static constexpr uint64_t kDaySec = 86400ULL;
+    static constexpr uint64_t kLunar2019UnixSec = 1549324800ULL;  // 2019-02-05 00:00:00 UTC
     const telemetry::DateTime midnight{d.year, d.month, d.day, 0, 0, 0};
-    return 330 + static_cast<int32_t>(midnight.seconds() / kDaySec);
+    const uint64_t sec = midnight.seconds();
+    if (sec < kLunar2019UnixSec) return -1;
+    return static_cast<int32_t>((sec - kLunar2019UnixSec) / kDaySec);
 }
 
 }  // namespace

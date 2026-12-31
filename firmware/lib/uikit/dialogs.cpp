@@ -1,6 +1,7 @@
 #include "dialogs.h"
 #include <cstring>
 #include "display_numerals.h"
+#include "utf8.h"
 #include "widgets.h"
 
 #include <cstdio>
@@ -154,10 +155,10 @@ ConfirmDialog::ConfirmDialog(uint16_t requestId, const char* title, const char* 
                              const char* cancelLabel, const char* okLabel, bool defaultConfirm,
                              const uint8_t* titleIcon16Pgm)
     : requestId_(requestId), focusConfirm_(defaultConfirm), titleIcon_(titleIcon16Pgm) {
-    std::snprintf(title_, sizeof(title_), "%s", title ? title : "");
-    std::snprintf(message_, sizeof(message_), "%s", message ? message : "");
-    std::snprintf(cancelLabel_, sizeof(cancelLabel_), "%s", cancelLabel ? cancelLabel : "Cancel");
-    std::snprintf(okLabel_, sizeof(okLabel_), "%s", okLabel ? okLabel : "OK");
+    gfx::copyUtf8Truncated(title_, sizeof(title_), title ? title : "");
+    gfx::copyUtf8Truncated(message_, sizeof(message_), message ? message : "");
+    gfx::copyUtf8Truncated(cancelLabel_, sizeof(cancelLabel_), cancelLabel ? cancelLabel : "Cancel");
+    gfx::copyUtf8Truncated(okLabel_, sizeof(okLabel_), okLabel ? okLabel : "OK");
 }
 
 core::Rect ConfirmDialog::bounds(core::Rect viewport) const {
@@ -222,12 +223,12 @@ ActionSheet::ActionSheet(uint16_t requestId, const char* title,
       selected_(count_ > 0u && initialIndex < count_ ? initialIndex : 0u),
       preserveTitleExt_(preserveTitleExtension),
       titleIcon_(titleIcon16Pgm) {
-    std::snprintf(title_, sizeof(title_), "%s", title ? title : "");
+    gfx::copyUtf8Truncated(title_, sizeof(title_), title ? title : "");
     for (uint8_t i = 0; i < count_; ++i) {
-        std::snprintf(items_[i], sizeof(items_[i]), "%s", items && items[i] ? items[i] : "");
+        gfx::copyUtf8Truncated(items_[i], sizeof(items_[i]), items && items[i] ? items[i] : "");
         itemIcons_[i] = itemIcons16Pgm ? itemIcons16Pgm[i] : nullptr;
-        std::snprintf(hints_[i], sizeof(hints_[i]), "%s",
-                      itemHints && itemHints[i] ? itemHints[i] : "");
+        gfx::copyUtf8Truncated(hints_[i], sizeof(hints_[i]),
+                               itemHints && itemHints[i] ? itemHints[i] : "");
     }
 }
 
@@ -316,9 +317,9 @@ OptionPicker::OptionPicker(uint16_t requestId, const char* title,
       count_(count > kMaxOptions ? kMaxOptions : count),
       active_(activeIndex),
       selected_(active_ < count_ ? active_ : 0u) {
-    std::snprintf(title_, sizeof(title_), "%s", title ? title : "");
+    gfx::copyUtf8Truncated(title_, sizeof(title_), title ? title : "");
     for (uint8_t i = 0; i < count_; ++i) {
-        std::snprintf(options_[i], sizeof(options_[i]), "%s", options && options[i] ? options[i] : "");
+        gfx::copyUtf8Truncated(options_[i], sizeof(options_[i]), options && options[i] ? options[i] : "");
         if (std::strlen(options_[i]) > 19u) wide_ = true;
     }
 }
@@ -427,8 +428,8 @@ StepperDialog::StepperDialog(uint16_t requestId, const char* title,
       format_(format) {
     if (value_ < min_) value_ = min_;
     if (value_ > max_) value_ = max_;
-    std::snprintf(title_, sizeof(title_), "%s", title ? title : "");
-    std::snprintf(unit_, sizeof(unit_), "%s", unit ? unit : "");
+    gfx::copyUtf8Truncated(title_, sizeof(title_), title ? title : "");
+    gfx::copyUtf8Truncated(unit_, sizeof(unit_), unit ? unit : "");
 }
 
 core::Rect StepperDialog::bounds(core::Rect viewport) const {
@@ -555,9 +556,9 @@ bool StepperDialog::onAction(core::Action action, core::DialogResultData& outRes
 MessageBox::MessageBox(uint16_t requestId, const char* title, const char* body,
                        const char* okLabel, const uint8_t* titleIcon16Pgm)
     : requestId_(requestId), titleIcon_(titleIcon16Pgm) {
-    std::snprintf(title_, sizeof(title_), "%s", title ? title : "");
-    std::snprintf(body_, sizeof(body_), "%s", body ? body : "");
-    std::snprintf(okLabel_, sizeof(okLabel_), "%s", okLabel ? okLabel : "OK");
+    gfx::copyUtf8Truncated(title_, sizeof(title_), title ? title : "");
+    gfx::copyUtf8Truncated(body_, sizeof(body_), body ? body : "");
+    gfx::copyUtf8Truncated(okLabel_, sizeof(okLabel_), okLabel ? okLabel : "OK");
 }
 
 core::Rect MessageBox::bounds(core::Rect viewport) const {

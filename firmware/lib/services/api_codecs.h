@@ -106,6 +106,22 @@ public:
         return true;
     }
 
+    bool readUint64(uint64_t& out) {
+        skipWs();
+        if (*p_ < '0' || *p_ > '9') return false;
+        if (*p_ == '0' && p_[1] >= '0' && p_[1] <= '9') return false;  // leading zero
+        uint64_t v = 0u;
+        while (*p_ >= '0' && *p_ <= '9') {
+            const uint64_t d = static_cast<uint64_t>(*p_ - '0');
+            if (v > (UINT64_MAX - d) / 10ULL) return false;
+            v = v * 10ULL + d;
+            ++p_;
+        }
+        if (!isDelim(*p_)) return false;
+        out = v;
+        return true;
+    }
+
     bool readInt32(int32_t& out) {
         skipWs();
         bool neg = false;
@@ -148,30 +164,31 @@ inline void writeKeyPgm(ChunkedJsonWriter<N>& w, const char* pgmKey) {
 
 }  // namespace json_detail
 
-// System API uses Unix seconds. Runtime/RTC calendar arithmetic starts in 2020.
-inline constexpr uint32_t kUnix2020 = 1577836800u;
-inline uint32_t systemUnixSeconds(uint32_t seconds) { return kUnix2020 + seconds; }
-
-// Check the full platform timestamp before narrowing a 64-bit SNTP result.
-inline bool runtimeUtcSeconds(int64_t unixTime, uint32_t& seconds) {
-    if (unixTime < kUnix2020 || unixTime > UINT32_MAX) return false;
-    const auto utc = static_cast<uint32_t>(unixTime) - kUnix2020;
+// All timestamps use Unix UTC seconds (1970-01-01 epoch) in 64-bit unsigned storage.
+// Validate the full 64-bit timestamp against the supported RTC calendar range before accepting.
+inline bool runtimeUtcSeconds(int64_t unixTime, uint64_t& seconds) {
+    if (unixTime < static_cast<int64_t>(telemetry::kMinUnixSec) ||
+        unixTime > static_cast<int64_t>(telemetry::kMaxUnixSec)) {
+        return false;
+    }
+    const uint64_t utc = static_cast<uint64_t>(unixTime);
     if (!telemetry::DateTime::fromSeconds(utc).valid()) return false;
     seconds = utc;
     return true;
 }
 
-inline bool parseSystemTimeJson(const char* json, uint32_t& seconds) {
+inline bool parseSystemTimeJson(const char* json, uint64_t& seconds) {
     if (!json) return false;
     json_detail::Cursor cur(json);
     char key[24];
-    uint32_t unixTime;
+    uint64_t unixTime = 0u;
     if (!cur.consume('{') || !cur.readString(key, sizeof(key)) ||
         INKSLIP_PGM_STRCMP(key, api::kModelSystemTimeRequestUtcSeconds) != 0 ||
-        !cur.consume(':') || !cur.readUint32(unixTime) || !cur.consume('}') || !cur.atEnd()) {
+        !cur.consume(':') || !cur.readUint64(unixTime) || !cur.consume('}') || !cur.atEnd()) {
         return false;
     }
-    return runtimeUtcSeconds(unixTime, seconds);
+    if (unixTime > static_cast<uint64_t>(INT64_MAX)) return false;
+    return runtimeUtcSeconds(static_cast<int64_t>(unixTime), seconds);
 }
 
 // Serializes all ConfigAccess::kPublic fields into a JSON object.
@@ -424,7 +441,7 @@ inline bool writeWeatherStatusJson(const WeatherSnapshot& snap, bool stale,
             w.u32(snap.windScale);
         }
         json_detail::writeKeyPgm(w, api::kModelWeatherStatusResponseUpdatedUtcSec);
-        w.u32(snap.updatedUtcSec);
+        w.u64(snap.updatedUtcSec);
         json_detail::writeKeyPgm(w, api::kModelWeatherStatusResponseDays);
         w.arrayStart();
         for (uint8_t i = 0u; i < snap.forecastCount && i < 3u; ++i) {
@@ -482,9 +499,9 @@ inline bool writeWeatherStatusJson(const WeatherSnapshot& snap, bool stale,
     json_detail::writeKeyPgm(w, api::kModelWeatherStatusResponseSyncState);
     w.str(weatherSyncStateTag(sync.state));
     json_detail::writeKeyPgm(w, api::kModelWeatherStatusResponseSyncLastAttemptUtcSec);
-    w.u32(sync.lastAttemptUtcSec);
+    w.u64(sync.lastAttemptUtcSec);
     json_detail::writeKeyPgm(w, api::kModelWeatherStatusResponseSyncLastSuccessUtcSec);
-    w.u32(sync.lastSuccessUtcSec);
+    w.u64(sync.lastSuccessUtcSec);
     json_detail::writeKeyPgm(w, api::kModelWeatherStatusResponseSyncError);
     w.str(weatherSyncErrorTag(sync.error));
     w.objectEnd();
@@ -515,7 +532,7 @@ inline bool writeWeatherJson(const WeatherSnapshot& snap, ChunkedJsonWriter<N>& 
         w.u32(snap.windScale);
     }
     json_detail::writeKeyPgm(w, api::kModelWeatherPayloadUpdatedUtcSec);
-    w.u32(snap.updatedUtcSec);
+    w.u64(snap.updatedUtcSec);
     json_detail::writeKeyPgm(w, api::kModelWeatherPayloadDays);
     w.arrayStart();
     for (uint8_t i = 0u; i < snap.forecastCount && i < 3u; ++i) {
@@ -543,7 +560,7 @@ inline bool writeWeatherJson(const WeatherSnapshot& snap, ChunkedJsonWriter<N>& 
     return w.ok();
 }
 
-inline bool parseWeatherJson(const char* json, uint32_t fallbackUtcSec, WeatherSnapshot& out) {
+inline bool parseWeatherJson(const char* json, uint64_t fallbackUtcSec, WeatherSnapshot& out) {
     out = WeatherSnapshot::empty();
     out.humidityPct = 0xFFu;
     out.updatedUtcSec = fallbackUtcSec;
@@ -590,8 +607,9 @@ inline bool parseWeatherJson(const char* json, uint32_t fallbackUtcSec, WeatherS
             if (!cur.readUint32(ws) || (ws > 17u && ws != 0xFFu)) return false;
             out.windScale = static_cast<uint8_t>(ws);
         } else if (INKSLIP_PGM_STRCMP(key, api::kModelWeatherPayloadUpdatedUtcSec) == 0) {
-            uint32_t u = 0;
-            if (!cur.readUint32(u)) return false;
+            uint64_t u = 0u;
+            if (!cur.readUint64(u)) return false;
+            if (u != 0u && (u < telemetry::kMinUnixSec || u > telemetry::kMaxUnixSec)) return false;
             out.updatedUtcSec = u;
         } else if (INKSLIP_PGM_STRCMP(key, api::kModelWeatherPayloadDays) == 0) {
             if (!cur.consume('[')) return false;

@@ -19,7 +19,7 @@ int main() {
     runtime::AppRuntime rt;
     static unsigned writes = 0;
     runtime::RuntimeHooks hooks{};
-    hooks.onSyncUtcSeconds = [](void*, uint32_t) { ++writes; return true; };
+    hooks.onSyncUtcSeconds = [](void*, uint64_t) { ++writes; return true; };
     hooks.onRequestTimeSync = [](void*, bool manual) { net::requestTimeSync(manual); };
     hooks.onRequestWeatherSync = [](void*, bool manual) { net::requestWeatherSync(manual); };
     rt.init(&fs, core::kCapWifi, hooks);

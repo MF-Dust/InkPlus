@@ -4,7 +4,9 @@
 #include <cstring>
 
 #define PROGMEM
+#ifndef PSTR
 #define PSTR(x) x
+#endif
 #define snprintf_P std::snprintf
 #define pgm_read_byte(p) (*(p))
 #define memcpy_P(dst, src, n) std::memcpy((dst), (src), (n))

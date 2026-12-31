@@ -36,7 +36,8 @@ struct PartitionDescriptor {
     uint32_t startLba = 0;
     uint32_t sectorCount = 0;
     PartitionFsKind fs = PartitionFsKind::kUnknown;
-    char label[16]{};
+    uint16_t fsInfoSector = 0;  // FAT32 BPB_FSInfo relative sector (0 if non-FAT32 or invalid)
+    char label[20]{};
 };
 
 // Four supported data partitions plus the first over-limit descriptor for UI/API reporting.
@@ -54,5 +55,15 @@ struct PartitionScan {
 // Only the first four data partitions are FAT-inspected; the fifth is kept as limit-exceeded metadata.
 // Returns false on I/O failure; table==kGptUnsupported reports protective-MBR GPT explicitly.
 bool scanPartitionTable(const ISectorReader& reader, uint8_t* scratch512, PartitionScan& out);
+
+// Validates a 512-byte FAT32 FSInfo sector and extracts FSI_Free_Count.
+// Returns false when signatures are invalid, FSI_Free_Count is unknown (0xFFFFFFFF),
+// or the reported count exceeds maxClusters.
+bool parseFat32FsInfoFreeClusters(const uint8_t* sector512, uint32_t maxClusters,
+                                  uint32_t& outFreeClusters);
+
+// Decodes a GB2312/CP936 byte string (such as a FAT 8.3 short filename without LFN) into UTF-8.
+// Returns true when at least one GB2312 pair was decoded and valid UTF-8 was written to out.
+bool decodeGb2312ToUtf8(const char* raw, size_t len, char* out, size_t cap);
 
 }  // namespace vfs

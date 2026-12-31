@@ -38,4 +38,36 @@ bool isValidUtf8(const char* data, size_t len) {
     return true;
 }
 
+size_t copyUtf8Truncated(char* dst, size_t cap, const char* src) {
+    if (!dst || cap == 0u) return 0u;
+    if (!src) {
+        dst[0] = '\0';
+        return 0u;
+    }
+    const size_t limit = cap - 1u;
+    size_t pos = 0u;
+    while (src[pos] != '\0') {
+        const uint8_t b = static_cast<uint8_t>(src[pos]);
+        size_t step = 1u;
+        if (b >= 0xC2u && b <= 0xF4u) {
+            const size_t width = (b < 0xE0u) ? 2u : ((b < 0xF0u) ? 3u : 4u);
+            bool ok = true;
+            for (size_t i = 1u; i < width; ++i) {
+                if ((static_cast<uint8_t>(src[pos + i]) & 0xC0u) != 0x80u) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) step = width;
+        }
+        if (pos + step > limit) break;
+        for (size_t i = 0u; i < step; ++i) {
+            dst[pos + i] = src[pos + i];
+        }
+        pos += step;
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
 }  // namespace gfx

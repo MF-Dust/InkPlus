@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { getConfig, getSystemInfo } from '../api';
-import type { SystemInfo } from '../generated/schema';
+import type { SystemInfo, TimeRegion } from '../generated/schema';
 
 /**
  * Owns the device status snapshot shared by the shell header, the aside
@@ -9,6 +9,7 @@ import type { SystemInfo } from '../generated/schema';
 export function useDeviceStatus() {
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [utcOffset, setUtcOffset] = useState(0);
+  const [timeRegion, setTimeRegion] = useState<TimeRegion>('fixed');
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -18,6 +19,7 @@ export function useDeviceStatus() {
       const [info, cfg] = await Promise.all([getSystemInfo(), getConfig()]);
       setSystem(info);
       setUtcOffset(cfg.utcOffsetMinutes);
+      setTimeRegion(cfg.timeRegion);
       setOnline(true);
     } catch {
       setOnline(false);
@@ -43,5 +45,16 @@ export function useDeviceStatus() {
     void load();
   }, [load]);
 
-  return { system, utcOffset, setUtcOffset, online, setOnline, busy, refresh, load };
+  return {
+    system,
+    utcOffset,
+    setUtcOffset,
+    timeRegion,
+    setTimeRegion,
+    online,
+    setOnline,
+    busy,
+    refresh,
+    load,
+  };
 }

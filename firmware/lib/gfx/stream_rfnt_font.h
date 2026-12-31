@@ -28,6 +28,7 @@ public:
     uint32_t glyphCount() const { return header_.glyphCount; }
 
     bool measureAdvance(uint32_t codepoint, uint8_t& outAdvance) const override;
+    bool hasFastMeasure() const override { return true; }
     bool loadGlyph(uint32_t codepoint, GlyphMetrics& out,
                    uint8_t* scratchBuf, size_t scratchCap) const override;
 
@@ -49,7 +50,7 @@ private:
 
     uint16_t nextTick() const;
     bool lowerBound(uint32_t codepoint, uint32_t& loOut, RfntGlyphEntry& entryOut,
-                    uint32_t loStart = 0) const;
+                    uint32_t loStart = 0, uint32_t hiEnd = 0xFFFFFFFFu) const;
     bool findEntry(uint32_t codepoint, RfntGlyphEntry& out) const;
 
     const core::IReadStream* stream_ = nullptr;
@@ -57,9 +58,11 @@ private:
     uint8_t asciiAdv_[95]{};                // Cached advanceX for U+0020..U+007E (0 = absent)
     uint8_t punctAdv_[kPunctCacheCount]{};  // Cached exact advanceX for common CJK punctuation
     uint8_t cjkIdeographAdv_ = 0;           // Cached CJK ideograph em-width (0 = no CJK ideographs)
+    uint16_t cjkLoIdx_ = 0;                 // First index >= U+4E00 (packed into existing padding)
 
     mutable CacheSlot cache_[kCacheSlots]{};
     mutable uint16_t useTick_ = 0;
+    uint16_t cjkHiIdx_ = 0;                 // First index >= U+A000 (packed into existing padding)
     mutable uint32_t cacheHits_ = 0;
     mutable uint32_t cacheMisses_ = 0;
 };

@@ -23,7 +23,7 @@ import {
 } from '../components/ui/Form';
 import { Tabs, type TabItem } from '../components/ui/Tabs';
 import { WEATHER_COND_KEYS } from '../generated/i18n';
-import type { WeatherProvider, WeatherStatusResponse } from '../generated/schema';
+import type { TimeRegion, WeatherProvider, WeatherStatusResponse } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
 import { displayResolution, utf8ByteLength } from '../utils/format';
@@ -35,6 +35,7 @@ interface StandbyPanelProps {
   t: Messages;
   caps: number;
   utcOffsetMinutes?: number;
+  timeRegion?: TimeRegion;
   onToast: (text: string, tone?: ToastTone) => void;
   onConfirm: (dialog: ConfirmState) => void;
 }
@@ -59,6 +60,7 @@ export function StandbyPanel({
   t,
   caps,
   utcOffsetMinutes = 0,
+  timeRegion = 'fixed',
   onToast,
   onConfirm,
 }: StandbyPanelProps) {
@@ -500,7 +502,7 @@ export function StandbyPanel({
               <strong>{t.weather.indoorLabel}</strong>: {formatIndoorSummary(weatherStatus, t)}
             </p>
             <p class="note" role="status">
-              {formatWeatherSyncSummary(weatherStatus, t, utcOffsetMinutes)}
+              {formatWeatherSyncSummary(weatherStatus, t, utcOffsetMinutes, timeRegion)}
             </p>
           </div>
 

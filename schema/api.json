@@ -54,7 +54,7 @@
       { "key": "transferActive", "type": "bool" },
       { "key": "sdMounted", "type": "bool" },
       { "key": "timeValid", "type": "bool" },
-      { "key": "utcSeconds", "type": "u32" },
+      { "key": "utcSeconds", "type": "u64" },
       { "key": "batteryValid", "type": "bool" },
       { "key": "batteryPct", "type": "u32" },
       { "key": "freeHeap", "type": "u32" },
@@ -93,7 +93,7 @@
       { "key": "maxTenths", "type": "i32", "optional": true },
       { "key": "humidityPct", "type": "u32", "optional": true },
       { "key": "windScale", "type": "u32", "optional": true },
-      { "key": "updatedUtcSec", "type": "u32", "optional": true },
+      { "key": "updatedUtcSec", "type": "u64", "optional": true },
       { "key": "days", "type": "weatherDay[]", "optional": true }
     ],
     "weatherStatusResponse": [
@@ -107,7 +107,7 @@
       { "key": "maxTenths", "type": "i32", "optional": true },
       { "key": "humidityPct", "type": "u32", "optional": true },
       { "key": "windScale", "type": "u32", "optional": true },
-      { "key": "updatedUtcSec", "type": "u32", "optional": true },
+      { "key": "updatedUtcSec", "type": "u64", "optional": true },
       { "key": "days", "type": "weatherDay[]", "optional": true },
       { "key": "indoorSupported", "type": "bool" },
       { "key": "indoorValid", "type": "bool" },
@@ -119,8 +119,8 @@
       { "key": "indoorMinHumiPct", "type": "u32", "optional": true },
       { "key": "indoorMaxHumiPct", "type": "u32", "optional": true },
       { "key": "syncState", "type": "string", "enum": ["idle", "syncing", "ok", "error"] },
-      { "key": "syncLastAttemptUtcSec", "type": "u32" },
-      { "key": "syncLastSuccessUtcSec", "type": "u32" },
+      { "key": "syncLastAttemptUtcSec", "type": "u64" },
+      { "key": "syncLastSuccessUtcSec", "type": "u64" },
       { "key": "syncError", "type": "string" }
     ],
     "fsEntry": [
@@ -169,7 +169,7 @@
       { "key": "networks", "type": "wifiSavedNetwork[]" }
     ],
     "systemTimeRequest": [
-      { "key": "utcSeconds", "type": "u32" }
+      { "key": "utcSeconds", "type": "u64" }
     ]
   },
   "endpoints": [

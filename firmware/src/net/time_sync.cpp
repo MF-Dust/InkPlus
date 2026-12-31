@@ -61,8 +61,8 @@ void TimeSync::tick(runtime::AppRuntime& rt, uint32_t nowMs, bool notify) {
 #if !defined(INKSLIP_A7_SIM)
     const auto epoch = time(nullptr);
 #endif
-    uint32_t utc;
-    const bool ok = ready && services::runtimeUtcSeconds(epoch, utc) && rt.syncUtcSeconds(utc);
+    uint64_t utc = 0u;
+    const bool ok = ready && services::runtimeUtcSeconds(static_cast<int64_t>(epoch), utc) && rt.syncUtcSeconds(utc);
     if (ok) {
         rt.mutableState().timeValid = true;
         rt.mutableState().utcSeconds = utc;

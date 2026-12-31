@@ -8,6 +8,7 @@
 #include "lunar_calendar.h"
 #include "progmem.h"
 #include "system_bar.h"
+#include "utf8.h"
 
 namespace apps {
 
@@ -171,7 +172,7 @@ void ClockScreen::onEnter(runtime::ScreenContext& ctx) {
     state_ = &ctx.state;
     config_ = &ctx.config;
     validTime_ = ctx.state.timeValid;
-    lastCleanMinute_ = lastMinute_ = ctx.state.utcSeconds / 60u;
+    lastCleanMinute_ = lastMinute_ = static_cast<uint32_t>(ctx.state.utcSeconds / 60ULL);
     lastIndoorGen_ = ctx.state.indoorSampleGen;
     lastWeatherGen_ = ctx.state.weatherGen;
     lastStale_ = staleWeather(ctx.state);
@@ -187,7 +188,7 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     config_ = &ctx.config;
     if (ev.type == core::EventType::kTick) {
         const auto& state = ctx.state;
-        const uint32_t minute = state.utcSeconds / 60u;
+        const uint32_t minute = static_cast<uint32_t>(state.utcSeconds / 60ULL);
         const bool timeChanged = validTime_ != state.timeValid || (state.timeValid && minute != lastMinute_);
         const bool stale = staleWeather(state);
         const bool indoorChanged = lastIndoorGen_ != state.indoorSampleGen;
@@ -197,7 +198,8 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
         const auto layout = clockLayout(ctx.compositor.viewport(), ctx.config.clockMinimalEnabled);
         const auto& face = layout.face;
         if (timeChanged) {
-            const bool clean = minute - lastCleanMinute_ >= ctx.config.clockFullCleanMinutes;
+            const bool clean = minute < lastCleanMinute_ ||
+                               (minute - lastCleanMinute_) >= ctx.config.clockFullCleanMinutes;
             // Longer jumps already require a clean refresh. Day 0 denotes an unset clock.
             const uint8_t previousDay = lastDay_;
             validTime_ = state.timeValid;

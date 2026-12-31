@@ -4,15 +4,19 @@
 
 namespace telemetry {
 
+// Supported UTC Unix timestamp bounds (1970 epoch, RTC 2-digit year range 2020-2099).
+inline constexpr uint64_t kMinUnixSec = 1577836800ULL;  // 2020-01-01 00:00:00 UTC
+inline constexpr uint64_t kMaxUnixSec = 4102444799ULL;  // 2099-12-31 23:59:59 UTC
+
 // UTC everywhere except display formatting and the legacy A7 read adapter.
 struct DateTime {
     uint16_t year = 0;
     uint8_t month = 0, day = 0, hour = 0, minute = 0, second = 0;
 
     bool valid() const;
-    uint32_t seconds() const;  // Since 2020-01-01 UTC, valid dates only.
+    uint64_t seconds() const;  // Unix UTC seconds since 1970-01-01, valid dates only.
     uint8_t weekday() const;   // Sunday = 0.
-    static DateTime fromSeconds(uint32_t seconds);
+    static DateTime fromSeconds(uint64_t seconds);
 };
 
 bool parseDateTime(const char* const fields[6], DateTime& out);
@@ -52,7 +56,7 @@ public:
     DateTime now() const { return valid_ ? DateTime::fromSeconds(seconds_) : DateTime{}; }
 
 private:
-    uint32_t seconds_ = 0;
+    uint64_t seconds_ = 0;
     uint32_t tickMs_ = 0;
     bool valid_ = false;
     bool onRtc_ = false;

@@ -7,7 +7,9 @@
 #include "fhs_paths.h"
 #include "interfaces.h"
 #include "mount_table.h"
+#include "partition_table.h"
 #include "text_encoding.h"
+#include "utf8.h"
 
 namespace reader {
 
@@ -46,7 +48,11 @@ public:
 
         // Derive clean display title from basename without trailing extension.
         const char* base = vfs::baseName(stream_.path());
-        std::snprintf(title_, sizeof(title_), "%.63s", base);
+        const size_t baseLen = std::strlen(base);
+        if (gfx::isValidUtf8(base, baseLen) ||
+            !vfs::decodeGb2312ToUtf8(base, baseLen, title_, sizeof(title_))) {
+            gfx::copyUtf8Truncated(title_, sizeof(title_), base);
+        }
         char* dot = std::strrchr(title_, '.');
         if (dot && dot != title_) *dot = '\0';
         return true;

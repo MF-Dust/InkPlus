@@ -24,31 +24,31 @@ namespace runtime {
 // Read-only runtime snapshot exposed to Screens (ADR-0004).
 // All fields zero-initialized so static AppRuntime stays in .bss (ADR-0011).
 struct AppState {
-    core::BoardCaps boardCaps = core::kCapNone;
+    uint64_t utcSeconds = 0;
+    services::WeatherSyncStatus weatherSync{};
     uint32_t nowMs = 0;
-    uint32_t utcSeconds = 0;
+    float batteryVolts = 0.0f;
+    float indoorTempC = 0.0f;
+    float indoorHumiPct = 0.0f;
+    uint32_t readingRunSeconds = 0u;
+    uint32_t readingRunPages = 0u;
+    core::BoardCaps boardCaps = core::kCapNone;
+    uint16_t indoorSampleGen = 0u;
+    uint16_t weatherGen = 0u;
+    uint16_t autoTurnSeconds = 0u;
+    services::IndoorRangeTracker indoorRange{};
+    BoardInfo boardInfo{};
     bool timeValid = false;
     bool rtcBacked = false;
     uint8_t batteryPct = 0;
-    float batteryVolts = 0.0f;
     bool batteryValid = false;
-    float indoorTempC = 0.0f;
-    float indoorHumiPct = 0.0f;
     bool indoorValid = false;
     uint8_t indoorConsecutiveFailures = 0u;
-    services::IndoorRangeTracker indoorRange{};
-    uint16_t indoorSampleGen = 0u;
-    uint16_t weatherGen = 0u;
     bool sdMounted = false;
     bool transferActive = false;
-    uint16_t autoTurnSeconds = 0u;
     bool autoTurnActive = false;
-    uint32_t readingRunSeconds = 0u;
-    uint32_t readingRunPages = 0u;
     char pendingBookPath[128]{};
     services::WeatherSnapshot weather{};
-    services::WeatherSyncStatus weatherSync{};
-    BoardInfo boardInfo{};
 };
 
 class AppRegistry;

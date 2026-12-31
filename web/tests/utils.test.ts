@@ -4,10 +4,12 @@ import {
   displayResolution,
   formatBytes,
   formatUptime,
+  formatUtcDateTime,
   formatUtcOffset,
   formatUtcTime,
   joinVfsPath,
   parentVfsPath,
+  resolveUtcOffsetMinutes,
   utf8ByteLength,
 } from '../src/utils/format';
 import { ditherTo1Bit, parsePbmP4 } from '../src/utils/pbm';
@@ -17,6 +19,18 @@ test('format helpers produce expected strings and paths', () => {
   assert.equal(formatBytes(2048), '2.0 KB');
   assert.equal(formatUptime(125 * 60_000), '2h 5m');
   assert.equal(formatUtcTime(1700000000, 480), '06:13');
+  assert.equal(formatUtcTime(1700000000, 0, 'shanghai'), '06:13');
+  // Berlin DST boundaries in 2026: 2026-03-29 01:00 UTC (+60 -> +120), 2026-10-25 01:00 UTC (+120 -> +60).
+  const marBefore = Math.floor(Date.UTC(2026, 2, 29, 0, 59, 0) / 1000);
+  const marAfter = Math.floor(Date.UTC(2026, 2, 29, 1, 0, 0) / 1000);
+  const octBefore = Math.floor(Date.UTC(2026, 9, 25, 0, 59, 0) / 1000);
+  const octAfter = Math.floor(Date.UTC(2026, 9, 25, 1, 0, 0) / 1000);
+  assert.equal(resolveUtcOffsetMinutes(marBefore, 'berlin', 0), 60);
+  assert.equal(resolveUtcOffsetMinutes(marAfter, 'berlin', 0), 120);
+  assert.equal(resolveUtcOffsetMinutes(octBefore, 'berlin', 0), 120);
+  assert.equal(resolveUtcOffsetMinutes(octAfter, 'berlin', 0), 60);
+  assert.equal(formatUtcDateTime(marAfter, 0, 'berlin'), '2026-03-29 03:00');
+  assert.equal(formatUtcDateTime(octAfter, 0, 'berlin'), '2026-10-25 02:00');
   assert.equal(formatUtcOffset(480), 'UTC+08:00');
   assert.equal(formatUtcOffset(-330), 'UTC-05:30');
   assert.equal(formatUtcOffset(0), 'UTC+00:00');

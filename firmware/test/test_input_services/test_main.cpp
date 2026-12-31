@@ -699,16 +699,16 @@ void test_weather_provider_requests_parsers_and_backoff() {
     TEST_ASSERT_EQUAL_UINT16(8080u, req.port);
     TEST_ASSERT_EQUAL_STRING("/weather?c=sh", req.path);
 
-    // 3. Seniverse now + daily atomic parse
+    // 3. Seniverse now + daily atomic parse (official `precip` field + free-tier wind_scale/humidity fallback + null tolerance)
     services::WeatherSnapshot snap = services::WeatherSnapshot::empty();
     snap.humidityPct = 0xFFu;
     const char* senNow =
-        R"({"results":[{"location":{"id":"WX4FBXXFKE4F","name":"北京","country":"CN"},"now":{"text":"多云","code":"4","temperature":"23","wind_scale":"4"},"last_update":"2026-06-06T12:00:00+08:00"}]})";
+        R"({"results":[{"location":{"id":"WX4FBXXFKE4F","name":"北京","country":"CN"},"now":{"text":"多云","code":"4","temperature":"23","humidity":null,"wind_scale":null},"last_update":"2026-06-06T12:00:00+08:00"}]})";
     const char* senDaily =
-        R"({"results":[{"location":{"name":"北京"},"daily":[{"date":"2026-06-06","text_day":"多云","code_day":"4","high":"28","low":"18","humidity":"65","pop":"10"},{"date":"2026-06-07","text_day":"小雨","code_day":"13","high":"24","low":"17","humidity":"80","pop":"80"},{"date":"2026-06-08","text_day":"晴","code_day":"0","high":"30","low":"19","humidity":"45"}]}]})";
+        R"({"results":[{"location":{"name":"北京"},"daily":[{"date":"2026-06-06","text_day":"多云","code_day":"4","high":"28","low":"18","humidity":"65","wind_scale":"4","precip":"10"},{"date":"2026-06-07","text_day":"小雨","code_day":"13","high":"24","low":"17","humidity":"80","precip":"80"},{"date":"2026-06-08","text_day":"晴","code_day":"0","high":"30","low":"19","humidity":"45","precip":null}]}]})";
     TEST_ASSERT_TRUE(services::parseSeniverseNow(senNow, snap));
     TEST_ASSERT_TRUE(services::parseSeniverseDaily(senDaily, snap));
-    TEST_ASSERT_TRUE(services::finalizeSyncedWeather(snap, 123456u));
+    TEST_ASSERT_TRUE(services::finalizeSyncedWeather(snap, 1780747200ULL));
     TEST_ASSERT_EQUAL_STRING("北京", snap.city);
     TEST_ASSERT_EQUAL_INT16(230, snap.tempTenths);
     TEST_ASSERT_EQUAL_INT16(180, snap.minTenths);
@@ -722,6 +722,10 @@ void test_weather_provider_requests_parsers_and_backoff() {
     TEST_ASSERT_EQUAL_UINT8(10u, snap.dayPopPct[0]);
     TEST_ASSERT_EQUAL_UINT8(80u, snap.dayPopPct[1]);
     TEST_ASSERT_EQUAL_UINT8(0xFFu, snap.dayPopPct[2]);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kHeavyRain),
+                            static_cast<uint8_t>(services::mapSeniverseCode(16)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kRain),
+                            static_cast<uint8_t>(services::mapSeniverseCode(19)));
 
     // 4. AMap live + forecast parse
     services::WeatherSnapshot amap = services::WeatherSnapshot::empty();
@@ -747,8 +751,8 @@ void test_weather_provider_requests_parsers_and_backoff() {
     range.observe(100u, 25.1f, 54.0f);
     services::WeatherSyncStatus st{};
     st.state = services::WeatherSyncState::kOk;
-    st.lastAttemptUtcSec = 123456u;
-    st.lastSuccessUtcSec = 123456u;
+    st.lastAttemptUtcSec = 1780747200ULL;
+    st.lastSuccessUtcSec = 1780747200ULL;
     struct BufCtx {
         char data[768]{};
         size_t len = 0u;

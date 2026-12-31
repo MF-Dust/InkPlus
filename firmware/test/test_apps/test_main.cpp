@@ -1287,14 +1287,26 @@ void test_clock_regions_manual_sync_and_refresh() {
     checkTime({2026, 3, 29, 1, 0}, "03:00");
     checkTime({2026, 10, 25, 0, 59}, "02:59");
     checkTime({2026, 10, 25, 1, 0}, "02:00");
+    // localToUtcSeconds reverses displayOffset for fixed, Shanghai, and Berlin DST.
+    const DateTime berlinSummer{2026, 7, 1, 14, 0, 0};
+    const DateTime berlinSummerUtc{2026, 7, 1, 12, 0, 0};
+    TEST_ASSERT_TRUE(services::localToUtcSeconds(cfg, berlinSummer) == berlinSummerUtc.seconds());
+    const DateTime berlinWinter{2026, 1, 15, 14, 0, 0};
+    const DateTime berlinWinterUtc{2026, 1, 15, 13, 0, 0};
+    TEST_ASSERT_TRUE(services::localToUtcSeconds(cfg, berlinWinter) == berlinWinterUtc.seconds());
+    cfg.timeRegion = static_cast<uint8_t>(services::TimeRegion::kShanghai);
+    cfg.utcOffsetMinutes = 0;
+    const DateTime shanghaiLocal{2026, 12, 28, 1, 0, 0};
+    const DateTime shanghaiUtc{2026, 12, 27, 17, 0, 0};
+    TEST_ASSERT_TRUE(services::localToUtcSeconds(cfg, shanghaiLocal) == shanghaiUtc.seconds());
 
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
-    struct Probe { unsigned calls = 0; uint32_t utc = 0; bool ready = true; } probe;
+    struct Probe { unsigned calls = 0; uint64_t utc = 0; bool ready = true; } probe;
     runtime::RuntimeHooks hooks{};
     hooks.userData = &probe;
-    hooks.onSyncUtcSeconds = [](void* ptr, uint32_t seconds) {
+    hooks.onSyncUtcSeconds = [](void* ptr, uint64_t seconds) {
         auto& p = *static_cast<Probe*>(ptr);
         ++p.calls;
         p.utc = seconds;
@@ -1325,8 +1337,8 @@ void test_clock_regions_manual_sync_and_refresh() {
     for (int i = 0; i < 4; ++i) act(A::kConfirm);
     TEST_ASSERT_EQUAL_UINT(1, probe.calls);
     const auto expected = DateTime{2024, 2, 29, 10, 20, 0}.seconds();
-    TEST_ASSERT_EQUAL_UINT32(expected, probe.utc);
-    TEST_ASSERT_EQUAL_UINT32(expected, state.utcSeconds);
+    TEST_ASSERT_TRUE(expected == probe.utc);
+    TEST_ASSERT_TRUE(expected == state.utcSeconds);
     probe.ready = false;
     for (int i = 0; i < 6; ++i) act(A::kConfirm);
     TEST_ASSERT_EQUAL_UINT(2, probe.calls);
@@ -2614,7 +2626,8 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     sd.parts[1].totalBytes = 2u * 1024u * 1024u;
     sd.parts[1].freeBytes = 512u * 1024u;
     std::snprintf(sd.parts[1].path, sizeof(sd.parts[1].path), "/mnt/mmcblk0p2");
-    std::snprintf(sd.parts[1].label, sizeof(sd.parts[1].label), "Books");
+    // 5-CJK + 1-ASCII UTF-8 label (16 bytes) verifies no 11-byte UTF-8 truncation.
+    std::snprintf(sd.parts[1].label, sizeof(sd.parts[1].label), "我的电子书1");
     sd.parts[2] = {};
     sd.parts[2].number = 3u;
     sd.parts[2].startLba = 1500u;
@@ -2686,9 +2699,12 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     TEST_ASSERT_EQUAL_STRING("文件", rt.topScreen()->barTitle());
 
     // First SD entry is partition 2 because its start LBA is lower.
+    ws = rt.arena().files();
+    TEST_ASSERT_NOT_NULL(ws);
+    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", ws->entries[1].name);
     act(core::Action::kNext);
     act(core::Action::kConfirm);
-    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - Books", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", rt.topScreen()->barTitle());
     ws = rt.arena().files();
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
     TEST_ASSERT_EQUAL_STRING("books", ws->entries[0].name);
@@ -2725,7 +2741,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     refList.setSelected(0u);
     const core::Rect row2 = refList.rowRect(2u);
     refList.render(expectedCanvas, font, row2, [](uint16_t idx) -> uikit::ListItemView {
-        if (idx == 2u) return {"mnt/mmcblk0p2", "Books", gfx::icons::kHardDrive16, false, true};
+        if (idx == 2u) return {"mnt/mmcblk0p2", "我的电子书1", gfx::icons::kHardDrive16, false, true};
         return {"", nullptr, nullptr, false, false};
     });
     for (int16_t y = row2.y; y < row2.bottom(); ++y) {
@@ -2919,6 +2935,167 @@ void test_settings_hw_and_sw_info_pages_replace_device_info_dialog() {
     runHwSwInfoProfile(1);
 }
 
+void test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    const char* path = "/books/orient.txt";
+    const char* book = "Chapter 1 Orientation\nFresh canvas per frame must restore landscape viewport.\n";
+    TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>(book), std::strlen(book)));
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().readingOrientation = static_cast<uint8_t>(services::Orientation::kPortrait);
+
+    static gfx::StaticFramebuffer<296, 128> fb, refFb;
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000u;
+
+    auto renderFresh = [&]() {
+        // Mirror embedded loop(), which constructs a fresh default-landscape Canvas each iteration.
+        gfx::Canvas fresh = fb.makeCanvas();
+        return rt.render(fresh, font, panel);
+    };
+    auto act = [&](core::Action a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        renderFresh();
+    };
+
+    rt.start({0, 0, 296, 128}, now);
+    renderFresh();
+    refFb = fb;
+
+    // Open book in portrait: viewport switches to 128x296.
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    renderFresh();
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().h);
+
+    // Toggle Orientation from Portrait -> Landscape in Reader Layout subview.
+    act(core::Action::kConfirm);  // Reader menu
+    act(core::Action::kNext);     // Jump
+    act(core::Action::kNext);     // Type / Layout
+    act(core::Action::kConfirm);  // Enter Layout subview
+    act(core::Action::kNext);     // Layout preset
+    act(core::Action::kNext);     // Orientation
+    act(core::Action::kConfirm);  // Portrait -> Landscape
+
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::Orientation::kLandscape),
+                            rt.config().readingOrientation);
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().h);
+
+    // Back to body, verify full redraw consistency in landscape.
+    act(core::Action::kBack);
+    const auto landBody = fb;
+    rt.compositor().invalidateFull(false);
+    renderFresh();
+    TEST_ASSERT_EQUAL_MEMORY(landBody.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // Switch back to portrait, then press Home to return to landscape Launcher.
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // Landscape -> Portrait
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().h);
+
+    act(core::Action::kHome);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+    TEST_ASSERT_EQUAL_INT16(296, rt.compositor().viewport().w);
+    TEST_ASSERT_EQUAL_INT16(128, rt.compositor().viewport().h);
+    const auto homeAfterPortrait = fb;
+    rt.compositor().invalidateFull(true);
+    renderFresh();
+    TEST_ASSERT_EQUAL_MEMORY(homeAfterPortrait.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
+template <int16_t W, int16_t H>
+void verify_transfer_ap_password_viewport() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+
+    static gfx::StaticFramebuffer<W, H> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency, &emergency);
+    NullPanel panel;
+
+    rt.start(canvas.bounds(), 1000u);
+    rt.render(canvas, font, panel);
+
+    rt.commands().push(core::Command::pushApp(core::AppId::kTransfer));
+    rt.processCommands();
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kTransfer),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+
+    runtime::TransferWorkspace* ws = rt.arena().transfer();
+    TEST_ASSERT_NOT_NULL(ws);
+    TEST_ASSERT_TRUE(ws->isApMode);
+    TEST_ASSERT_TRUE(ws->apPass[0] != '\0');
+
+    // Render with password A.
+    std::snprintf(ws->apSsid, sizeof(ws->apSsid), "InkSlip-1A2B");
+    std::snprintf(ws->apPass, sizeof(ws->apPass), "abcd2345");
+    std::snprintf(ws->url, sizeof(ws->url), "http://192.168.4.1");
+    std::snprintf(ws->pairingPin, sizeof(ws->pairingPin), "123456");
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    const auto framePassA = fb;
+
+    // Changing apPass must visibly update the framebuffer in AP mode.
+    std::snprintf(ws->apPass, sizeof(ws->apPass), "wxyz6789");
+    rt.compositor().invalidate(rt.compositor().contentRect());
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(std::memcmp(framePassA.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
+
+    // Partial redraw of contentRect must match full redraw byte-for-byte.
+    const auto framePassBPartial = fb;
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(framePassBPartial.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // Toggling Wi-Fi QR via kNext must also match full redraw byte-for-byte.
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, 1100u));
+    rt.render(canvas, font, panel);
+    const auto frameQrPartial = fb;
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameQrPartial.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // In STA mode, apPass is never displayed even if non-empty.
+    ws->isApMode = false;
+    std::snprintf(ws->staIp, sizeof(ws->staIp), "192.168.1.42");
+    std::snprintf(ws->url, sizeof(ws->url), "http://192.168.1.42");
+    std::snprintf(ws->apPass, sizeof(ws->apPass), "wxyz6789");
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    const auto frameStaWithPass = fb;
+
+    ws->apPass[0] = '\0';
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameStaWithPass.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
+void test_transfer_screen_displays_ap_password_on_dual_viewports() {
+    verify_transfer_ap_password_viewport<296, 128>();
+    verify_transfer_ap_password_viewport<400, 300>();
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_rss_offline_reading_navigation_and_redraw);
@@ -2927,6 +3104,8 @@ int main() {
     RUN_TEST(test_rss_config_validation_backup_and_write_only_key);
     RUN_TEST(test_all_8_apps_navigation_and_standby_on_dual_viewports);
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
+    RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
+    RUN_TEST(test_transfer_screen_displays_ap_password_on_dual_viewports);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
     RUN_TEST(test_settings_wifi_pages_and_failed_save);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);

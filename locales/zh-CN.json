@@ -173,6 +173,7 @@
         "title": "传书模式",
         "lanLabel": "局域网",
         "apLabel": "热点",
+        "passLabel": "密码",
         "pinLabel": "配对码",
         "switchHint": "短按切二维码  长按返回退出",
         "backHint": "长按返回键停止传书并退出",

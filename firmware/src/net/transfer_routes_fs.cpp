@@ -36,9 +36,8 @@ void TransferServer::handleFsList() {
     vfs::FileBrowser browser(*rt_.vfs(), rt_.sdStorage());
     const size_t count = browser.list(path, ws->fileEntries, runtime::TransferWorkspace::kMaxFileEntries,
                                       nullptr, rt_.config().showSystemFilesEnabled);
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelFsListResponsePath));
     w.str(path);
@@ -242,9 +241,8 @@ void TransferServer::handleBookStateGet() {
         sendError(api::kErrNotFound, api::kErrNotFoundStatus);
         return;
     }
-    beginJson(200);
     JsonWriter w;
-    w.begin(sink, &server_);
+    beginJson(200, w);
     w.objectStart();
     w.key(PGM_C(api::kModelBookStateResponsePath));
     w.str(path);

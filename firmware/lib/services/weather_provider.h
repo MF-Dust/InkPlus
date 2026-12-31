@@ -35,8 +35,8 @@ struct WeatherSyncStatus {
     WeatherSyncState state = WeatherSyncState::kIdle;
     WeatherSyncError error = WeatherSyncError::kNone;
     uint8_t consecutiveFailures = 0u;
-    uint32_t lastAttemptUtcSec = 0u;
-    uint32_t lastSuccessUtcSec = 0u;
+    uint64_t lastAttemptUtcSec = 0u;
+    uint64_t lastSuccessUtcSec = 0u;
 };
 
 struct HttpRequestSpec {
@@ -70,8 +70,8 @@ bool parseSeniverseNow(const char* json, WeatherSnapshot& inout);
 bool parseSeniverseDaily(const char* json, WeatherSnapshot& inout);
 bool parseAmapLive(const char* json, WeatherSnapshot& inout);
 bool parseAmapForecast(const char* json, WeatherSnapshot& inout);
-bool parseCustomHttpWeather(const char* json, uint32_t utcSec, WeatherSnapshot& out);
+bool parseCustomHttpWeather(const char* json, uint64_t utcSec, WeatherSnapshot& out);
 
-bool finalizeSyncedWeather(WeatherSnapshot& snap, uint32_t utcSec);
+bool finalizeSyncedWeather(WeatherSnapshot& snap, uint64_t utcSec);
 
 }  // namespace services

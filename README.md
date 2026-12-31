@@ -48,6 +48,15 @@ python -m platformio run -e native_sim
 
 末行 JSON 中 `activeApp` 应为 `1`，可用 PBM 查看器打开 `reader.pbm`（再加一次 `confirm` 可预览阅读菜单）。更多命令见[模拟器说明](docs/development.md#模拟器)。
 
+启动实时固件模拟器：
+
+```powershell
+# Windows：打开 GDI 窗口；关闭窗口或按 Q 退出
+.pio/build/native_sim/program.exe --live --viewport 296x128
+```
+
+实时模式运行同一个 `AppRuntime` tick/render 循环，方向键或 WASD 移动，Enter/Space 确认，Esc/B 返回，H 回到首页。Linux/macOS 在交互式终端中使用 ASCII 画面；可用 `--scale N` 调整窗口缩放、`--fps N` 调整帧率，也可带 `--script` 先进入指定页面。
+
 ## 平台与状态
 
 | 目标 | 当前状态 |

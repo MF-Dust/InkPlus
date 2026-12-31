@@ -9,6 +9,7 @@
 #include "fhs_paths.h"
 #include "progmem.h"
 #include "system_bar.h"
+#include "utf8.h"
 #include "wifi_history.h"
 
 namespace apps {
@@ -500,8 +501,10 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                                        : ctx.config.uiFontPath;
                 const size_t targetCap = sizeof(ctx.config.readingFontPath);
                 if (v == 0) {
-                    targetPath[0] = '\0';
-                    save();
+                    if (targetPath[0] != '\0') {
+                        targetPath[0] = '\0';
+                        save();
+                    }
                 } else if (v > 0) {
                     char picked[sizeof(ctx.config.readingFontPath)]{};
                     visitExternalFontCandidates(ctx.vfs, ctx.sdStorage, targetPath,
@@ -510,7 +513,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                                                         std::snprintf(picked, sizeof(picked), "%s", path);
                                                     }
                                                 });
-                    if (picked[0] != '\0') {
+                    if (picked[0] != '\0' && std::strcmp(targetPath, picked) != 0) {
                         std::snprintf(targetPath, targetCap, "%s", picked);
                         save();
                     }
@@ -615,9 +618,10 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             case kDlgMinute: {
                 editUtc_.minute = v;
                 editUtc_.second = 0;
+                const uint64_t utcSec = services::localToUtcSeconds(ctx.config, editUtc_);
                 auto command = core::Command::simple(core::CommandType::kSetUtc);
-                if (editUtc_.valid()) command.utcSeconds = editUtc_.seconds();
-                if (!editUtc_.valid() || !ctx.commands.push(command)) {
+                command.utcSeconds = utcSec;
+                if (utcSec == 0ULL || !ctx.commands.push(command)) {
                     ctx.compositor.showToast(tr(lang, StrId::kSettingsSyncFailed), ctx.state.nowMs);
                 }
                 break;
@@ -696,16 +700,16 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     const char* activePath = isReading ? ctx.config.readingFontPath : ctx.config.uiFontPath;
                     char optBuf[uikit::OptionPicker::kMaxOptions][20]{};
                     const char* opts[uikit::OptionPicker::kMaxOptions]{};
-                    std::snprintf(optBuf[0], sizeof(optBuf[0]), "%s",
-                                  tr(lang, StrId::kSettingsFontDefault));
+                    gfx::copyUtf8Truncated(optBuf[0], sizeof(optBuf[0]),
+                                           tr(lang, StrId::kSettingsFontDefault));
                     opts[0] = optBuf[0];
                     uint8_t count = 1u;
                     uint8_t cur = 0u;
                     visitExternalFontCandidates(ctx.vfs, ctx.sdStorage, activePath,
                                                 [&](uint8_t idx, const char* path) {
                                                     if (idx < uikit::OptionPicker::kMaxOptions) {
-                                                        std::snprintf(optBuf[idx], sizeof(optBuf[idx]),
-                                                                      "%s", vfs::baseName(path));
+                                                        gfx::copyUtf8Truncated(optBuf[idx], sizeof(optBuf[idx]),
+                                                                               vfs::baseName(path));
                                                         opts[idx] = optBuf[idx];
                                                         if (activePath[0] != '\0' &&
                                                             std::strcmp(activePath, path) == 0) {
@@ -935,11 +939,14 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 case SettingId::kWeatherStatus:
                     ctx.commands.push(core::Command::syncWeather(true));
                     break;
-                case SettingId::kManualTime:
-                    editUtc_ = ctx.state.timeValid ? telemetry::DateTime::fromSeconds(ctx.state.utcSeconds)
-                                                    : telemetry::DateTime{2026, 1, 1};
+                case SettingId::kManualTime: {
+                    const telemetry::DateTime local =
+                        ctx.state.timeValid ? services::localTime(ctx.config, ctx.state.utcSeconds)
+                                            : telemetry::DateTime{2026, 1, 1};
+                    editUtc_ = local.valid() ? local : telemetry::DateTime{2026, 1, 1};
                     stepper(kDlgYear, StrId::kSettingsYear, editUtc_.year, 2020, 2099);
                     break;
+                }
                 case SettingId::kTurnCustom:
                     stepper(kDlgTurnCustom, StrId::kSettingsTurnCustom,
                             ctx.config.autoTurnIntervalSeconds ? ctx.config.autoTurnIntervalSeconds : 15, 10, 120, 5, "s");
@@ -1087,7 +1094,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     std::snprintf(valBuf, sizeof(valBuf), "%s", services::i18n::localeNativeName(lang));
                     break;
             }
-            return {tr(lang, grp.titleId), valBuf, grp.icon16, false, true};
+            return uikit::ListItemView::navigation(tr(lang, grp.titleId), valBuf, grp.icon16);
         });
         return;
     }
@@ -1096,258 +1103,265 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         valBuf[0] = '\0';
         switch (settingAt(idx)) {
             case SettingId::kLanguage:
-                return {tr(lang, StrId::kSettingsLanguage), services::i18n::localeNativeName(lang),
-                        gfx::icons::kGlobe16, false, true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsLanguage),
+                                                     services::i18n::localeNativeName(lang),
+                                                     gfx::icons::kGlobe16);
             case SettingId::kFontSize:
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonFontSizeFmt),
                               static_cast<unsigned>(cfg_ ? cfg_->readingFontSizePx : 12u));
-                return {tr(lang, StrId::kSettingsFontSize), valBuf, gfx::icons::kType16, false, true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsFontSize), valBuf,
+                                                     gfx::icons::kType16);
             case SettingId::kExternalFont:
                 if (cfg_ && cfg_->readingFontPath[0] != '\0') {
-                    std::snprintf(valBuf, sizeof(valBuf), "%.20s", vfs::baseName(cfg_->readingFontPath));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), vfs::baseName(cfg_->readingFontPath));
                 } else {
-                    std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsFontDefault));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), tr(lang, StrId::kSettingsFontDefault));
                 }
-                return {tr(lang, StrId::kSettingsFont), valBuf, gfx::icons::kType16,
-                        cfg_ && cfg_->readingFontPath[0] != '\0', true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsFont), valBuf,
+                                                     gfx::icons::kType16);
             case SettingId::kUiFont:
                 if (cfg_ && cfg_->uiFontPath[0] != '\0') {
-                    std::snprintf(valBuf, sizeof(valBuf), "%.20s", vfs::baseName(cfg_->uiFontPath));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), vfs::baseName(cfg_->uiFontPath));
                 } else {
-                    std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsFontDefault));
+                    gfx::copyUtf8Truncated(valBuf, sizeof(valBuf), tr(lang, StrId::kSettingsFontDefault));
                 }
-                return {tr(lang, StrId::kSettingsUiFont), valBuf, gfx::icons::kType16,
-                        cfg_ && cfg_->uiFontPath[0] != '\0', true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsUiFont), valBuf,
+                                                     gfx::icons::kType16);
             case SettingId::kLayout:
-                return {tr(lang, StrId::kSettingsLayout),
-                        settingsLayoutLabel(cfg_ ? cfg_->readingLayout : 0u, lang),
-                        gfx::icons::kList16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsLayout),
+                    settingsLayoutLabel(cfg_ ? cfg_->readingLayout : 0u, lang),
+                    gfx::icons::kList16);
             case SettingId::kOrientation:
-                return {tr(lang, StrId::kSettingsOrientation),
-                        (cfg_ && cfg_->readingOrientation == 1u) ? tr(lang, StrId::kSettingsOrientPort)
-                                                          : tr(lang, StrId::kSettingsOrientLand),
-                        gfx::icons::kRotateCcw16, false, true};
-            case SettingId::kSystemBar: {
-                const bool on = cfg_ && cfg_->readerStatusBarEnabled;
-                return {tr(lang, StrId::kSettingsSystemBar),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kList16, on, false};
-            }
-            case SettingId::kKinsoku: {
-                const bool on = cfg_ && cfg_->kinsokuEnabled;
-                return {tr(lang, StrId::kSettingsKinsoku),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kType16, on, false};
-            }
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsOrientation),
+                    (cfg_ && cfg_->readingOrientation == 1u) ? tr(lang, StrId::kSettingsOrientPort)
+                                                             : tr(lang, StrId::kSettingsOrientLand),
+                    gfx::icons::kRotateCcw16);
+            case SettingId::kSystemBar:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsSystemBar),
+                                                   cfg_ && cfg_->readerStatusBarEnabled,
+                                                   gfx::icons::kList16);
+            case SettingId::kKinsoku:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsKinsoku),
+                                                   cfg_ && cfg_->kinsokuEnabled,
+                                                   gfx::icons::kType16);
             case SettingId::kWordWrap: {
                 const bool keep = cfg_ && cfg_->asciiWordWrapEnabled;
-                return {tr(lang, StrId::kSettingsWordWrap),
-                        keep ? tr(lang, StrId::kSettingsWordKeep)
-                             : tr(lang, StrId::kSettingsWordSplit),
-                        gfx::icons::kType16, keep, false};
+                return uikit::ListItemView::toggle(
+                    tr(lang, StrId::kSettingsWordWrap), keep, gfx::icons::kType16,
+                    keep ? tr(lang, StrId::kSettingsWordKeep)
+                         : tr(lang, StrId::kSettingsWordSplit));
             }
             case SettingId::kFullCleanEvery:
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonPagesFmt),
                               static_cast<unsigned>(cfg_ ? cfg_->fullCleanIntervalPages : 10u));
-                return {tr(lang, StrId::kSettingsFullClean), valBuf, gfx::icons::kRefreshCw16, false, true};
-            case SettingId::kInvertDisplay: {
-                const bool on = cfg_ && cfg_->invertDisplayEnabled;
-                return {tr(lang, StrId::kSettingsInvertDisplay),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kMoon16, on, false};
-            }
+                return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsFullClean), valBuf,
+                                                    gfx::icons::kRefreshCw16);
+            case SettingId::kInvertDisplay:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsInvertDisplay),
+                                                   cfg_ && cfg_->invertDisplayEnabled,
+                                                   gfx::icons::kMoon16);
             case SettingId::kManualClean:
-                return {tr(lang, StrId::kSettingsManualClean), tr(lang, StrId::kCommonRun),
-                        gfx::icons::kEraser16, false, false};
+                return uikit::ListItemView::action(tr(lang, StrId::kSettingsManualClean),
+                                                   tr(lang, StrId::kCommonRun),
+                                                   gfx::icons::kEraser16);
             case SettingId::kBatteryDisplay:
-                return {tr(lang, StrId::kSettingsBatteryDisplay),
-                        batteryDisplayLabel(cfg_ ? cfg_->batteryDisplay : 0u, lang),
-                        gfx::icons::kBattery16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsBatteryDisplay),
+                    batteryDisplayLabel(cfg_ ? cfg_->batteryDisplay : 0u, lang),
+                    gfx::icons::kBattery16);
             case SettingId::kSleepNow:
-                return {tr(lang, StrId::kSettingsSleepNow), tr(lang, StrId::kCommonRun),
-                        gfx::icons::kMoon16, false, false};
+                return uikit::ListItemView::action(tr(lang, StrId::kSettingsSleepNow),
+                                                   tr(lang, StrId::kCommonRun),
+                                                   gfx::icons::kMoon16);
             case SettingId::kStandbyMode: {
                 const StrId modeIds[4] = {
                     StrId::kSettingsStandbyCard, StrId::kSettingsStandbyFreeze,
                     StrId::kSettingsStandbyMemo, StrId::kSettingsStandbyWallpaper,
                 };
                 const uint8_t m = (cfg_ && cfg_->standbyMode < 4u) ? cfg_->standbyMode : 0u;
-                return {tr(lang, StrId::kSettingsStandbyMode), tr(lang, modeIds[m]),
-                        gfx::icons::kImage16, false, true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsStandbyMode),
+                                                     tr(lang, modeIds[m]), gfx::icons::kImage16);
             }
             case SettingId::kAutoSleep: {
                 const uint16_t mins = cfg_ ? cfg_->autoSleepMinutes : 10u;
                 if (mins == 0u) {
-                    return {tr(lang, StrId::kSettingsAutoSleep), tr(lang, StrId::kCommonOff),
-                            gfx::icons::kClock16, false, true};
+                    return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsAutoSleep),
+                                                        tr(lang, StrId::kCommonOff),
+                                                        gfx::icons::kClock16);
                 }
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonMinutesFmt),
                               static_cast<unsigned>(mins));
-                return {tr(lang, StrId::kSettingsAutoSleep), valBuf, gfx::icons::kClock16, false, true};
+                return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsAutoSleep), valBuf,
+                                                    gfx::icons::kClock16);
             }
-            case SettingId::kLowPowerIdle: {
-                const bool on = cfg_ && cfg_->lowPowerIdleEnabled;
-                return {tr(lang, StrId::kSettingsLowPowerIdle),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kPower16, on, false};
-            }
+            case SettingId::kLowPowerIdle:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsLowPowerIdle),
+                                                   cfg_ && cfg_->lowPowerIdleEnabled,
+                                                   gfx::icons::kPower16);
             case SettingId::kTimeZone:
                 formatUtcZone(valBuf, sizeof(valBuf), cfg_ ? cfg_->utcOffsetMinutes : 0);
-                return {tr(lang, StrId::kSettingsTimeZone), valBuf, gfx::icons::kClock16, false, true};
+                return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsTimeZone), valBuf,
+                                                    gfx::icons::kClock16);
             case SettingId::kQuickHold:
-                return {tr(lang, StrId::kSettingsQuickHold),
-                        settingsQuickHoldLabel(cfg_ ? cfg_->quickHoldAction : 0u, lang),
-                        gfx::icons::kPower16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsQuickHold),
+                    settingsQuickHoldLabel(cfg_ ? cfg_->quickHoldAction : 0u, lang),
+                    gfx::icons::kPower16);
             case SettingId::kRightKeyPin:
-                return {tr(lang, StrId::kSettingsRightKeyPin),
-                        settingsRightKeyPinLabel(cfg_ ? cfg_->rightKeyPin : 0u, lang),
-                        gfx::icons::kCpu16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsRightKeyPin),
+                    settingsRightKeyPinLabel(cfg_ ? cfg_->rightKeyPin : 0u, lang),
+                    gfx::icons::kCpu16);
             case SettingId::kRtcChip:
-                return {tr(lang, StrId::kSettingsRtcChip),
-                        (cfg_ && cfg_->rtcChip == 1u) ? "RX8025T" : "BL8025T",
-                        gfx::icons::kClock16, false, true};
-            case SettingId::kSdEnabled: {
-                const bool on = cfg_ && cfg_->sdEnabled;
-                return {tr(lang, StrId::kSettingsSdEnabled),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kHardDrive16, on, false};
-            }
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsRtcChip),
+                    (cfg_ && cfg_->rtcChip == 1u) ? "RX8025T" : "BL8025T",
+                    gfx::icons::kClock16);
+            case SettingId::kSdEnabled:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsSdEnabled),
+                                                   cfg_ && cfg_->sdEnabled,
+                                                   gfx::icons::kHardDrive16);
             case SettingId::kSdMaxFreq:
-                return {tr(lang, StrId::kSettingsSdMaxFreq),
-                        settingsSdMaxFreqLabel(cfg_ ? cfg_->sdMaxFrequency : 0u, lang),
-                        gfx::icons::kGauge16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsSdMaxFreq),
+                    settingsSdMaxFreqLabel(cfg_ ? cfg_->sdMaxFrequency : 0u, lang),
+                    gfx::icons::kGauge16);
             case SettingId::kWifiNetwork:
-                return {tr(lang, StrId::kSettingsWifiNetwork),
-                        cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid : tr(lang, StrId::kSettingsWifiNetworkNone),
-                        gfx::icons::kWifi16, false, true};
+                return uikit::ListItemView::navigation(
+                    tr(lang, StrId::kSettingsWifiNetwork),
+                    cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid : tr(lang, StrId::kSettingsWifiNetworkNone),
+                    gfx::icons::kWifi16);
             case SettingId::kFileManagerMode:
-                return {tr(lang, StrId::kSettingsFileManagerMode),
-                        settingsFileManagerModeLabel(
-                            cfg_ ? cfg_->fileManagerMode
-                                 : static_cast<uint8_t>(services::FileManagerMode::kSimple),
-                            lang),
-                        gfx::icons::kFolder16, false, true};
-            case SettingId::kShowSystemFiles: {
-                const bool on = cfg_ && cfg_->showSystemFilesEnabled;
-                return {tr(lang, StrId::kSettingsShowSystemFiles),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kFolder16, on, false};
-            }
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsFileManagerMode),
+                    settingsFileManagerModeLabel(
+                        cfg_ ? cfg_->fileManagerMode
+                             : static_cast<uint8_t>(services::FileManagerMode::kSimple),
+                        lang),
+                    gfx::icons::kFolder16);
+            case SettingId::kShowSystemFiles:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsShowSystemFiles),
+                                                   cfg_ && cfg_->showSystemFilesEnabled,
+                                                   gfx::icons::kFolder16);
             case SettingId::kBatteryCal: {
                 const int16_t mv = cfg_ ? cfg_->batteryCalibrationMv : 0;
                 std::snprintf(valBuf, sizeof(valBuf), mv > 0 ? "+%d mV" : "%d mV", static_cast<int>(mv));
-                return {tr(lang, StrId::kSettingsBatteryCal), valBuf, gfx::icons::kBattery16, mv != 0, true};
+                return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsBatteryCal), valBuf,
+                                                    gfx::icons::kBattery16);
             }
-            case SettingId::kBarClock: {
-                const bool on = cfg_ && cfg_->systemBarClockEnabled;
-                return {tr(lang, StrId::kSettingsBarClock),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kClock16, on, false};
-            }
-            case SettingId::kBarStorage: {
-                const bool on = cfg_ && cfg_->systemBarSdEnabled;
-                return {tr(lang, StrId::kSettingsBarStorage),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kHardDrive16, on, false};
-            }
-            case SettingId::kBarNetwork: {
-                const bool on = cfg_ && cfg_->systemBarNetworkEnabled;
-                return {tr(lang, StrId::kSettingsBarNetwork),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kWifi16, on, false};
-            }
-            case SettingId::kBarBattery: {
-                const bool on = cfg_ && cfg_->systemBarBatteryEnabled;
-                return {tr(lang, StrId::kSettingsBarBattery),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kBattery16, on, false};
-            }
+            case SettingId::kBarClock:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarClock),
+                                                   cfg_ && cfg_->systemBarClockEnabled,
+                                                   gfx::icons::kClock16);
+            case SettingId::kBarStorage:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarStorage),
+                                                   cfg_ && cfg_->systemBarSdEnabled,
+                                                   gfx::icons::kHardDrive16);
+            case SettingId::kBarNetwork:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarNetwork),
+                                                   cfg_ && cfg_->systemBarNetworkEnabled,
+                                                   gfx::icons::kWifi16);
+            case SettingId::kBarBattery:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarBattery),
+                                                   cfg_ && cfg_->systemBarBatteryEnabled,
+                                                   gfx::icons::kBattery16);
             case SettingId::kClockFormat:
-                return {tr(lang, StrId::kSettingsClockFormat),
-                        (cfg_ && cfg_->clock12HourEnabled) ? "12h" : "24h",
-                        gfx::icons::kClock16, false, true};
-            case SettingId::kClockMinimal: {
-                const bool on = cfg_ && cfg_->clockMinimalEnabled;
-                return {tr(lang, StrId::kSettingsClockMinimal),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kClock16, on, false};
-            }
-            case SettingId::kAutoSync: {
-                const bool on = cfg_ && cfg_->autoTimeSyncEnabled;
-                return {tr(lang, StrId::kSettingsAutoSync),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kRefreshCw16, on, false};
-            }
-            case SettingId::kWeatherSync: {
-                const bool on = cfg_ && cfg_->weatherSyncEnabled;
-                return {tr(lang, StrId::kSettingsWeatherAuto),
-                        on ? tr(lang, StrId::kCommonOn) : tr(lang, StrId::kCommonOff),
-                        gfx::icons::kCloud16, on, false};
-            }
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsClockFormat),
+                    (cfg_ && cfg_->clock12HourEnabled) ? "12h" : "24h",
+                    gfx::icons::kClock16);
+            case SettingId::kClockMinimal:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsClockMinimal),
+                                                   cfg_ && cfg_->clockMinimalEnabled,
+                                                   gfx::icons::kClock16);
+            case SettingId::kAutoSync:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsAutoSync),
+                                                   cfg_ && cfg_->autoTimeSyncEnabled,
+                                                   gfx::icons::kRefreshCw16);
+            case SettingId::kWeatherSync:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsWeatherAuto),
+                                                   cfg_ && cfg_->weatherSyncEnabled,
+                                                   gfx::icons::kCloud16);
             case SettingId::kWeatherInterval: {
                 const uint16_t mins = cfg_ ? cfg_->weatherSyncMinutes : 60u;
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonMinutesFmt),
                               static_cast<unsigned>(mins));
-                return {tr(lang, StrId::kSettingsWeatherInterval), valBuf, gfx::icons::kClock16, false, true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsWeatherInterval), valBuf,
+                                                     gfx::icons::kClock16);
             }
             case SettingId::kWeatherStatus: {
                 const char* st = state_ ? services::weatherSyncStateTag(state_->weatherSync.state) : "";
                 INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), st);
-                return {tr(lang, StrId::kSettingsWeatherNow), valBuf, gfx::icons::kRefreshCw16, false, true};
+                return uikit::ListItemView::action(
+                    tr(lang, StrId::kSettingsWeatherNow),
+                    valBuf[0] ? valBuf : tr(lang, StrId::kCommonRun),
+                    gfx::icons::kRefreshCw16);
             }
             case SettingId::kManualTime:
-                return {tr(lang, StrId::kSettingsManualTime), nullptr, gfx::icons::kClock16, false, true};
+                return uikit::ListItemView::navigation(tr(lang, StrId::kSettingsManualTime), nullptr,
+                                                       gfx::icons::kClock16);
             case SettingId::kTurnCustom: {
                 const uint16_t sec = cfg_ ? cfg_->autoTurnIntervalSeconds : 0u;
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonSecondsFmt),
                               static_cast<unsigned>(sec));
-                return {tr(lang, StrId::kSettingsTurnCustom),
-                        sec ? valBuf : tr(lang, StrId::kCommonOff), gfx::icons::kClock16, false, true};
+                return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsTurnCustom),
+                                                    sec ? valBuf : tr(lang, StrId::kCommonOff),
+                                                    gfx::icons::kClock16);
             }
             case SettingId::kClockClean: {
                 const uint16_t mins = cfg_ ? cfg_->clockFullCleanMinutes : 0u;
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonMinutesFmt),
                               static_cast<unsigned>(mins));
-                return {tr(lang, StrId::kSettingsClockClean), valBuf, gfx::icons::kRefreshCw16, false, true};
+                return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsClockClean), valBuf,
+                                                    gfx::icons::kRefreshCw16);
             }
             case SettingId::kRegion:
-                return {tr(lang, StrId::kSettingsRegion),
-                        tr(lang, cfg_ && cfg_->timeRegion == 1 ? StrId::kSettingsShanghai :
-                                 (cfg_ && cfg_->timeRegion == 2) ? StrId::kSettingsBerlin : StrId::kSettingsFixed),
-                        gfx::icons::kGlobe16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsRegion),
+                    tr(lang, cfg_ && cfg_->timeRegion == 1 ? StrId::kSettingsShanghai :
+                             (cfg_ && cfg_->timeRegion == 2) ? StrId::kSettingsBerlin : StrId::kSettingsFixed),
+                    gfx::icons::kGlobe16);
             case SettingId::kStartupScreen:
-                return {tr(lang, StrId::kSettingsStartupScreen),
-                        cfg_ && cfg_->startupScreen == 2u ? tr(lang, StrId::kSettingsStartupLast)
-                        : (cfg_ && cfg_->startupScreen == 1u)
-                            ? tr(lang, StrId::kSettingsStartupReader)
-                            : tr(lang, StrId::kSettingsStartupLauncher),
-                        gfx::icons::kBookOpen16, false, true};
+                return uikit::ListItemView::selector(
+                    tr(lang, StrId::kSettingsStartupScreen),
+                    cfg_ && cfg_->startupScreen == 2u ? tr(lang, StrId::kSettingsStartupLast)
+                    : (cfg_ && cfg_->startupScreen == 1u)
+                        ? tr(lang, StrId::kSettingsStartupReader)
+                        : tr(lang, StrId::kSettingsStartupLauncher),
+                    gfx::icons::kBookOpen16);
             case SettingId::kAutoTurn: {
                 const uint16_t sec = autoTurn_ ? autoTurn_->intervalSeconds() : 0u;
                 if (sec == 0u) {
-                    return {tr(lang, StrId::kSettingsAutoTurn), tr(lang, StrId::kCommonOff),
-                            gfx::icons::kClock16, false, true};
+                    return uikit::ListItemView::selector(tr(lang, StrId::kSettingsAutoTurn),
+                                                         tr(lang, StrId::kCommonOff),
+                                                         gfx::icons::kClock16);
                 }
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonSecondsFmt),
                               static_cast<unsigned>(sec));
-                return {tr(lang, StrId::kSettingsAutoTurn), valBuf, gfx::icons::kClock16, true, true};
+                return uikit::ListItemView::selector(tr(lang, StrId::kSettingsAutoTurn), valBuf,
+                                                     gfx::icons::kClock16);
             }
             case SettingId::kClearCache:
-                return {tr(lang, StrId::kSettingsClearCache), tr(lang, StrId::kCommonRun),
-                        gfx::icons::kTrash16, false, false};
+                return uikit::ListItemView::action(tr(lang, StrId::kSettingsClearCache),
+                                                   tr(lang, StrId::kCommonRun),
+                                                   gfx::icons::kTrash16);
             case SettingId::kStorageClear:
-                return {tr(lang, StrId::kSettingsStorageClear), tr(lang, StrId::kCommonRun),
-                        gfx::icons::kEraser16, false, false};
+                return uikit::ListItemView::action(tr(lang, StrId::kSettingsStorageClear),
+                                                   tr(lang, StrId::kCommonRun),
+                                                   gfx::icons::kEraser16);
             case SettingId::kResetDefaults:
-                return {tr(lang, StrId::kSettingsResetConfig), nullptr,
-                        gfx::icons::kRotateCcw16, false, true};
+                return uikit::ListItemView::action(tr(lang, StrId::kSettingsResetConfig),
+                                                   tr(lang, StrId::kSettingsResetOk),
+                                                   gfx::icons::kRotateCcw16);
             case SettingId::kHardwareInfo:
-                return {tr(lang, StrId::kDeviceHwTitle), nullptr,
-                        gfx::icons::kCpu16, false, true};
+                return uikit::ListItemView::navigation(tr(lang, StrId::kDeviceHwTitle), nullptr,
+                                                       gfx::icons::kCpu16);
             case SettingId::kSoftwareInfo:
             default:
-                return {tr(lang, StrId::kDeviceSwTitle), nullptr,
-                        gfx::icons::kInfo16, false, true};
+                return uikit::ListItemView::navigation(tr(lang, StrId::kDeviceSwTitle), nullptr,
+                                                       gfx::icons::kInfo16);
         }
     });
 }
@@ -1361,7 +1375,7 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
     auxBuf[0] = '\0';
 
     auto copyPgm = [&](const char* pgmSrc, const char* fallback) -> const char* {
-        if (!pgmSrc || !pgmSrc[0]) return fallback;
+        if (!pgmSrc || INKSLIP_PGM_READ_U8(pgmSrc) == 0u) return fallback;
         INKSLIP_PGM_STRNCPY(auxBuf, pgmSrc, auxCap - 1u);
         auxBuf[auxCap - 1u] = '\0';
         return auxBuf;

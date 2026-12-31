@@ -16,13 +16,55 @@ struct FocusDelta {
     bool scrolled = false;
 };
 
+enum class ListItemKind : uint8_t {
+    kPlain = 0,   // Quiet key-value / file-size row
+    kNavigation,  // Sub-screen or folder entry (16x16 right chevron)
+    kToggle,      // Binary on/off switch (22x12 0px geometric switch)
+    kSelector,    // Picker or inline cycle option (value + compact up/down chevrons)
+    kStepper,     // Numeric stepper option (compact left/right arrows flanking value)
+    kAction,      // Executable action (1px outlined 0px button)
+    kBadge,       // Active/current status highlight (solid inverted 0px badge)
+};
+
 struct ListItemView {
     const char* primary = nullptr;
     const char* secondary = nullptr;
     const uint8_t* icon16Pgm = nullptr;  // Optional 16x16 PROGMEM Lucide icon
-    bool badge = false;                  // Draw secondary inside 0px inverted badge
-    bool chevron = false;                // Draw 16x16 right chevron indicator
+    bool badge = false;                  // Shorthand for kBadge when kind == kPlain
+    bool chevron = false;                // Shorthand for kNavigation when kind == kPlain
     bool preserveExtension = false;      // Keep file extension visible when ellipsizing primary
+    ListItemKind kind = ListItemKind::kPlain;
+    bool toggled = false;                // Switch state when kind == ListItemKind::kToggle
+
+    static constexpr ListItemView plain(const char* primary, const char* secondary = nullptr,
+                                        const uint8_t* icon = nullptr, bool keepExt = false) {
+        return {primary, secondary, icon, false, false, keepExt, ListItemKind::kPlain, false};
+    }
+    static constexpr ListItemView navigation(const char* primary, const char* secondary = nullptr,
+                                             const uint8_t* icon = nullptr) {
+        return {primary, secondary, icon, false, true, false, ListItemKind::kNavigation, false};
+    }
+    static constexpr ListItemView toggle(const char* primary, bool on,
+                                         const uint8_t* icon = nullptr,
+                                         const char* secondary = nullptr) {
+        return {primary, secondary, icon, false, false, false, ListItemKind::kToggle, on};
+    }
+    static constexpr ListItemView selector(const char* primary, const char* value,
+                                           const uint8_t* icon = nullptr) {
+        return {primary, value, icon, false, false, false, ListItemKind::kSelector, false};
+    }
+    static constexpr ListItemView stepper(const char* primary, const char* value,
+                                          const uint8_t* icon = nullptr) {
+        return {primary, value, icon, false, false, false, ListItemKind::kStepper, false};
+    }
+    static constexpr ListItemView action(const char* primary, const char* label,
+                                         const uint8_t* icon = nullptr) {
+        return {primary, label, icon, false, false, false, ListItemKind::kAction, false};
+    }
+    static constexpr ListItemView statusBadge(const char* primary, const char* tag,
+                                              const uint8_t* icon = nullptr, bool keepExt = false) {
+        return {primary, tag, icon, true, false, keepExt, ListItemKind::kBadge, false};
+    }
 };
 
 // Scrollable viewport-agnostic list widget with focus-row local dirty rects and auto scrollbar.

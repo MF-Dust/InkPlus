@@ -4,12 +4,15 @@
 
 namespace telemetry {
 namespace {
-constexpr uint32_t kDay = 86400;
-constexpr uint32_t kEnd = (80u * 365u + 20u) * kDay;
+constexpr uint64_t kDay = 86400ULL;
+
+constexpr bool isLeapYear(uint16_t year) {
+    return (year % 4u == 0u && year % 100u != 0u) || (year % 400u == 0u);
+}
 
 uint8_t monthLength(uint16_t year, uint8_t month) {
     static constexpr uint8_t lengths[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-    return month == 2 && year % 4 == 0 ? 29 : lengths[month - 1];
+    return month == 2 && isLeapYear(year) ? 29 : lengths[month - 1];
 }
 
 uint8_t bcd(uint8_t v) { return (v / 10) * 16 + v % 10; }
@@ -24,11 +27,20 @@ bool DateTime::valid() const {
            hour < 24 && minute < 60 && second < 60;
 }
 
-uint32_t DateTime::seconds() const {
-    const uint32_t years = year - 2020;
-    uint32_t days = years * 365 + (years + 3) / 4 + day - 1;
-    for (uint8_t m = 1; m < month; ++m) days += monthLength(year, m);
-    return days * kDay + hour * 3600u + minute * 60u + second;
+uint64_t DateTime::seconds() const {
+    if (!valid()) return 0u;
+    const int32_t y = static_cast<int32_t>(year) - (month <= 2u ? 1 : 0);
+    const int32_t era = (y >= 0 ? y : y - 399) / 400;
+    const uint32_t yoe = static_cast<uint32_t>(y - era * 400);
+    const uint32_t m = month;
+    const uint32_t doy = (153u * (m + (m > 2u ? static_cast<uint32_t>(-3) : 9u)) + 2u) / 5u + day - 1u;
+    const uint32_t doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    const int64_t days = static_cast<int64_t>(era) * 146097LL + static_cast<int64_t>(doe) - 719468LL;
+    if (days < 0) return 0u;
+    return static_cast<uint64_t>(days) * kDay +
+           static_cast<uint64_t>(hour) * 3600ULL +
+           static_cast<uint64_t>(minute) * 60ULL +
+           static_cast<uint64_t>(second);
 }
 
 uint8_t DateTime::weekday() const {
@@ -39,22 +51,21 @@ uint8_t DateTime::weekday() const {
     return (y + y / 4 - y / 100 + y / 400 + offsets[month - 1] + day) % 7;
 }
 
-DateTime DateTime::fromSeconds(uint32_t s) {
-    if (s >= kEnd) return {};
-    uint32_t days = s / kDay;
-    uint16_t y = 2020 + (days / 1461) * 4;
-    days %= 1461;
-    while (days >= (y % 4 == 0 ? 366u : 365u)) {
-        days -= y % 4 == 0 ? 366 : 365;
-        ++y;
-    }
-    uint8_t m = 1;
-    while (days >= monthLength(y, m)) {
-        days -= monthLength(y, m);
-        ++m;
-    }
-    return {y, m, static_cast<uint8_t>(days + 1), static_cast<uint8_t>(s / 3600 % 24),
-            static_cast<uint8_t>(s / 60 % 60), static_cast<uint8_t>(s % 60)};
+DateTime DateTime::fromSeconds(uint64_t s) {
+    if (s < kMinUnixSec || s > kMaxUnixSec) return {};
+    const uint64_t days = s / kDay;
+    const uint32_t rem = static_cast<uint32_t>(s % kDay);
+    const uint64_t z = days + 719468ULL;
+    const uint64_t era = z / 146097ULL;
+    const uint32_t doe = static_cast<uint32_t>(z - era * 146097ULL);
+    const uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    const uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    const uint32_t mp = (5u * doy + 2u) / 153u;
+    const uint8_t d = static_cast<uint8_t>(doy - (153u * mp + 2u) / 5u + 1u);
+    const uint8_t m = static_cast<uint8_t>(mp < 10u ? mp + 3u : mp - 9u);
+    const uint16_t y = static_cast<uint16_t>(era * 400ULL + yoe + (m <= 2u ? 1u : 0u));
+    return {y, m, d, static_cast<uint8_t>(rem / 3600u),
+            static_cast<uint8_t>((rem / 60u) % 60u), static_cast<uint8_t>(rem % 60u)};
 }
 
 bool parseDateTime(const char* const fields[6], DateTime& out) {
@@ -161,8 +172,10 @@ void encodeRtc(const DateTime& d, uint8_t (&frame)[8]) {
 }
 
 bool matchesWrite(const DateTime& expected, const RtcSample& actual) {
-    return expected.valid() && actual.status == RtcStatus::Ok && actual.time.valid() &&
-           actual.time.seconds() - expected.seconds() <= 1u;
+    if (!expected.valid() || actual.status != RtcStatus::Ok || !actual.time.valid()) return false;
+    const uint64_t expSec = expected.seconds();
+    const uint64_t actSec = actual.time.seconds();
+    return actSec >= expSec && (actSec - expSec) <= 1u;
 }
 
 void Clock::advance(uint32_t nowMs) {
@@ -171,8 +184,11 @@ void Clock::advance(uint32_t nowMs) {
     if (!valid_ || static_cast<int32_t>(nowMs - tickMs_) < 0) return;
     const uint32_t delta = (nowMs - tickMs_) / 1000u;
     tickMs_ += delta * 1000u; // Keep fractional seconds across ticks and millis() rollover.
+    if (seconds_ > kMaxUnixSec || delta > kMaxUnixSec - seconds_) {
+        valid_ = onRtc_ = false;
+        return;
+    }
     seconds_ += delta;
-    if (seconds_ >= kEnd) valid_ = onRtc_ = false;
 }
 
 void Clock::sync(const DateTime& date, bool rtcVerified, uint32_t nowMs) {
@@ -190,10 +206,10 @@ void Clock::observe(const RtcSample& sample, uint32_t nowMs) {
         onRtc_ = false;
         return;
     }
-    const uint32_t rtc = sample.time.seconds();
+    const uint64_t rtc = sample.time.seconds();
     if (valid_) {
         // A stale RTC must never undo a Web/NTP sync or freeze a running clock.
-        const uint32_t gap = rtc > seconds_ ? rtc - seconds_ : seconds_ - rtc;
+        const uint64_t gap = rtc > seconds_ ? rtc - seconds_ : seconds_ - rtc;
         if (gap > (verifyRecovery_ ? 2u : 5u)) {
             onRtc_ = false;
             return;

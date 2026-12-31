@@ -74,6 +74,8 @@ export function Console({
     system,
     utcOffset,
     setUtcOffset,
+    timeRegion,
+    setTimeRegion,
     online,
     setOnline,
     busy: deviceBusy,
@@ -189,8 +191,11 @@ export function Console({
   );
 
   const handleConfigLoaded = useCallback(
-    (cfg: PublicConfig) => setUtcOffset(cfg.utcOffsetMinutes),
-    [setUtcOffset],
+    (cfg: PublicConfig) => {
+      setUtcOffset(cfg.utcOffsetMinutes);
+      setTimeRegion(cfg.timeRegion);
+    },
+    [setTimeRegion, setUtcOffset],
   );
 
   const pageMeta: Record<NavTab, { title: string; description: string }> = {
@@ -205,6 +210,7 @@ export function Console({
     t,
     system,
     utcOffsetMinutes: utcOffset,
+    timeRegion,
     online,
     busy,
     onRefresh: () => void refresh(),
@@ -277,6 +283,7 @@ export function Console({
                 t={t}
                 caps={system?.caps ?? 0}
                 utcOffsetMinutes={utcOffset}
+                timeRegion={timeRegion}
                 onToast={notify}
                 onConfirm={ask}
               />
@@ -286,6 +293,7 @@ export function Console({
                 t={t}
                 system={system}
                 utcOffsetMinutes={utcOffset}
+                timeRegion={timeRegion}
                 onToast={notify}
                 onConfirm={ask}
               />

@@ -450,21 +450,71 @@ void test_fat32_and_fat16_volume_labels() {
         TEST_ASSERT_EQUAL_STRING("", scan.parts[1].label);
     }
 
-    // 4. UTF-8 label accepted; invalid raw non-UTF-8 bytes rejected cleanly.
+    // 4. UTF-8 and Windows GBK/CP936 Chinese labels (including 2-byte UTF-8 collisions
+    //    like "小说"/"学习", max 5-CJK+1-ASCII 11-byte GBK, and 0x05 lead-byte escape);
+    //    invalid raw bytes are still rejected cleanly.
     {
         FakeSectorReader r;
         r.mbrEntry(0u, 0u, 0x0Cu, 2048u, 70000u);
         r.fat32Boot(2048u, "\xE4\xB9\xA6\xE5\xBA\x93");  // "书库" in UTF-8 (6 bytes)
+
         r.mbrEntry(0u, 1u, 0x0Cu, 75000u, 70000u);
         r.fat32Boot(75000u, nullptr);
-        uint8_t* badRoot = r.sector(75000u + 32u + 2u * 600u);
+        uint8_t* gbkRoot1 = r.sector(75000u + 32u + 2u * 600u);
+        std::memset(gbkRoot1, ' ', 11);
+        // "我的电子书1" in GBK (11 raw bytes -> 16 UTF-8 bytes)
+        const uint8_t gbkMax[11] = {0xCEu, 0xD2u, 0xB5u, 0xC4u, 0xB5u, 0xE7u,
+                                    0xD7u, 0xD3u, 0xCAu, 0xE9u, '1'};
+        std::memcpy(gbkRoot1, gbkMax, 11);
+        gbkRoot1[11] = 0x08u;
+
+        r.mbrEntry(0u, 2u, 0x0Cu, 150000u, 70000u);
+        r.fat32Boot(150000u, nullptr);
+        uint8_t* gbkRoot2 = r.sector(150000u + 32u + 2u * 600u);
+        std::memset(gbkRoot2, ' ', 11);
+        // "小说学习" in GBK: D0 A1 CB B5 D1 A7 CF B0 (also valid 2-byte UTF-8, must decode as GBK)
+        const uint8_t gbkCollide[8] = {0xD0u, 0xA1u, 0xCBu, 0xB5u, 0xD1u, 0xA7u, 0xCFu, 0xB0u};
+        std::memcpy(gbkRoot2, gbkCollide, 8);
+        gbkRoot2[11] = 0x08u;
+
+        r.mbrEntry(0u, 3u, 0x0Cu, 225000u, 70000u);
+        r.fat32Boot(225000u, nullptr);
+        uint8_t* badRoot = r.sector(225000u + 32u + 2u * 600u);
         std::memset(badRoot, ' ', 11);
-        badRoot[0] = 0xCAu; badRoot[1] = 0xE9u; badRoot[2] = 0xBFu; badRoot[3] = 0xE2u;  // raw GBK
+        badRoot[0] = 0xFFu; badRoot[1] = 0xFEu; badRoot[2] = 0x80u; badRoot[3] = 0x81u;
         badRoot[11] = 0x08u;
+
         vfs::PartitionScan scan{};
         TEST_ASSERT_TRUE(vfs::scanPartitionTable(r, scratch, scan));
+        TEST_ASSERT_EQUAL_UINT8(4u, scan.count);
         TEST_ASSERT_EQUAL_STRING("\xE4\xB9\xA6\xE5\xBA\x93", scan.parts[0].label);
-        TEST_ASSERT_EQUAL_STRING("", scan.parts[1].label);
+        TEST_ASSERT_EQUAL_STRING("\xE6\x88\x91\xE7\x9A\x84\xE7\x94\xB5\xE5\xAD\x90\xE4\xB9\xA6" "1",
+                                 scan.parts[1].label);
+        TEST_ASSERT_EQUAL_STRING("\xE5\xB0\x8F\xE8\xAF\xB4\xE5\xAD\xA6\xE4\xB9\xA0",
+                                 scan.parts[2].label);
+        TEST_ASSERT_EQUAL_STRING("", scan.parts[3].label);
+    }
+
+    // 4b. FAT root 0x05 lead-byte escape (literal 0xE5) and GBK BPB fallback.
+    {
+        FakeSectorReader r;
+        r.mbrEntry(0u, 0u, 0x0Cu, 2048u, 70000u);
+        r.fat32Boot(2048u, nullptr);
+        uint8_t* root = r.sector(2048u + 32u + 2u * 600u);
+        std::memset(root, ' ', 11);
+        // UTF-8 "图书" = E5 9B BE E4 B9 A6, stored with FAT 0x05 escape for byte 0
+        const uint8_t escaped[6] = {0x05u, 0x9Bu, 0xBEu, 0xE4u, 0xB9u, 0xA6u};
+        std::memcpy(root, escaped, 6);
+        root[11] = 0x08u;
+
+        r.mbrEntry(0u, 1u, 0x0Cu, 75000u, 70000u);
+        r.fat32Boot(75000u, nullptr, "\xCA\xE9\xBF\xE2");  // GBK "书库" in BPB BS_VolLab
+
+        vfs::PartitionScan scan{};
+        TEST_ASSERT_TRUE(vfs::scanPartitionTable(r, scratch, scan));
+        TEST_ASSERT_EQUAL_UINT8(2u, scan.count);
+        TEST_ASSERT_EQUAL_STRING("\xE5\x9B\xBE\xE4\xB9\xA6", scan.parts[0].label);
+        TEST_ASSERT_EQUAL_STRING("\xE4\xB9\xA6\xE5\xBA\x93", scan.parts[1].label);
     }
 
     // 5. FAT16 multi-sector root directory: label placed in sector 1 (entry #16).
@@ -742,6 +792,87 @@ void test_file_browser_hides_system_dirs_and_sorts() {
     TEST_ASSERT_EQUAL_UINT(0u, browser2.list("/usr/fonts", sdEntries, 16, nullptr, true));
 }
 
+void test_fat32_fsinfo_parsing_and_scan_metadata() {
+    auto put32 = [](uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8u);
+        p[2] = static_cast<uint8_t>(v >> 16u);
+        p[3] = static_cast<uint8_t>(v >> 24u);
+    };
+
+    uint8_t fsi[512]{};
+    put32(fsi + 0u, 0x41615252u);
+    put32(fsi + 484u, 0x61417272u);
+    put32(fsi + 488u, 12345u);
+    put32(fsi + 508u, 0xAA550000u);
+
+    uint32_t out = 0u;
+    TEST_ASSERT_TRUE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+    TEST_ASSERT_EQUAL_UINT32(12345u, out);
+
+    // Unknown free count (0xFFFFFFFF) must be rejected.
+    put32(fsi + 488u, 0xFFFFFFFFu);
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+
+    // Free count exceeding total cluster count must be rejected.
+    put32(fsi + 488u, 100001u);
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+
+    // Corrupted signatures must be rejected.
+    put32(fsi + 488u, 12345u);
+    fsi[0] = 0x00u;
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+    put32(fsi + 0u, 0x41615252u);
+    fsi[484] = 0x00u;
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+    put32(fsi + 484u, 0x61417272u);
+    fsi[511] = 0x00u;
+    TEST_ASSERT_FALSE(vfs::parseFat32FsInfoFreeClusters(fsi, 100000u, out));
+
+    // scanPartitionTable extracts BPB_FSInfo for FAT32 and leaves 0 for FAT16.
+    FakeSectorReader r;
+    r.mbrEntry(0u, 0u, 0x0Cu, 2048u, 200000u);
+    uint8_t* b32 = r.sector(2048u);
+    b32[0] = 0xEB; b32[11] = 0x00; b32[12] = 0x02; b32[13] = 1;
+    b32[14] = 32; b32[15] = 0;  // reserved = 32
+    b32[16] = 2; b32[21] = 0xF8;
+    put32(b32 + 32u, 200000u);
+    put32(b32 + 36u, 1600u);    // fatSize32
+    put32(b32 + 44u, 2u);       // rootCluster
+    b32[48] = 1; b32[49] = 0;   // BPB_FSInfo = 1
+    b32[510] = 0x55; b32[511] = 0xAA;
+
+    r.mbrEntry(0u, 1u, 0x06u, 300000u, 20000u);
+    r.fatBoot(300000u, "FAT16");
+
+    uint8_t scratch[512]{};
+    vfs::PartitionScan scan{};
+    TEST_ASSERT_TRUE(vfs::scanPartitionTable(r, scratch, scan));
+    TEST_ASSERT_EQUAL_UINT8(2u, scan.count);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(vfs::PartitionFsKind::kFat32),
+                            static_cast<uint8_t>(scan.parts[0].fs));
+    TEST_ASSERT_EQUAL_UINT16(1u, scan.parts[0].fsInfoSector);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(vfs::PartitionFsKind::kFat16),
+                            static_cast<uint8_t>(scan.parts[1].fs));
+    TEST_ASSERT_EQUAL_UINT16(0u, scan.parts[1].fsInfoSector);
+}
+
+void test_decode_gb2312_sfn_to_utf8() {
+    // "电子书" in GB2312: B5 E7 D7 D3 CA E9
+    const char gbkDir[] = "\xB5\xE7\xD7\xD3\xCA\xE9";
+    char out[32]{};
+    TEST_ASSERT_TRUE(vfs::decodeGb2312ToUtf8(gbkDir, sizeof(gbkDir) - 1u, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("\xE7\x94\xB5\xE5\xAD\x90\xE4\xB9\xA6", out);
+
+    // Mixed GB2312 + ASCII extension: "小说.txt" (D0 A1 CB B5 .txt)
+    const char gbkFile[] = "\xD0\xA1\xCB\xB5.txt";
+    TEST_ASSERT_TRUE(vfs::decodeGb2312ToUtf8(gbkFile, sizeof(gbkFile) - 1u, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("\xE5\xB0\x8F\xE8\xAF\xB4.txt", out);
+
+    // Pure ASCII returns false (no GB2312 pair needed)
+    TEST_ASSERT_FALSE(vfs::decodeGb2312ToUtf8("books", 5u, out, sizeof(out)));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_fhs_path_normalization_and_isolation);
@@ -752,5 +883,7 @@ int main() {
     RUN_TEST(test_file_browser_lists_mounted_partitions_in_lba_order);
     RUN_TEST(test_record_store_atomic_replace_and_backup_recovery);
     RUN_TEST(test_file_browser_hides_system_dirs_and_sorts);
+    RUN_TEST(test_fat32_fsinfo_parsing_and_scan_metadata);
+    RUN_TEST(test_decode_gb2312_sfn_to_utf8);
     return UNITY_END();
 }
