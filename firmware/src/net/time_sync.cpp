@@ -27,10 +27,16 @@ void TimeSync::start(const char* server, uint32_t nowMs) {
 #if defined(FIRMWARE_TARGET_ESP8266)
     received = false;
     settimeofday_cb([](bool fromSntp) { if (fromSntp) received = true; });
-#else
-    sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
-#endif
     configTime(0, 0, server[0] ? server : "pool.ntp.org");
+#else
+    // STA is already connected. Keep system time in UTC and leave TZ to the display layer.
+    if (esp_sntp_enabled()) esp_sntp_stop();
+    esp_sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, server[0] ? server : "pool.ntp.org");
+    for (unsigned i = 1; i < SNTP_MAX_SERVERS; ++i) esp_sntp_setservername(i, nullptr);
+    esp_sntp_init();
+#endif
 #endif
 }
 
@@ -54,7 +60,7 @@ void TimeSync::tick(runtime::AppRuntime& rt, uint32_t nowMs, bool notify) {
 #elif defined(FIRMWARE_TARGET_ESP8266)
     const bool ready = received;
 #else
-    const bool ready = sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
+    const bool ready = esp_sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED;
 #endif
     if (!ready && nowMs - started_ < 20000u) return;
     stop();

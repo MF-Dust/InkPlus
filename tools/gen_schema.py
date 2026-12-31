@@ -817,7 +817,7 @@ def generate_fw_api_h(api: dict[str, Any]) -> str:
     for ep in eps:
         const_name = f"kPath{to_pascal_case(ep['id'])}"
         lines.append(
-            f"inline constexpr char {const_name}[] INKSLIP_PROGMEM = {cpp_escape(ep['path'])};  // {ep['method']}"
+            f"inline constexpr char {const_name}[] INKSLIP_INLINE_PROGMEM = {cpp_escape(ep['path'])};  // {ep['method']}"
         )
         emitted_paths.add(const_name)
 
@@ -829,13 +829,13 @@ def generate_fw_api_h(api: dict[str, Any]) -> str:
     ])
     for e in api["errors"]:
         pas = to_pascal_case(e["id"])
-        lines.append(f"inline constexpr char kErr{pas}[] INKSLIP_PROGMEM = {cpp_escape(e['code'])};")
+        lines.append(f"inline constexpr char kErr{pas}[] INKSLIP_INLINE_PROGMEM = {cpp_escape(e['code'])};")
         lines.append(f"inline constexpr uint16_t kErr{pas}Status = {e['status']}u;")
     lines.extend(["", "// JSON model keys (api::kModel<Model><Key>)"])
     for mname, mfields in api["models"].items():
         for f in mfields:
             lines.append(
-                f"inline constexpr char kModel{to_pascal_case(mname)}{to_pascal_case(f['key'])}[] INKSLIP_PROGMEM = {cpp_escape(f['key'])};"
+                f"inline constexpr char kModel{to_pascal_case(mname)}{to_pascal_case(f['key'])}[] INKSLIP_INLINE_PROGMEM = {cpp_escape(f['key'])};"
             )
     lines.extend([
         "",

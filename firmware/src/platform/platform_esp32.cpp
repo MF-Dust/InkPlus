@@ -2,7 +2,6 @@
 
 #if INKSLIP_TARGET_ESP32_FAMILY
 #include <Arduino.h>
-#include <Update.h>
 #include <SPI.h>
 #include <WiFi.h>
 #include <Wire.h>
@@ -51,19 +50,19 @@ uint8_t resetReasonCode() {
 }
 
 void spiBegin(int8_t sck, int8_t miso, int8_t mosi, int8_t ss) {
-    SPI.begin(sck, miso, mosi, ss);
+    if constexpr (board::kHasDisplayPanel || board::kHasSdSlot) SPI.begin(sck, miso, mosi, ss);
 }
 
 void spiEnd() {
-    SPI.end();
+    if constexpr (board::kHasDisplayPanel || board::kHasSdSlot) SPI.end();
 }
 
 void i2cBegin(int8_t sda, int8_t scl, uint32_t hz) {
-    Wire.begin(sda, scl, hz);
+    if constexpr (board::kHasRtc || board::kHasSht30) Wire.begin(sda, scl, hz);
 }
 
 void i2cEnd() {
-    Wire.end();
+    if constexpr (board::kHasRtc || board::kHasSht30) Wire.end();
 }
 
 float readBatteryVolts() {
@@ -108,16 +107,6 @@ void fillBoardInfo(::runtime::BoardInfo& out) {
         (board::kHasSht30 ? static_cast<uint8_t>(runtime::kHwTempHumi) : 0u) |
         (board::kHasBatteryAdc ? static_cast<uint8_t>(runtime::kHwBatteryAdc) : 0u));
 }
-
-bool otaSupported() { return true; }
-bool otaBegin(size_t imageBytes) {
-    return Update.begin(imageBytes != 0u ? imageBytes : UPDATE_SIZE_UNKNOWN);
-}
-size_t otaWrite(const uint8_t* data, size_t len) {
-    return data ? Update.write(const_cast<uint8_t*>(data), len) : 0u;
-}
-bool otaEnd() { return Update.end(true); }
-void otaAbort() { Update.abort(); }
 
 }  // namespace platform
 #endif

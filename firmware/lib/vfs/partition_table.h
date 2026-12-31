@@ -62,6 +62,13 @@ bool scanPartitionTable(const ISectorReader& reader, uint8_t* scratch512, Partit
 bool parseFat32FsInfoFreeClusters(const uint8_t* sector512, uint32_t maxClusters,
                                   uint32_t& outFreeClusters);
 
+// Only FAT-capable profiles can have saved paths with legacy 8.3 names.
+#if defined(INKSLIP_UTF8_FILENAMES_ONLY)
+inline constexpr bool kLegacyFatNames = false;
+#else
+inline constexpr bool kLegacyFatNames = true;
+#endif
+
 // Decodes a GB2312/CP936 byte string (such as a FAT 8.3 short filename without LFN) into UTF-8.
 // Returns true when at least one GB2312 pair was decoded and valid UTF-8 was written to out.
 bool decodeGb2312ToUtf8(const char* raw, size_t len, char* out, size_t cap);

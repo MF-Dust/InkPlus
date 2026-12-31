@@ -49,7 +49,7 @@ public:
         // Derive clean display title from basename without trailing extension.
         const char* base = vfs::baseName(stream_.path());
         const size_t baseLen = std::strlen(base);
-        if (gfx::isValidUtf8(base, baseLen) ||
+        if (!vfs::kLegacyFatNames || gfx::isValidUtf8(base, baseLen) ||
             !vfs::decodeGb2312ToUtf8(base, baseLen, title_, sizeof(title_))) {
             gfx::copyUtf8Truncated(title_, sizeof(title_), base);
         }

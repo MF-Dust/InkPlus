@@ -19,3 +19,8 @@
 #elif INKSLIP_TARGET_ESP32_FAMILY
 #include "board_esp32_generic.h"
 #endif
+
+#if defined(INKSLIP_UTF8_FILENAMES_ONLY)
+static_assert(!board::kHasSdSlot && !(board::kBoardCaps & core::kCapSd),
+              "Enable FAT short names for boards with MicroSD");
+#endif

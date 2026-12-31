@@ -2,7 +2,6 @@
 
 #if INKSLIP_TARGET_EMBEDDED
 #include <Arduino.h>
-#include <SPI.h>
 #include <Wire.h>
 
 namespace platform {
@@ -13,7 +12,9 @@ void delayMs(uint32_t ms) { delay(ms); }
 
 void yieldCpu() { yield(); }
 
-void i2cSetClock(uint32_t hz) { Wire.setClock(hz); }
+void i2cSetClock(uint32_t hz) {
+    if constexpr (board::kHasRtc || board::kHasSht30) Wire.setClock(hz);
+}
 
 bool i2cBusReady() {
     if constexpr (board::kPinI2cSda >= 0 && board::kPinI2cScl >= 0) {

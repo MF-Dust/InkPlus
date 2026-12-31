@@ -13,6 +13,8 @@
 #include <pgmspace.h>
 #define INKSLIP_USE_PROGMEM 1
 #define INKSLIP_PROGMEM PROGMEM
+// Xtensa GCC 10 can drop the section of inline variables when internalizing them under LTO.
+#define INKSLIP_INLINE_PROGMEM PROGMEM __attribute__((externally_visible))
 #define INKSLIP_PGM_READ_U8(ptr) pgm_read_byte((ptr))
 #define INKSLIP_PGM_READ_U16(ptr) pgm_read_word((ptr))
 #define INKSLIP_PGM_READ_U32(ptr) pgm_read_dword((ptr))
@@ -26,6 +28,7 @@
 #else
 #define INKSLIP_USE_PROGMEM 0
 #define INKSLIP_PROGMEM
+#define INKSLIP_INLINE_PROGMEM
 #define INKSLIP_PGM_READ_U8(ptr) static_cast<uint8_t>(*(ptr))
 #define INKSLIP_PGM_READ_U16(ptr) static_cast<uint16_t>(*(ptr))
 #define INKSLIP_PGM_READ_U32(ptr) static_cast<uint32_t>(*(ptr))

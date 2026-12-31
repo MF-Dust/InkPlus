@@ -1,4 +1,4 @@
-"""Run the ESP8266 driver implementations on the host with deterministic device fakes."""
+"""Run embedded driver implementations on the host with deterministic device fakes."""
 
 import os
 from pathlib import Path
@@ -8,6 +8,21 @@ import unittest
 
 
 class DriverTests(unittest.TestCase):
+    def test_esp32_ota_and_time_sync(self):
+        root = Path(__file__).resolve().parents[1]
+        fw = root / "firmware"
+        test = root / "tools" / "driver_tests"
+        with tempfile.TemporaryDirectory() as out:
+            exe = Path(out) / ("esp32.exe" if os.name == "nt" else "esp32")
+            subprocess.run([
+                os.environ.get("CXX", "g++"), "-std=c++17", "-DFIRMWARE_TARGET_ESP32C3",
+                "-DINKSLIP_BOARD_ESP32C3_GENERIC", "-DINKSLIP_UTF8_FILENAMES_ONLY=1",
+                f"-I{test}", "-Isrc", *[f"-I{d}" for d in (fw / "lib").iterdir() if d.is_dir()],
+                "src/platform/ota_esp32.cpp", "src/net/time_sync.cpp", *sorted(Path(fw / "lib").rglob("*.cpp")),
+                test / "esp32.cpp", "-o", exe,
+            ], cwd=fw, check=True)
+            subprocess.run([exe], check=True, timeout=10)
+
     def test_time_and_weather_sync(self):
         root = Path(__file__).resolve().parents[1]
         fw = root / "firmware"

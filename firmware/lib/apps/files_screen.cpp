@@ -109,6 +109,7 @@ void formatCapacity(uint64_t freeBytes, uint64_t totalBytes, char* out, size_t c
 
 const char* formatDisplayName(const char* raw, char* buf, size_t cap) {
     if (!raw || !raw[0]) return "";
+    if constexpr (!vfs::kLegacyFatNames) return raw;
     const size_t len = std::strlen(raw);
     if (gfx::isValidUtf8(raw, len)) return raw;
     if (vfs::decodeGb2312ToUtf8(raw, len, buf, cap)) return buf;
@@ -986,14 +987,6 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
         return uikit::ListItemView::plain(displayName, detail, icon, true);
     });
-}
-
-const char* formatDisplayName(const char* raw, char* buf, size_t cap) {
-    if (!raw || !raw[0]) return "";
-    const size_t len = std::strlen(raw);
-    if (gfx::isValidUtf8(raw, len)) return raw;
-    if (vfs::decodeGb2312ToUtf8(raw, len, buf, cap)) return buf;
-    return raw;
 }
 
 }  // namespace apps
