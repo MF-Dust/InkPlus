@@ -39,7 +39,8 @@ void TransferServer::handleFontsList() {
     size_t count = 0u;
     appendFonts(vfs::kSystemFontsDir, *ws, count);
     appendFonts(vfs::kFontsDir, *ws, count);
-    if (const core::ISdStorage* sd = rt_.sdStorage()) {
+    if (auto* sd = rt_.sdStorage(); sd && count < runtime::TransferWorkspace::kMaxFileEntries &&
+                                     sd->ensureLoaded()) {
         const uint8_t total = sd->partitionCount();
         for (uint8_t i = 0u; i < total && count < runtime::TransferWorkspace::kMaxFileEntries; ++i) {
             core::PartitionInfo info{};
@@ -127,7 +128,7 @@ void TransferServer::handleFontsInstallSystem() {
     }
     char sdFontPath[64]{};
     bool haveSdFont = false;
-    if (const core::ISdStorage* sd = rt_.sdStorage()) {
+    if (auto* sd = rt_.sdStorage(); sd && sd->ensureLoaded()) {
         const uint8_t total = sd->partitionCount();
         for (uint8_t i = 0u; i < total; ++i) {
             core::PartitionInfo info{};

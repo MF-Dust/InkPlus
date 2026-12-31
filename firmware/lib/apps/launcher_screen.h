@@ -31,6 +31,7 @@ private:
     uint16_t focusIndex_ = 0;
     uint8_t lastBookPct_ = 0;
     bool hasLastBook_ = false;
+    bool progressKnown_ = false;
     uint32_t lastRunSeconds_ = 0;
     uint32_t lastRunPages_ = 0;
     uikit::TileGrid grid_{};

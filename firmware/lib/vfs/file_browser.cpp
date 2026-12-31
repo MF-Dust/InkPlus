@@ -87,6 +87,7 @@ bool FileBrowser::isProtectedRootItself(const char* norm) {
 
 size_t FileBrowser::appendMountedSdRoots(core::VfsDirEntry* out, size_t count,
                                          size_t maxEntries) const {
+    if (count >= maxEntries) return count;
     struct SdRoot {
         char path[32]{};
         uint32_t lba = 0u;
@@ -94,11 +95,12 @@ size_t FileBrowser::appendMountedSdRoots(core::VfsDirEntry* out, size_t count,
     };
     SdRoot roots[kMaxSdPartitions]{};
     size_t n = 0u;
-    if (sd_) {
-        const uint8_t total = sd_->partitionCount();
+    if (auto* sd = sd_ ? sd_ : vfs_.sdStorage()) {
+        if (!sd->ensureLoaded()) return count;
+        const uint8_t total = sd->partitionCount();
         for (uint8_t i = 0u; i < total && n < kMaxSdPartitions; ++i) {
             core::PartitionInfo info{};
-            if (!sd_->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
+            if (!sd->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
             roots[n].number = info.number;
             roots[n].lba = info.startLba;
             std::snprintf(roots[n].path, sizeof(roots[n].path), "%s", info.path);

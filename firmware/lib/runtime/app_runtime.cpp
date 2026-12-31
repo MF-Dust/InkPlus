@@ -483,6 +483,7 @@ void AppRuntime::syncScreenChrome(bool fullClean, bool invalidateScreen) {
 }
 
 void AppRuntime::syncSystemBar() {
+    if (sdStorage_) syncSdState();  // A Screen may have just loaded or lost the card.
     IScreen* top = topScreen();
     if (top && !top->wantsSystemBar()) return;
     compositor::SystemBarState bar{};
@@ -886,8 +887,6 @@ void AppRuntime::tick(uint32_t nowMs) {
     const uint32_t deltaMs = nowMs >= lastTickMs_ ? (nowMs - lastTickMs_) : 0u;
     lastTickMs_ = nowMs;
     state_.nowMs = nowMs;
-    if (sdStorage_) syncSdState();
-
     compositor_.tick(nowMs);
     // ConfigStore and RSS share LittleFS's single streaming writer.
     const auto* rss = arena_.rss();

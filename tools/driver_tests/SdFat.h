@@ -41,6 +41,8 @@ inline void putLe32(uint8_t* p, uint32_t v) {
 
 struct SdSpiCard {
     static inline uint32_t readSectorCalls = 0u;
+    static inline uint32_t readCidCalls = 0u;
+    static inline uint8_t cardId = 0x42;
     static inline bool fat32Mode = false;
     static inline uint32_t fsInfoFreeClusters = 700u;
     bool begin(SdSpiConfig) { return SPI.present; }
@@ -102,8 +104,9 @@ struct SdSpiCard {
     bool syncDevice() { return SPI.present; }
     bool isBusy() { return !SPI.present; }
     bool readCID(cid_t* cid) {
+        ++readCidCalls;
         if (!SPI.present || !cid) return false;
-        std::memset(cid, 0x42, sizeof(*cid));
+        std::memset(cid, cardId, sizeof(*cid));
         return true;
     }
 };

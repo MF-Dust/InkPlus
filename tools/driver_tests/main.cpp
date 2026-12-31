@@ -250,9 +250,31 @@ void testPanelWindowsAndRecovery() {
 void testStorage() {
     drivers::BusManager bus;
     bus.init();
-    drivers::VfsSd sd(bus);
     vfs::MountTable vfs;
+    drivers::VfsSd sd(bus);
+    const auto before = SPI.transactions;
+    held[5] = true;
+    assert(sd.configure(vfs, false, board::kSdFreqHighHz, true));
+    sd.refresh();
+    sd.refreshStorageStats();
+    assert(!vfs.exists("/mnt/mmcblk0p1/book") && !vfs.sdStorage());
     assert(sd.configure(vfs, true, board::kSdFreqHighHz, true));
+    assert(sd.tableState() == core::SdTableState::kUnprobed);
+    assert(!sd.partitionCount() && !sd.isMounted() && !sd.anyMounted() && !sd.mountHz());
+    assert(!vfs.isMounted("/mnt/mmcblk0p1"));
+    assert(!vfs.exists("/mnt/mmcblk0p1/book"));  // Bus busy, next access can retry.
+    held[5] = false;
+    assert(sd.tableState() == core::SdTableState::kUnprobed);
+    for (const char* path : {"/books/book", "/fonts/font", "/mnt/sd/book", "/mnt/mmcblk0p0",
+                             "/mnt/mmcblk0p1x", "/mnt/mmcblk0p1/../books/book"}) {
+        assert(!vfs.exists(path));
+    }
+    sd.finishReads();
+    assert(SPI.transactions == before && SdSpiCard::readSectorCalls == 0 && FatVolume::beginCalls == 0);
+    const char* vpath = "/mnt/mmcblk0p1/book";
+    const char* rel = "/book";
+    files[rel] = "original";
+    assert(vfs.exists("//mnt/./mmcblk0p1/book"));
     assert(sd.tableState() == core::SdTableState::kReady);
     assert(sd.partitionCount() == 1u && sd.anyMounted() && sd.isMounted());
     core::PartitionInfo info{};
@@ -265,7 +287,15 @@ void testStorage() {
     assert(vfs.isMounted("/mnt/mmcblk0p1"));
     const uint32_t initialVolumeBegins = FatVolume::beginCalls;
     const uint32_t readsBeforeRefresh = SdSpiCard::readSectorCalls;
+    assert(initialVolumeBegins == 1 && SdSpiCard::readCidCalls == 1);
+    assert(sd.configure(vfs, true, board::kSdFreqHighHz, true));
+    for (unsigned i = 0; i < 8; ++i) {
+        assert(sd.ensureLoaded() && vfs.exists(vpath));
+        assert(!vfs.exists("/mnt/mmcblk0p2/book"));
+    }
+    assert(SdSpiCard::readCidCalls == 1);
     sd.refresh();
+    assert(SdSpiCard::readCidCalls == 2);
     assert(FatVolume::beginCalls == initialVolumeBegins);
     assert(SdSpiCard::readSectorCalls == readsBeforeRefresh);  // CID fast path avoids sector re-scan
     assert(sd.anyMounted());
@@ -288,20 +318,27 @@ void testStorage() {
     assert(SdSpiConfig::lastFrequencyHz == board::kSdFreqHighHz);
     held[5] = false;
     assert(sd.configure(vfs, true, board::kSdFreqMidHz, true));
+    assert(sd.tableState() == core::SdTableState::kUnprobed && !vfs.isMounted("/mnt/mmcblk0p1"));
+    assert(SdSpiConfig::lastFrequencyHz == board::kSdFreqHighHz);
+    uint8_t buf[16] = {1};
+    assert(vfs.readAt(vpath, 0, buf, sizeof(buf)) == 8u && sd.isMounted());
     assert(SdSpiConfig::lastFrequencyHz == board::kSdFreqMidHz);
     assert(sd.anyMounted());
 
-    const char* vpath = "/mnt/mmcblk0p1/book";
-    const char* rel = "/book";
-    files[rel] = "original";
-    uint8_t buf[16] = {1};
-    assert(vfs.readAt(vpath, 0, buf, sizeof(buf)) == 8u && sd.isMounted());
     assert(std::memcmp(buf, "original", 8u) == 0);
     assert(!vfs.openWriteStream(vpath));
+    const auto beforeTransfer = SdSpiCard::readCidCalls;
     sd.setReadOnly(false);
+    assert(SdSpiCard::readCidCalls == beforeTransfer);
+    held[5] = true;
+    assert(!vfs.openWriteStream(vpath));
+    held[5] = false;
     for (bool commit : {false, true}) {
         auto* stream = vfs.openWriteStream(vpath);
         assert(stream && stream->write(buf, sizeof(buf)));
+        sd.refresh();
+        assert(!sd.configure(vfs, false, board::kSdFreqMidHz, true));
+        assert(SdSpiCard::readCidCalls == beforeTransfer + 1 && !sd.isReadOnly());
         held[5] = true;
         if (commit) assert(!stream->commit());
         else stream->abort();
@@ -355,13 +392,49 @@ void testStorage() {
     assert(FatVolume::freeClusterCountCalls == 2u);
     SPI.present = false;
     assert(vfs.readAt(vpath, 0, buf, sizeof(buf)) == 0 && !sd.anyMounted());
+    assert(sd.partitionCount() == 0 && !sd.partitionAt(0, info));
     assert(bus.mode() == drivers::BusMode::kIdle);
+    sd.refresh();
+    assert(sd.tableState() == core::SdTableState::kNoCard);
+    const auto empty = SPI.transactions;
+    for (unsigned i = 0; i < 8; ++i) {
+        sd.refreshStorageStats();
+        assert(!vfs.exists(vpath) && !sd.ensureLoaded());
+    }
+    assert(SPI.transactions == empty && !sd.mountHz());
     SPI.present = true;
     sd.refresh();
     assert(sd.tableState() == core::SdTableState::kReady && sd.anyMounted());
+    const auto beforeSwap = FatVolume::beginCalls;
+    ++SdSpiCard::cardId;
     sd.refresh();
-    assert(sd.anyMounted());
+    assert(sd.anyMounted() && FatVolume::beginCalls == beforeSwap + 1);
+    assert(sd.configure(vfs, false, board::kSdFreqMidHz, true));
+    assert(!sd.anyMounted() && !vfs.sdStorage() && !vfs.exists(vpath));
     assert(sd.end() && !sd.anyMounted());
+
+    // A genuinely empty slot needs one bounded CMD0 transaction, even when
+    // several independent consumers need the same missing partition.
+    SPI.present = false;
+    const auto beforeEmptyBoot = SPI.transactions;
+    assert(sd.configure(vfs, true, board::kSdFreqHighHz, true));
+    sd.setReadOnly(false);
+    assert(SPI.transactions == beforeEmptyBoot);
+    assert(!vfs.storageStats("/mnt/mmcblk0p1").mounted);
+    assert(!vfs.openWriteStream(vpath));
+    sd.refreshStorageStats();
+    assert(sd.tableState() == core::SdTableState::kNoCard);
+    assert(SPI.transactions == beforeEmptyBoot + 1);
+    SPI.present = true;
+    sd.setReadOnly(true);
+    sd.setReadOnly(false);
+    assert(SPI.transactions == beforeEmptyBoot + 1);
+    assert(vfs.exists(vpath) && !vfs.isReadOnly("/mnt/mmcblk0p1"));
+    assert(SPI.transactions == beforeEmptyBoot + 2);
+    held[5] = true;
+    assert(!sd.end() && sd.anyMounted());
+    held[5] = false;
+    assert(sd.end() && !vfs.sdStorage() && !vfs.isMounted("/mnt/mmcblk0p1"));
 
     // FAT32 FSInfo O(1) fast path avoids full FAT scan until a local write dirties FSInfo.
     SdSpiCard::fat32Mode = true;
@@ -369,6 +442,8 @@ void testStorage() {
     const uint32_t fatScansBefore = FatVolume::freeClusterCountCalls;
     drivers::VfsSd sd32(bus);
     assert(sd32.configure(vfs, true, board::kSdFreqHighHz, true));
+    assert(sd32.tableState() == core::SdTableState::kUnprobed);
+    sd32.refreshStorageStats();
     assert(sd32.tableState() == core::SdTableState::kReady && sd32.anyMounted());
     assert(FatVolume::freeClusterCountCalls == fatScansBefore);
     sd32.refreshStorageStats();

@@ -11,9 +11,10 @@ inline struct FakeSpi {
     uint8_t border = 0;
     uint8_t updateCtrl = 0;
     unsigned bursts = 0;
+    unsigned transactions = 0;
     std::vector<uint8_t> data;
     std::vector<uint8_t> ram;
-    void beginTransaction(SPISettings) {}
+    void beginTransaction(SPISettings) { ++transactions; }
     void endTransaction() {}
     uint8_t transfer(uint8_t b) {
         if (levels[15] == HIGH) return present ? 1 : 0xFF;

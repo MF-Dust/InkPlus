@@ -635,7 +635,11 @@ public:
         }
         return false;
     }
-    void refresh() override {}
+    uint32_t refreshCalls = 0u;
+    void refresh() override {
+        ++refreshCalls;
+        state = core::SdTableState::kReady;
+    }
     void refreshStorageStats() override {}
     void setReadOnly(bool) override {}
 };
@@ -661,14 +665,23 @@ void test_file_browser_lists_mounted_partitions_in_lba_order() {
     sd.parts[1].state = core::PartitionState::kMounted;
     std::snprintf(sd.parts[1].path, sizeof(sd.parts[1].path), "/mnt/mmcblk0p2");
 
-    vfs::FileBrowser browser(vfs, &sd);
+    sd.state = core::SdTableState::kUnprobed;
+    vfs.setSdStorage(&sd);
+    vfs::FileBrowser browser(vfs);
     core::VfsDirEntry entries[8]{};
+    TEST_ASSERT_EQUAL_UINT(2u, browser.list("/", entries, 2));
+    TEST_ASSERT_EQUAL_UINT(0u, browser.list("/books", entries, 8));
+    TEST_ASSERT_EQUAL_UINT(0u, sd.refreshCalls);
     const size_t n = browser.list("/", entries, 8);
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshCalls);
     TEST_ASSERT_EQUAL_UINT(4u, n);
     TEST_ASSERT_EQUAL_STRING("books", entries[0].name);
     TEST_ASSERT_EQUAL_STRING("fonts", entries[1].name);
     TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p2", entries[2].name);
     TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p1", entries[3].name);
+    vfs::FileBrowser withStorage(vfs, &sd);
+    TEST_ASSERT_EQUAL_UINT(4u, withStorage.list("/", entries, 8));
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshCalls);
 
     // Old /mnt/sd paths and forged partition names are never visible or routable.
     TEST_ASSERT_FALSE(vfs::isUserVisiblePath("/mnt/sd/books/x.txt"));

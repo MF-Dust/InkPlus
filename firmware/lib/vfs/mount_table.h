@@ -13,6 +13,10 @@ public:
     static constexpr size_t kMaxMounts = 5;  // internal root + up to 4 SD partitions
     static constexpr size_t kMaxPathLen = 160;
 
+    // Borrowed until the driver unbinds at shutdown or reconfiguration.
+    void setSdStorage(core::ISdStorage* sd) { sd_ = sd; }
+    core::ISdStorage* sdStorage() const { return sd_; }
+
     bool mount(const char* prefix, core::IVfsBackend* backend, bool forceReadOnly = false);
     bool unmount(const char* prefix);
     bool setReadOnly(const char* prefix, bool readOnly);
@@ -47,6 +51,7 @@ private:
     MountEntry* resolveMutable(const char* vfsPath, char* relOut, size_t relCap);
 
     MountEntry mounts_[kMaxMounts]{};
+    core::ISdStorage* sd_ = nullptr;
 };
 
 // Lightweight IReadStream adapter bound to a file path on a MountTable.

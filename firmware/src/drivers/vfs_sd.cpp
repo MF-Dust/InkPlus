@@ -204,13 +204,12 @@ struct VfsSd::Impl {
         uint8_t removeRetries_ = 0u;
     };
 
-    explicit Impl(BusManager& b) : bus(b) {}
+    Impl(BusManager& b, vfs::MountTable& mounts, uint32_t hz, bool ro)
+        : bus(b), vfs(mounts), maxFreqHz(hz), readOnly(ro) {}
 
     BusManager& bus;
-    vfs::MountTable* vfs = nullptr;
-    bool configured = false;
-    bool enabled = true;
-    uint32_t maxFreqHz = board::kSdFreqHighHz;
+    vfs::MountTable& vfs;
+    const uint32_t maxFreqHz;
     uint32_t mountHz = 0u;
     bool readOnly = true;
     bool cardReady = false;
@@ -349,11 +348,8 @@ struct VfsSd::Impl {
     }
 
     void unmountVfsMountsLocked() {
-        if (!vfs) return;
         for (uint8_t i = 0u; i < infoCount; ++i) {
-            if (info[i].state == core::PartitionState::kMounted || info[i].path[0]) {
-                if (info[i].path[0]) (void)vfs->unmount(info[i].path);
-            }
+            if (info[i].state == core::PartitionState::kMounted) (void)vfs.unmount(info[i].path);
         }
     }
 
@@ -375,12 +371,13 @@ struct VfsSd::Impl {
         hasCardCid_ = false;
     }
 
-    bool initCardLocked() {
+    bool initCardLocked(bool alreadyReset) {
         if constexpr (!board::kHasSdSlot || board::kPinSdCs < 0) return false;
         const uint32_t ladder[3] = {board::kSdFreqHighHz, board::kSdFreqMidHz, board::kSdFreqLowHz};
         for (uint32_t hz : ladder) {
             if (hz > maxFreqHz) continue;
-            if (probeSdCmd0(board::kPinSdCs) != 0x01u) return false;
+            if (!alreadyReset && probeSdCmd0(board::kPinSdCs) != 0x01u) return false;
+            alreadyReset = false;
             SdSpiConfig cfg(board::kPinSdCs, SHARED_SPI, hz);
             if (card_.begin(cfg)) {
                 mountHz = hz;
@@ -550,24 +547,19 @@ struct VfsSd::Impl {
                 info[i].state = core::PartitionState::kLimitExceeded;
                 continue;
             }
-            if (mountInfoValidatedLocked(i, scan.parts[i].fs) && vfs) {
-                (void)vfs->mount(info[i].path, &backends[i], false);
+            if (mountInfoValidatedLocked(i, scan.parts[i].fs) &&
+                !vfs.mount(info[i].path, &backends[i], false)) {
+                info[i].state = core::PartitionState::kMountFailed;
             }
         }
         // Mount-time validation may have evicted older cached volumes via LRU; keep <=2 cached.
     }
 
-    bool scanAndRefreshLocked(bool initial) {
-        if (!enabled) {
-            clearAllLocked();
-            tableReady = false;
-            cardReady = false;
-            return false;
-        }
+    bool scanAndRefreshLocked(bool alreadyReset) {
         if (!writer_.idle()) return tableReady;  // never remount during active upload
         // Fast path: if the same card is still alive in SPI mode, its partition table
         // and volume labels cannot have changed (removal powers off the card and drops SPI mode).
-        if (!initial && cardReady && tableReady && hasCardCid_) {
+        if (cardReady && tableReady && hasCardCid_) {
             cid_t cid{};
             if (card_.readCID(&cid) && std::memcmp(&cid, &cardCid_, sizeof(cid_t)) == 0) {
                 return true;
@@ -578,7 +570,7 @@ struct VfsSd::Impl {
         }
         bool reinitialized = false;
         if (!cardReady) {
-            if (!initCardLocked()) {
+            if (!initCardLocked(alreadyReset)) {
                 clearAllLocked();
                 cardReady = false;
                 tableReady = false;
@@ -619,7 +611,7 @@ struct VfsSd::Impl {
         const bool haveCid = card_.readCID(&cid);
         const uint32_t sig = haveCid ? computeTableSignature(scan, cid)
                                      : (2166136261u ^ static_cast<uint32_t>(scan.count));
-        if (!initial && !reinitialized && tableReady && sig == tableSig && infoCount == scan.count) {
+        if (!reinitialized && tableReady && sig == tableSig && infoCount == scan.count) {
             for (uint8_t i = 0u; i < infoCount; ++i) {
                 std::snprintf(info[i].label, sizeof(info[i].label), "%s", scan.parts[i].label);
             }
@@ -643,7 +635,7 @@ struct VfsSd::Impl {
     }
 
     bool anyMounted() const {
-        if (!tableReady || cardLost || !enabled) return false;
+        if (!tableReady || cardLost) return false;
         for (uint8_t i = 0u; i < infoCount; ++i) {
             if (info[i].state == core::PartitionState::kMounted) return true;
         }
@@ -651,7 +643,7 @@ struct VfsSd::Impl {
     }
 
     bool isPartitionAvailable(uint8_t number) const {
-        if (!tableReady || cardLost || !enabled) return false;
+        if (!tableReady || cardLost) return false;
         const int idx = findInfoByNumber(number);
         return idx >= 0 && info[idx].state == core::PartitionState::kMounted;
     }
@@ -975,7 +967,7 @@ struct VfsSd::Impl {
     }
 
     void refreshStorageStats() {
-        if (!configured || !enabled || !tableReady || cardLost || !writer_.idle()) return;
+        if (!tableReady || cardLost || !writer_.idle()) return;
         bool anyMissing = false;
         for (uint8_t i = 0u; i < infoCount; ++i) {
             if (info[i].state == core::PartitionState::kMounted && !freeStatsValid[i]) {
@@ -1000,19 +992,6 @@ struct VfsSd::Impl {
         }
         readOnly = ro;
         for (uint8_t i = 0u; i < infoCount; ++i) info[i].readOnly = ro;
-    }
-
-    void refreshWithGuard() {
-        if (!configured) return;
-        if (!writer_.idle()) {
-            if (writer_.pendingAbort() && !readOnly && bus.waitSharedKeysReleased(1500u)) {
-                writer_.abort();
-            }
-            if (!writer_.idle()) return;
-        }
-        BusGuard guard(bus, BusMode::kSpiSd);
-        if (!guard.acquired()) return;
-        (void)scanAndRefreshLocked(false);
     }
 };
 
@@ -1200,157 +1179,151 @@ core::StorageStats VfsSd::Impl::Backend::storageStats() const {
 
 // ---- VfsSd facade ----
 
-VfsSd::VfsSd(BusManager& bus) {
-    impl_ = new (std::nothrow) Impl(bus);
-    if (impl_) {
-        for (uint8_t i = 0u; i < vfs::kMaxPartitionDescriptors; ++i) {
-            impl_->backends[i].owner = impl_;
-        }
+VfsSd::VfsSd(BusManager& bus) : bus_(bus) {}
+
+VfsSd::~VfsSd() {
+    if (!end()) {
+        // Even if shutdown was blocked, never leave pointers into a dead driver.
+        impl_->unmountVfsMountsLocked();
+        vfs_->setSdStorage(nullptr);
+        for (const auto& slot : impl_->slots) delete slot.vol;
+        delete impl_;
     }
 }
 
-VfsSd::~VfsSd() {
+bool VfsSd::configure(vfs::MountTable& vfs, bool enabled, uint32_t maxFreqHz, bool readOnly) {
+    auto* target = enabled ? &vfs : nullptr;
+    if (vfs_ != target || maxFreqHz_ != maxFreqHz) {
+        if (impl_ && !impl_->writer_.idle() && !impl_->writer_.pendingAbort()) return false;
+        if (!end()) return false;  // Busy shared pins: retain the old policy for retry.
+        maxFreqHz_ = maxFreqHz;
+        vfs_ = target;
+        probePending_ = enabled;
+        if (vfs_) vfs_->setSdStorage(this);
+    }
+    setReadOnly(readOnly);
+    return true;
+}
+
+bool VfsSd::end() {
     if (impl_) {
+        impl_->writer_.abort();
+        if (impl_->writer_.pendingAbort()) return false;
+        BusGuard guard(bus_, BusMode::kSpiSd);
+        if (!guard.acquired()) return false;
+        impl_->clearAllLocked();
+        delete impl_;
+        impl_ = nullptr;
+    }
+    if (vfs_) vfs_->setSdStorage(nullptr);
+    vfs_ = nullptr;
+    probePending_ = false;
+    return true;
+}
+
+void VfsSd::finishReads() {
+    if (!impl_) return;
+    for (const auto& entry : impl_->readCache_) {
+        if (!entry.open) continue;
+        BusGuard guard(bus_, BusMode::kSpiSd);
+        if (guard.acquired()) impl_->closeReadHandlesKeepContiguousLocked();
+        break;
+    }
+}
+
+uint32_t VfsSd::maxReadUs() const { return impl_ ? impl_->maxReadUs : 0u; }
+uint32_t VfsSd::mountHz() const { return impl_ && impl_->cardReady ? impl_->mountHz : 0u; }
+bool VfsSd::isMounted() const { return anyMounted(); }
+bool VfsSd::isReadOnly() const { return readOnly_; }
+
+void VfsSd::retryPendingAbort() {
+    if (impl_ && !readOnly_ && impl_->writer_.pendingAbort()) impl_->writer_.abort();
+}
+
+void VfsSd::refresh() {
+    if (!vfs_) return;
+    if (impl_ && !impl_->writer_.idle()) {
+        if (impl_->writer_.pendingAbort() && !readOnly_ && bus_.waitSharedKeysReleased(1500u)) {
+            impl_->writer_.abort();
+        }
+        if (!impl_->writer_.idle()) return;
+    }
+    BusGuard guard(bus_, BusMode::kSpiSd);
+    if (!guard.acquired()) return;
+    const bool cold = !impl_;
+    if (cold) {
+        // Avoid allocating the sector buffers and file handles for an empty slot.
+        if (probeSdCmd0(board::kPinSdCs) != 0x01u) {
+            probePending_ = false;
+            return;
+        }
+        impl_ = new (std::nothrow) Impl(bus_, *vfs_, maxFreqHz_, readOnly_);
+        if (!impl_) return;
+    }
+    (void)impl_->scanAndRefreshLocked(cold);
+    probePending_ = false;
+    if (!impl_->cardReady) {
+        // A failed scan already retired all mounts. Keep only the negative result.
         delete impl_;
         impl_ = nullptr;
     }
 }
 
-bool VfsSd::configure(vfs::MountTable& vfs, bool enabled, uint32_t maxFreqHz, bool readOnly) {
-    if (!impl_) return false;
-    const bool changed = !impl_->configured || impl_->enabled != enabled ||
-                         impl_->maxFreqHz != maxFreqHz || impl_->vfs != &vfs;
-    if (!changed) {
-        if (impl_->readOnly != readOnly) impl_->setReadOnlyPolicy(readOnly);
-        return true;
-    }
-    if (!enabled) {
-        BusGuard guard(impl_->bus, BusMode::kSpiSd);
-        if (!guard.acquired()) return false;
-        impl_->clearAllLocked();
-        impl_->cardReady = false;
-        impl_->cardLost = false;
-        impl_->mountHz = 0u;
-    } else {
-        // Do not commit the requested settings until the bus is available. A
-        // later configure() call must retry if a shared key blocked this one.
-        BusGuard guard(impl_->bus, BusMode::kSpiSd);
-        if (!guard.acquired()) return false;
-        impl_->clearAllLocked();
-        impl_->cardReady = false;
-        impl_->cardLost = false;
-        impl_->mountHz = 0u;
-        impl_->vfs = &vfs;
-        impl_->configured = true;
-        impl_->enabled = true;
-        impl_->maxFreqHz = maxFreqHz;
-        if (impl_->readOnly != readOnly) impl_->setReadOnlyPolicy(readOnly);
-        (void)impl_->scanAndRefreshLocked(true);
-        return true;
-    }
-    impl_->vfs = &vfs;
-    impl_->configured = true;
-    impl_->enabled = false;
-    impl_->maxFreqHz = maxFreqHz;
-    if (impl_->readOnly != readOnly) impl_->setReadOnlyPolicy(readOnly);
-    return true;
-}
-
-bool VfsSd::end() {
-    if (!impl_) return true;
-    impl_->writer_.abort();
-    if (impl_->writer_.pendingAbort()) return false;
-    BusGuard guard(impl_->bus, BusMode::kSpiSd);
-    if (guard.acquired()) {
-        impl_->clearAllLocked();
-        impl_->cardReady = false;
-        impl_->cardLost = false;
-    }
-    return true;
-}
-
-void VfsSd::finishReads() {
-    if (impl_) impl_->closeReadHandlesKeepContiguousLocked();
-}
-
-uint32_t VfsSd::maxReadUs() const { return impl_ ? impl_->maxReadUs : 0u; }
-uint32_t VfsSd::mountHz() const { return impl_ ? impl_->mountHz : 0u; }
-bool VfsSd::isMounted() const { return impl_ && impl_->anyMounted(); }
-bool VfsSd::isReadOnly() const { return !impl_ || impl_->readOnly; }
-
-void VfsSd::retryPendingAbort() {
-    if (!impl_) return;
-    if (!impl_->readOnly && impl_->writer_.pendingAbort()) impl_->writer_.abort();
-}
-
-void VfsSd::refresh() {
-    if (impl_) impl_->refreshWithGuard();
-}
-
 void VfsSd::refreshStorageStats() {
-    if (impl_) impl_->refreshStorageStats();
+    if (ensureLoaded()) impl_->refreshStorageStats();
 }
 
 core::SdTableState VfsSd::tableState() const {
-    if (!impl_ || !impl_->configured || !impl_->enabled) return core::SdTableState::kDisabled;
-    if (impl_->cardLost) return core::SdTableState::kNoCard;
-    if (impl_->tableReady) return core::SdTableState::kReady;
-    if (impl_->cardReady) return core::SdTableState::kUnsupported;
-    return core::SdTableState::kNoCard;
+    if (!vfs_) return core::SdTableState::kDisabled;
+    if (probePending_) return core::SdTableState::kUnprobed;
+    if (!impl_ || impl_->cardLost) return core::SdTableState::kNoCard;
+    return impl_->tableReady ? core::SdTableState::kReady : core::SdTableState::kUnsupported;
 }
 
 uint8_t VfsSd::partitionCount() const {
-    return impl_ ? impl_->infoCount : 0u;
+    return tableState() == core::SdTableState::kReady ? impl_->infoCount : 0u;
 }
 
 bool VfsSd::partitionAt(uint8_t index, core::PartitionInfo& out) const {
-    if (!impl_ || index >= impl_->infoCount) return false;
+    if (index >= partitionCount()) return false;
     out = impl_->info[index];
     return true;
 }
 
 bool VfsSd::anyMounted() const {
-    return impl_ && impl_->anyMounted();
+    return !probePending_ && impl_ && impl_->anyMounted();
 }
 
 void VfsSd::setReadOnly(bool readOnly) {
-    if (!impl_) return;
-    impl_->setReadOnlyPolicy(readOnly);
+    if (readOnly_ == readOnly) return;
+    // Check identity before the first TransferMode access, even for a cached card.
+    if (vfs_ && !readOnly) probePending_ = true;
+    if (impl_) impl_->setReadOnlyPolicy(readOnly);
+    readOnly_ = readOnly;
 }
 
 #else  // ESP32 generic targets (no board SD slot assigned yet)
 
-struct VfsSd::Impl {
-    explicit Impl(BusManager& b) : bus(b) {}
-    BusManager& bus;
-    bool enabled = false;
-    bool readOnly = true;
-    core::SdTableState state = core::SdTableState::kDisabled;
-};
-
-VfsSd::VfsSd(BusManager& bus) { impl_ = new (std::nothrow) Impl(bus); }
-VfsSd::~VfsSd() { delete impl_; impl_ = nullptr; }
-bool VfsSd::configure(vfs::MountTable&, bool enabled, uint32_t, bool readOnly) {
-    if (!impl_) return false;
-    impl_->enabled = enabled;
-    impl_->readOnly = readOnly;
-    impl_->state = enabled ? core::SdTableState::kNoCard : core::SdTableState::kDisabled;
-    return false;
+VfsSd::VfsSd(BusManager&) {}
+VfsSd::~VfsSd() = default;
+bool VfsSd::configure(vfs::MountTable&, bool, uint32_t, bool readOnly) {
+    readOnly_ = readOnly;
+    return true;
 }
 bool VfsSd::end() { return true; }
 void VfsSd::finishReads() {}
 uint32_t VfsSd::maxReadUs() const { return 0u; }
 uint32_t VfsSd::mountHz() const { return 0u; }
 bool VfsSd::isMounted() const { return false; }
-bool VfsSd::isReadOnly() const { return impl_ ? impl_->readOnly : true; }
+bool VfsSd::isReadOnly() const { return readOnly_; }
 void VfsSd::retryPendingAbort() {}
 void VfsSd::refresh() {}
 void VfsSd::refreshStorageStats() {}
-core::SdTableState VfsSd::tableState() const { return impl_ ? impl_->state : core::SdTableState::kDisabled; }
+core::SdTableState VfsSd::tableState() const { return core::SdTableState::kDisabled; }
 uint8_t VfsSd::partitionCount() const { return 0u; }
 bool VfsSd::partitionAt(uint8_t, core::PartitionInfo&) const { return false; }
 bool VfsSd::anyMounted() const { return false; }
-void VfsSd::setReadOnly(bool readOnly) { if (impl_) impl_->readOnly = readOnly; }
+void VfsSd::setReadOnly(bool readOnly) { readOnly_ = readOnly; }
 
 #endif  // FIRMWARE_TARGET_ESP8266
 

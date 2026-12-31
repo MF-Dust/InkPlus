@@ -190,12 +190,17 @@ public:
         return true;
     }
     bool anyMounted() const override {
+        if (state != core::SdTableState::kReady) return false;
         for (uint8_t i = 0; i < count; ++i) {
             if (parts[i].state == core::PartitionState::kMounted) return true;
         }
         return false;
     }
-    void refresh() override {}
+    void refresh() override {
+        ++refreshCalls;
+        if (state == core::SdTableState::kUnprobed) state = core::SdTableState::kReady;
+    }
+    uint32_t refreshCalls = 0u;
     void refreshStorageStats() override { ++refreshStorageStatsCalls; }
     uint32_t refreshStorageStatsCalls = 0u;
     void setReadOnly(bool ro) override {
@@ -2181,6 +2186,65 @@ void test_jump_rebuilds_old_window_and_preserves_position_on_read_failure() {
     TEST_ASSERT_TRUE(rdr->currentOffset() > 0);
 }
 
+void test_sd_book_and_fonts_load_only_on_demand() {
+    using core::Action;
+    for (const auto startup : {services::StartupScreen::kLauncher, services::StartupScreen::kReader}) {
+        SimBackend flash, card;
+        FakeSdStorage sd;
+        sd.state = core::SdTableState::kUnprobed;
+        sd.count = 1;
+        sd.parts[0].state = core::PartitionState::kMounted;
+        vfs::MountTable fs;
+        TEST_ASSERT_TRUE(fs.mount("/", &flash));
+        TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p1", &card, true));
+        fs.setSdStorage(&sd);
+        const uint8_t book[] = "Chapter 1\nA short page on the card.\n";
+        TEST_ASSERT_TRUE(card.writeAll("/book.txt", book, sizeof(book) - 1u));
+        uint8_t rfnt[256]{};
+        const size_t rfntLen = buildTestRfnt(rfnt, sizeof(rfnt));
+        TEST_ASSERT_TRUE(card.writeAll("/fonts/reader.rfnt", rfnt, rfntLen));
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapSd | core::kCapWifi);
+        rt.setSdStorage(&sd);
+        apps::registerAllApps(rt);
+        auto& cfg = rt.config();
+        cfg.startupScreen = static_cast<uint8_t>(startup);
+        cfg.standbyMode = static_cast<uint8_t>(services::StandbyMode::kProgressCard);
+        std::strcpy(cfg.lastBookPath, "/mnt/mmcblk0p1/book.txt");
+        std::strcpy(cfg.readingFontPath, "/mnt/mmcblk0p1/fonts/reader.rfnt");
+        static gfx::StaticFramebuffer<296, 128> fb;
+        auto canvas = fb.makeCanvas();
+        gfx::EmergencyFont emergency;
+        gfx::FontRenderer font(&emergency);
+        NullPanel panel;
+        rt.start(canvas.bounds(), 1000u);
+        if (startup == services::StartupScreen::kLauncher) {
+            rt.tick(1100u);
+            rt.render(canvas, font, panel);
+            apps::renderStandbyScreen(canvas, font, cfg, rt.state(), fs, core::SleepReason::kManual);
+            rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+            rt.processCommands();
+            TEST_ASSERT_TRUE(rt.state().transferActive);
+            rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+            rt.processCommands();
+            TEST_ASSERT_EQUAL_UINT(0, sd.refreshCalls);
+            rt.dispatchEvent(core::Event::makeAction(Action::kPrev));
+            rt.dispatchEvent(core::Event::makeAction(Action::kConfirm));
+        }
+        auto* ws = rt.arena().reader();
+        TEST_ASSERT_NOT_NULL(ws);
+        TEST_ASSERT_TRUE(ws->doc.isOpen() && ws->externalFont.isOpen());
+        TEST_ASSERT_TRUE(rt.state().sdMounted);
+        rt.render(canvas, font, panel);
+        rt.tick(1200u);
+        std::strcpy(cfg.uiFontPath, cfg.readingFontPath);
+        TEST_ASSERT_TRUE(rt.reloadUiFont(true));
+        TEST_ASSERT_EQUAL_UINT(1, sd.refreshCalls);
+        TEST_ASSERT_EQUAL_UINT(0, sd.refreshStorageStatsCalls);
+        rt.dispatchEvent(core::Event::makeAction(Action::kHome));
+    }
+}
+
 void test_ui_font_and_reading_font_are_independent_with_fallbacks() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -2906,6 +2970,12 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     TEST_ASSERT_NOT_NULL(ws);
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
     TEST_ASSERT_EQUAL_STRING("internal.txt", ws->entries[0].name);
+    rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
+    rt.processCommands();
+    act(core::Action::kBack);  // resume /books without checking the card
+    TEST_ASSERT_EQUAL_STRING("书籍", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshCalls);
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshStorageStatsCalls);
     act(core::Action::kBack);     // internal storage, focus on books
     TEST_ASSERT_EQUAL_STRING("内部存储", rt.topScreen()->barTitle());
     flash.overrideUsedBytes = flash.overrideTotalBytes;
@@ -2924,6 +2994,13 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     ws = rt.arena().files();
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
     TEST_ASSERT_EQUAL_STRING("books", ws->entries[0].name);
+    act(core::Action::kConfirm);  // enter SD books
+    const auto beforeMenu = sd.refreshCalls;
+    act(core::Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    act(core::Action::kBack);
+    TEST_ASSERT_EQUAL_UINT(beforeMenu, sd.refreshCalls);
+    act(core::Action::kBack);  // back to the partition
 
     // Simulated card removal while browsing a partition prompts and returns to safe root.
     sd.parts[1].state = core::PartitionState::kMountFailed;
@@ -3158,8 +3235,11 @@ void runHwSwInfoProfile(int profile) {
     groupCount = 14;        // System group (saved Wi-Fi moved to Network)
     cursor = 0;
     const uint32_t callsBefore = sd.refreshStorageStatsCalls;
+    TEST_ASSERT_EQUAL_UINT(0u, callsBefore);
+    TEST_ASSERT_EQUAL_UINT(0u, sd.refreshCalls);
     enterItem(11, "硬件信息");  // item 11 = Hardware Info
     TEST_ASSERT_GREATER_THAN_UINT32(callsBefore, sd.refreshStorageStatsCalls);
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshCalls);
 
     for (int step = 0; step < 8; ++step) {
         act(core::Action::kNext);  // info page focus only; list cursor unchanged
@@ -3169,6 +3249,9 @@ void runHwSwInfoProfile(int profile) {
     act(core::Action::kBack);  // back to System settings list (cursor restored to item 11)
     verifyIncremental();
     enterItem(12, "软件信息");  // item 12 = Software Info
+    act(core::Action::kConfirm);
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshCalls);
+    TEST_ASSERT_EQUAL_UINT(1u, sd.refreshStorageStatsCalls);
 
     for (int step = 0; step < 12; ++step) {
         act(core::Action::kNext);
@@ -3187,6 +3270,16 @@ void runHwSwInfoProfile(int profile) {
     act(core::Action::kHome);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher),
                             static_cast<uint8_t>(rt.topScreen()->appId()));
+    rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
+    rt.processCommands();
+    const auto beforeFonts = sd.refreshCalls;
+    act(core::Action::kConfirm);  // Reading group
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // External Font picker
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    TEST_ASSERT_EQUAL_UINT(beforeFonts + 1u, sd.refreshCalls);
+    act(core::Action::kBack);
+    act(core::Action::kHome);
 }
 
 }  // namespace
@@ -3545,6 +3638,7 @@ int main() {
     RUN_TEST(test_reader_menu_redraw_and_freeze);
     RUN_TEST(test_sleep_from_settings_and_battery_values);
     RUN_TEST(test_ui_font_and_reading_font_are_independent_with_fallbacks);
+    RUN_TEST(test_sd_book_and_fonts_load_only_on_demand);
     RUN_TEST(test_ui_font_default_uses_system_external_and_falls_back);
     RUN_TEST(test_files_screen_assigns_reading_and_ui_fonts_independently);
     RUN_TEST(test_files_bmp_navigation_cancellation_and_redraw);

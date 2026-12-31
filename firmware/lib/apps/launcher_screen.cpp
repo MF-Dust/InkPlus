@@ -31,13 +31,23 @@ void LauncherScreen::refreshLastBook(runtime::ScreenContext& ctx) {
     lastRunPages_ = ctx.state.readingRunPages;
     hasLastBook_ = (ctx.config.lastBookPath[0] != '\0');
     lastBookPct_ = 0u;
+    progressKnown_ = false;
     if (!hasLastBook_) return;
 
+    // The saved title is enough to offer Continue Reading before first use.
+    if (ctx.sdStorage && vfs::parseSdPartitionPath(ctx.config.lastBookPath)) {
+        const auto state = ctx.sdStorage->tableState();
+        if (state != core::SdTableState::kReady) {
+            hasLastBook_ = state == core::SdTableState::kUnprobed;
+            return;
+        }
+    }
     const core::VfsStat st = ctx.vfs.stat(ctx.config.lastBookPath);
     if (!st.exists || st.isDir) {
         hasLastBook_ = false;
         return;
     }
+    progressKnown_ = true;
     if (st.size > 0u) {
         const uint32_t off = ctx.config.lastBookOffset > st.size ? st.size : ctx.config.lastBookOffset;
         lastBookPct_ = static_cast<uint8_t>((static_cast<uint64_t>(off) * 100u) / st.size);
@@ -164,7 +174,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
 
     if (r.h >= 44) {
         // 400x300 spacious Continue Reading bar.
-        if (hasLastBook_) {
+        if (progressKnown_) {
             const int16_t line1Y = static_cast<int16_t>(r.y + (px >= 14u ? 7 : 8));
             const int16_t line2Y = static_cast<int16_t>(r.y + 28);
             int16_t titleRight = rightPad;
@@ -220,7 +230,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
         // 296x128 single-line compact Continue Reading bar.
         const int16_t textY = static_cast<int16_t>(r.y + (r.h - 12) / 2);
         int16_t rightEdge = rightPad;
-        if (hasLastBook_) {
+        if (progressKnown_) {
             char pctBuf[8];
             std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(lastBookPct_));
             const uint16_t pw = font.measureText(pctBuf);

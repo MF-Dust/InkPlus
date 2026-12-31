@@ -255,7 +255,11 @@ void FilesScreen::onSuspend(runtime::ScreenContext& ctx) {
 void FilesScreen::onResume(runtime::ScreenContext& ctx) {
     cfg_ = &ctx.config;
     sd_ = ctx.sdStorage;
-    if (ctx.sdStorage) ctx.sdStorage->refresh();
+    const bool internal = isSimpleMode(cfg_) && simpleView_ == kSimpleInternal;
+    if (sd_ && !internal && (!savedDir_[0] || std::strcmp(savedDir_, "/") == 0 ||
+                            isUnderSdPath(savedDir_))) {
+        sd_->refresh();
+    }
     arenaRef_ = &ctx.arena;
     (void)ctx.arena.acquireFiles(core::AppId::kFiles, &wsHandle_);
     lastViewport_ = ctx.compositor.viewport();
@@ -333,7 +337,7 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
                        ws->storageText, sizeof(ws->storageText));
     }
 
-    if (sd_ && sd_->tableState() == core::SdTableState::kReady) {
+    if (sd_ && sd_->ensureLoaded()) {
         sd_->refreshStorageStats();
         struct RootPart {
             uint32_t lba;
@@ -381,7 +385,7 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
             ws->entries[row].isDir = parts[i].mounted;
             simpleRootNumbers_[row] = parts[i].number;
         }
-        if (total > vfs::kMaxSdPartitions || sd_->partitionCount() > vfs::kMaxSdPartitions) {
+        if (total > vfs::kMaxSdPartitions) {
             (void)ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesSdIgnoredExtra)));
         }
     } else if (sd_ && sd_->tableState() == core::SdTableState::kUnsupported) {
@@ -445,12 +449,11 @@ bool FilesScreen::buildSelectedPath(char* out, size_t cap) const {
 bool FilesScreen::guardStorageDuringAction(runtime::ScreenContext& ctx) {
     runtime::FilesWorkspace* ws = workspace();
     if (!ws) return false;
-    if (!isUnderSdPath(ws->currentDir)) return true;
-    if (ctx.sdStorage) ctx.sdStorage->refresh();
     uint8_t number = 0u;
-    (void)vfs::parseSdPartitionPath(ws->currentDir, &number);
+    if (!vfs::parseSdPartitionPath(ws->currentDir, &number)) return true;
     bool mounted = false;
     if (ctx.sdStorage) {
+        if (ctx.sdStorage->tableState() != core::SdTableState::kNoCard) ctx.sdStorage->refresh();
         core::PartitionInfo info{};
         mounted = findSimplePartition(number, info) &&
                   info.state == core::PartitionState::kMounted &&
@@ -724,8 +727,11 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
 
     if (ev.type != core::EventType::kAction) return;
     const auto action = ev.data.action;
-    if (action == core::Action::kConfirm || action == core::Action::kBack ||
-        action == core::Action::kQuick) {
+    // Opening an action sheet uses cached entries. Check the card once when
+    // the user accepts the dialog, or now if navigating to another directory.
+    if (action == core::Action::kBack ||
+        (action == core::Action::kConfirm && list_.selected() < ws->count &&
+         ws->entries[list_.selected()].isDir)) {
         if (!guardStorageDuringAction(ctx)) return;
         ws = workspace();
         if (!ws) return;

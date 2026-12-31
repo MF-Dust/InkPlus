@@ -406,7 +406,6 @@ void SettingsScreen::onEnter(runtime::ScreenContext& ctx) {
     savedGroupFocus_ = 0u;
     syncList(ctx.compositor.viewport());
     list_.setSelected(0u);
-    refreshInfoStats(ctx);
 }
 
 void SettingsScreen::onSuspend(runtime::ScreenContext& ctx) {
@@ -419,7 +418,7 @@ void SettingsScreen::onResume(runtime::ScreenContext& ctx) {
     state_ = &ctx.state;
     sdStorage_ = ctx.sdStorage;
     syncList(ctx.compositor.viewport());
-    refreshInfoStats(ctx);
+    if (infoPage_ != 0u) refreshInfoStats(ctx);
 }
 
 void SettingsScreen::refreshInfoStats(runtime::ScreenContext& ctx) {
@@ -439,11 +438,13 @@ void SettingsScreen::refreshInfoStats(runtime::ScreenContext& ctx) {
         cmdOverflows_ = snap.commandQueueOverflows;
     }
 
+    if (infoPage_ != 1u) return;
     partCount_ = 0u;
     uint64_t sdTotalBytes = 0u;
     uint64_t sdFreeBytes = 0u;
     if (sdStorage_) {
-        sdStorage_->refreshStorageStats();
+        sdStorage_->refresh();
+        if (sdStorage_->tableState() == core::SdTableState::kReady) sdStorage_->refreshStorageStats();
         partCount_ = sdStorage_->partitionCount();
         const uint8_t limit = partCount_ > 4u ? 4u : partCount_;
         for (uint8_t i = 0u; i < limit; ++i) {
@@ -818,6 +819,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 }
                 case SettingId::kExternalFont:
                 case SettingId::kUiFont: {
+                    if (ctx.sdStorage) ctx.sdStorage->refresh();
                     const bool isReading = (settingAt(list_.selected()) == SettingId::kExternalFont);
                     const char* activePath = isReading ? ctx.config.readingFontPath : ctx.config.uiFontPath;
                     char optBuf[uikit::OptionPicker::kMaxOptions][20]{};

@@ -95,6 +95,7 @@ enum class SdTableState : uint8_t {
     kNoCard,
     kUnsupported,
     kReady,
+    kUnprobed,
 };
 
 // MicroSD partition-table owner exposed to Screens and the Transfer API.
@@ -106,6 +107,14 @@ public:
     virtual uint8_t partitionCount() const = 0;
     virtual bool partitionAt(uint8_t index, PartitionInfo& out) const = 0;
     virtual bool anyMounted() const = 0;
+    // Accessors above only read the snapshot. Cache even a missing card until
+    // an explicit refresh (e.g. reopening Files) or a new access policy.
+    bool ensureLoaded() {
+        const auto state = tableState();
+        if (state != SdTableState::kUnprobed) return state == SdTableState::kReady;
+        refresh();
+        return tableState() == SdTableState::kReady;
+    }
     virtual void refresh() = 0;
     // Computes cached free-space statistics for mounted partitions on demand.
     // Call from explicit UI/API queries, never from render paths.

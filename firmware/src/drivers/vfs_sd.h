@@ -14,8 +14,10 @@ class VfsSd final : public core::ISdStorage {
 public:
     explicit VfsSd(BusManager& bus);
     ~VfsSd();
+    VfsSd(const VfsSd&) = delete;
+    VfsSd& operator=(const VfsSd&) = delete;
 
-    // Configures enabled/max-frequency/read-only policy and mounts/unmounts partitions in vfs.
+    // Registers policy only. The bus and bound mount table must outlive this driver.
     bool configure(vfs::MountTable& vfs, bool enabled, uint32_t maxFreqHz, bool readOnly = true);
     bool end();
     // Closes short-lived cached read handles at the end of a render/loop iteration.
@@ -37,8 +39,15 @@ public:
     void setReadOnly(bool readOnly) override;
 
 private:
+#if defined(FIRMWARE_TARGET_ESP8266)
     struct Impl;
+    BusManager& bus_;
+    vfs::MountTable* vfs_ = nullptr;
     Impl* impl_ = nullptr;
+    uint32_t maxFreqHz_ = 0u;
+    bool probePending_ = false;
+#endif
+    bool readOnly_ = true;
 };
 
 }  // namespace drivers

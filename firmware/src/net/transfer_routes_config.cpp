@@ -4,6 +4,8 @@ namespace net {
 
 void TransferServer::handleSystemInfo() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
+    auto* sd = rt_.sdStorage();
+    if (sd) sd->refreshStorageStats();
     const runtime::AppState& st = rt_.state();
     JsonWriter w;
     beginJson(200, w);
@@ -29,7 +31,7 @@ void TransferServer::handleSystemInfo() {
     w.key(PGM_C(api::kModelSystemInfoTransferActive));
     w.boolean(st.transferActive);
     w.key(PGM_C(api::kModelSystemInfoSdMounted));
-    w.boolean(st.sdMounted);
+    w.boolean(sd ? sd->anyMounted() : st.sdMounted);
     w.key(PGM_C(api::kModelSystemInfoTimeValid));
     w.boolean(st.timeValid);
     w.key(PGM_C(api::kModelSystemInfoUtcSeconds));
@@ -44,8 +46,7 @@ void TransferServer::handleSystemInfo() {
     w.u32(platform::maxFreeBlockBytes());
     w.key(PGM_C(api::kModelSystemInfoUptimeMs));
     w.u32(platform::millisNow());
-    if (core::ISdStorage* sd = rt_.sdStorage()) {
-        sd->refreshStorageStats();
+    if (sd) {
         w.key(PGM_C(api::kModelSystemInfoPartitions));
         w.arrayStart();
         const uint8_t total = sd->partitionCount();

@@ -915,11 +915,11 @@ namespace {
 gfx::StaticFramebuffer<board::kDisplayWidth, board::kDisplayHeight> gFb;
 drivers::BusManager gBus;
 drivers::VfsLittleFs gLittleFs;
+vfs::MountTable gVfs;
 drivers::VfsSd gSd(gBus);
 drivers::SensorDriver gSensors(gBus);
 drivers::InputDriver gInput(gBus);
 panels::PanelIl3820 gPanel(gBus);
-vfs::MountTable gVfs;
 runtime::AppRuntime gRuntime;
 platform::RuntimeTelemetry gTelemetry;
 gfx::EmergencyFont gEmergencyFont;
@@ -966,10 +966,17 @@ uint32_t sdMaxFreqHz(uint8_t choice) {
 
 void applySdConfiguration() {
     const services::Config& cfg = gRuntime.config();
-    gSd.configure(gVfs, cfg.sdEnabled, sdMaxFreqHz(cfg.sdMaxFrequency), true);
+    if (!gSd.configure(gVfs, cfg.sdEnabled, sdMaxFreqHz(cfg.sdMaxFrequency), true)) return;
     gSdConfigured = true;
     gAppliedSdEnabled = cfg.sdEnabled;
     gAppliedSdMaxFreq = cfg.sdMaxFrequency;
+    // The original font lookup precedes driver setup. Also retire the old
+    // stream on disable and reopen it after re-enabling or changing frequency.
+    char fontPath[sizeof(cfg.uiFontPath)];
+    if (vfs::normalizePath(cfg.uiFontPath, fontPath, sizeof(fontPath)) &&
+        vfs::parseSdPartitionPath(fontPath)) {
+        (void)gRuntime.reloadUiFont(true, true);
+    }
 }
 #if !defined(FIRMWARE_TARGET_ESP8266)
 bool gLowPowerActive = false;
@@ -1122,10 +1129,7 @@ void setup() {
     runtime::BoardInfo boardInfo;
     platform::fillBoardInfo(boardInfo);
     gRuntime.setBoardInfo(boardInfo);
-    const uint32_t sdStart = millis();
     applySdConfiguration();
-    const uint32_t sdMs = millis() - sdStart;
-    (void)gRuntime.reloadUiFont(true);  // pick up a UI font stored on SD if initial open failed
     const bool fresh = gLittleFs.isMounted() && !gVfs.exists(vfs::kConfigPath) &&
                        !gVfs.exists(vfs::kConfigBackupPath);
     const bool configOk = fresh ? services::ConfigStore::save(gVfs, gRuntime.config())
@@ -1153,9 +1157,9 @@ void setup() {
         }
     }
 #endif
-    INKSLIP_LOGF("fs=%u new=%u config=%u sd=%u parts=%u sdHz=%u sdInitMs=%u fontBytes=%u\n",
+    INKSLIP_LOGF("fs=%u new=%u config=%u sd=%u parts=%u sdHz=%u fontBytes=%u\n",
                  gLittleFs.isMounted(), fresh, configOk, gSd.anyMounted(),
-                 unsigned(gSd.partitionCount()), unsigned(gSd.mountHz()), unsigned(sdMs),
+                 unsigned(gSd.partitionCount()), unsigned(gSd.mountHz()),
                  unsigned(gVfs.stat(vfs::kSystemDefaultFont).size));
     gTelemetry.report(gRuntime, gPanel, gSd, millis(), true);
     gRuntime.setResetReason(static_cast<services::ResetReason>(platform::resetReasonCode()));
@@ -1177,7 +1181,6 @@ void setup() {
     {
         auto& st = gRuntime.mutableState();
         gClock.advance(nowMs);
-        st.sdMounted = gSd.anyMounted();
         st.timeValid = gClock.valid();
         st.rtcBacked = gClock.onRtc();
         if (st.timeValid) st.utcSeconds = gClock.utcSeconds();
@@ -1229,7 +1232,6 @@ void loop() {
     }
 
     auto& st = gRuntime.mutableState();
-    st.sdMounted = gSd.anyMounted();
     gClock.advance(nowMs);
     st.timeValid = gClock.valid();
     st.rtcBacked = gClock.onRtc();
@@ -1237,14 +1239,11 @@ void loop() {
 
     if (gTransferStopPending) {
         gTransferStopPending = false;
-        gSd.setReadOnly(true);
         net::stopTransfer();
     } else if (gTransferStartPending) {
         gTransferStartPending = false;
         net::abortWeatherSync(gRuntime);
         net::stopRssSync();
-        gSd.refresh();
-        gSd.setReadOnly(false);
         (void)net::startTransfer(gRuntime, nowMs);  // failure toasts and queues kExitTransfer
     }
     gSd.retryPendingAbort();

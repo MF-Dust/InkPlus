@@ -10,7 +10,7 @@ namespace vfs {
 // /mnt/mmcblk0pN partitions (ADR-0009). System directories (/etc, /usr, /var) are hidden.
 class FileBrowser {
 public:
-    explicit FileBrowser(MountTable& vfs, const core::ISdStorage* sd = nullptr)
+    explicit FileBrowser(MountTable& vfs, core::ISdStorage* sd = nullptr)
         : vfs_(vfs), sd_(sd) {}
 
     // List directory entries into caller-owned buffer (WorkArena-friendly, zero heap).
@@ -30,7 +30,7 @@ private:
     size_t appendMountedSdRoots(core::VfsDirEntry* out, size_t count, size_t maxEntries) const;
 
     MountTable& vfs_;
-    const core::ISdStorage* sd_ = nullptr;
+    core::ISdStorage* sd_ = nullptr;
 };
 
 }  // namespace vfs

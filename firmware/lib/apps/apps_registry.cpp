@@ -199,7 +199,7 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                           static_cast<uint16_t>(contentW > 12 ? contentW : 12), bookName, true);
     font.setTargetPixelSize(12);
 
-    if (hasBook) {
+    if (hasBook && (!vfs::parseSdPartitionPath(cfg.lastBookPath) || state.sdMounted)) {
         uint8_t pct = 0u;
         const core::VfsStat st = vfs.stat(cfg.lastBookPath);
         if (st.exists && !st.isDir && st.size > 0u) {

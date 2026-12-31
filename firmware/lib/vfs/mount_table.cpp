@@ -104,6 +104,10 @@ const char* MountTable::mountPrefixAt(size_t index) const {
 const MountTable::MountEntry* MountTable::resolve(const char* vfsPath, char* relOut, size_t relCap) const {
     if (!relOut || relCap == 0u) return nullptr;
     if (!normalizePath(vfsPath, relOut, relCap)) return nullptr;
+    // The first access can populate mounts_. Take no entry pointers before it.
+    if (sd_ && relOut[1] == 'm' && parseSdPartitionPath(relOut) && !sd_->ensureLoaded()) {
+        return nullptr;
+    }
 
     const MountEntry* best = nullptr;
     for (size_t i = 0; i < kMaxMounts; ++i) {
