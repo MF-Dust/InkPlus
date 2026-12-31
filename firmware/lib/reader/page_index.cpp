@@ -60,7 +60,6 @@ bool PageIndex::tryLoadFromVfs() {
             return discardCorrupt();
     }
     header_ = disk;
-    basePage_ = 0u;
     dirty_ = false;
     loadedFromCache_ = true;
     return true;
@@ -75,37 +74,21 @@ bool PageIndex::open(vfs::MountTable* vfs, const char* cachePath,
     }
     std::memcpy(header_.magic, "RIDX", 4);
     header_.version = kFormatVersion;
-    header_.flags = 0u;
     header_.fileSize = identity.fileSize;
     header_.headHash = identity.headHash;
     header_.tailHash = identity.tailHash;
     header_.middleHash = identity.middleHash;
     header_.layoutHash = layoutHash;
-    header_.indexedPages = 0u;
     header_.nextOffset = startOffset <= identity.fileSize ? startOffset : 0u;
-    header_.headerCrc = computeHeaderCrc(header_);
 
-    if (tryLoadFromVfs()) {
-        return true;
-    }
-    // Reset header to fresh state if tryLoadFromVfs failed partway.
-    std::memcpy(header_.magic, "RIDX", 4);
-    header_.version = kFormatVersion;
-    header_.flags = 0u;
-    header_.fileSize = identity.fileSize;
-    header_.headHash = identity.headHash;
-    header_.tailHash = identity.tailHash;
-    header_.middleHash = identity.middleHash;
-    header_.layoutHash = layoutHash;
-    header_.indexedPages = 0u;
-    header_.nextOffset = startOffset <= identity.fileSize ? startOffset : 0u;
-    header_.headerCrc = computeHeaderCrc(header_);
+    // Only a fully validated disk header replaces the empty window. Compute
+    // checksums for publication in persist(), never for each in-memory step.
+    if (tryLoadFromVfs()) return true;
 
     if (identity.fileSize == 0u) {
         header_.indexedPages = 1u;
         header_.flags = kFlagComplete;
         offsets_[0] = 0u;
-        basePage_ = 0u;
     }
     return true;
 }
@@ -114,7 +97,6 @@ void PageIndex::rewind(uint32_t startOffset) {
     header_.flags = 0;
     header_.indexedPages = 0;
     header_.nextOffset = startOffset;
-    basePage_ = 0;
     dirty_ = false;
     loadedFromCache_ = false;
 }
@@ -123,7 +105,6 @@ void PageIndex::close() {
     vfs_ = nullptr;
     cachePath_[0] = '\0';
     header_ = {};
-    basePage_ = 0u;
     dirty_ = false;
     loadedFromCache_ = false;
 }
@@ -141,21 +122,13 @@ uint16_t PageIndex::stepIndex(const core::IReadStream& stream, const TextPaginat
         appendPage(layout);
         ++added;
     }
-    header_.headerCrc = computeHeaderCrc(header_);
     return added;
 }
 
 void PageIndex::appendPage(const PageLayout& layout) {
     const uint32_t pageStart = header_.nextOffset;
     if (isComplete() || layout.readError || layout.startOffset != pageStart) return;
-    const uint32_t idx = header_.indexedPages;
-    if (idx >= basePage_ + kCacheCap) {
-        // Slide RAM window forward if file exceeds kCacheCap pages.
-        const uint32_t shift = kCacheCap / 2u;
-        std::memmove(offsets_, offsets_ + shift, (kCacheCap - shift) * sizeof(uint32_t));
-        basePage_ += shift;
-    }
-    offsets_[idx - basePage_] = pageStart;
+    offsets_[header_.indexedPages % kCacheCap] = pageStart;
     ++header_.indexedPages;
     header_.nextOffset = layout.nextOffset;
     dirty_ = true;
@@ -179,32 +152,30 @@ uint32_t PageIndex::locatePageByOffset(const core::IReadStream& stream, const Te
         if (stepIndex(stream, paginator, 8u) == 0u) break;
     }
     if (header_.indexedPages == 0u) return 0u;
-    uint32_t best = basePage_;
-    for (uint32_t p = basePage_; p < header_.indexedPages; ++p) {
-        if (offsets_[p - basePage_] <= byteOffset) {
-            best = p;
+    // Page numbers remain sorted by source offset across physical wraparound.
+    uint32_t lo = firstCachedPage();
+    uint32_t hi = header_.indexedPages;
+    while (hi - lo > 1u) {
+        const uint32_t mid = lo + (hi - lo) / 2u;
+        if (offsets_[mid % kCacheCap] <= byteOffset) {
+            lo = mid;
         } else {
-            break;
+            hi = mid;
         }
     }
-    return best;
+    return lo;
 }
 
 bool PageIndex::getPageOffset(uint32_t pageIndex, uint32_t& outOffset) const {
-    if (pageIndex >= header_.indexedPages) return false;
-    if (pageIndex >= basePage_ && pageIndex < basePage_ + kCacheCap) {
-        outOffset = offsets_[pageIndex - basePage_];
-        return true;
-    }
-    // The disk format never holds more than one window. Never use offsets from
-    // an older, unverified file after this window slides forward.
-    return false;
+    if (pageIndex >= header_.indexedPages || pageIndex < firstCachedPage()) return false;
+    outOffset = offsets_[pageIndex % kCacheCap];
+    return true;
 }
 
 bool PageIndex::persist() {
     if (!dirty_ || !vfs_ || !cachePath_[0]) return false;
     // Only persist contiguous indexes starting from page 0 that fit in our RAM window.
-    if (basePage_ != 0u || header_.indexedPages == 0u) return false;
+    if (header_.indexedPages > kCacheCap || header_.indexedPages == 0u) return false;
     core::IStreamWriter* w = vfs_->openWriteStream(cachePath_);
     if (!w) return false;
     header_.offsetsCrc = core::checksum32(reinterpret_cast<const uint8_t*>(offsets_),

@@ -1207,8 +1207,61 @@ void test_network_badges_and_polarity_redraw() {
     verify_network_badges<400,300>();
 }
 
+template <uint16_t W, uint16_t H>
+static void verify_portrait_return_with_fresh_canvas() {
+    MemBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    constexpr auto path = "/books/portrait.txt";
+    uint8_t data[1800];
+    std::memset(data, 'x', sizeof(data));
+    TEST_ASSERT_TRUE(vfs.writeAll(path, data, sizeof(data)));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().readingOrientation = static_cast<uint8_t>(services::Orientation::kPortrait);
+    static gfx::StaticFramebuffer<W, H> fb, files;
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    DummyPanel panel;
+    rt.start(fb.makeCanvas().bounds(), 1000);
+    auto render = [&]() {
+        // The embedded loop constructs a new Canvas over the same buffer each pass.
+        auto canvas = fb.makeCanvas();
+        TEST_ASSERT_TRUE(rt.render(canvas, font, panel) != core::RefreshMode::kNone);
+        TEST_ASSERT_TRUE(rt.compositor().viewport() == canvas.bounds());
+        auto idle = fb.makeCanvas();
+        TEST_ASSERT_TRUE(rt.render(idle, font, panel) == core::RefreshMode::kNone);
+    };
+    rt.commands().push(core::Command::pushApp(core::AppId::kFiles));
+    rt.processCommands();
+    render();
+    files = fb;
+    for (auto action : {core::Action::kBack, core::Action::kHome}) {
+        rt.commands().push(core::Command::openBook(path));
+        rt.processCommands();
+        render();
+        TEST_ASSERT_EQUAL_INT16(H, rt.compositor().viewport().w);
+        rt.dispatchEvent(core::Event::makeAction(action, 1100u));
+        render();
+        TEST_ASSERT_EQUAL_INT16(W, rt.compositor().viewport().w);
+        if (action == core::Action::kBack) {
+            TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kFiles);
+            TEST_ASSERT_EQUAL_MEMORY(files.bytes, fb.bytes, sizeof(fb.bytes));
+        } else {
+            TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kLauncher);
+        }
+    }
+}
+
+void test_portrait_return_with_fresh_canvas() {
+    verify_portrait_return_with_fresh_canvas<296, 128>();
+    verify_portrait_return_with_fresh_canvas<400, 300>();
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_portrait_return_with_fresh_canvas);
     RUN_TEST(test_last_app_debounce_sleep_retry_and_cold_boot);
     RUN_TEST(test_network_badges_and_polarity_redraw);
     RUN_TEST(test_runtime_screen_stack_work_arena_and_idle_sleep);

@@ -40,6 +40,7 @@ public:
         return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, nodes_[i].isDir, false};
     }
     size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
+        ++readCalls;
         const int i = find(p);
         if (i < 0 || nodes_[i].isDir || off >= nodes_[i].size) return 0u;
         const size_t avail = nodes_[i].size - off;
@@ -80,6 +81,7 @@ public:
         nodes_[i] = {};
         return true;
     }
+    mutable unsigned readCalls = 0;
     bool failRename = false;
     bool rename(const char* a, const char* b) override {
         if (failRename) return false;
@@ -116,7 +118,9 @@ public:
     }
     uint64_t overrideTotalBytes = 0u;
     uint64_t overrideUsedBytes = 0u;
+    mutable unsigned storageStatsCalls = 0;
     core::StorageStats storageStats() const override {
+        ++storageStatsCalls;
         if (overrideTotalBytes > 0u) return {overrideTotalBytes, overrideUsedBytes, true, false};
         return {kMaxNodes * kMaxBytes, 0u, true, false};
     }
@@ -202,6 +206,8 @@ public:
 class NullPanel final : public core::IPanel {
 public:
     bool init() override { return true; }
+    bool isBusy() const override { return busy; }
+    bool pollComplete() override { return !busy; }
     bool flush(const uint8_t*, uint16_t, uint16_t, bool, core::RefreshMode mode, core::Rect dirty) override {
         ++flushes;
         lastMode = mode;
@@ -211,6 +217,7 @@ public:
     void setInverted(bool) override {}
     void powerOff() override {}
     core::Status hibernate() override { return core::Status::Ok(); }
+    bool busy = false;
     uint32_t flushes = 0;
     core::RefreshMode lastMode = core::RefreshMode::kNone;
     core::Rect lastDirty{};
@@ -693,7 +700,8 @@ void test_i18n_ui_switching_and_reader_experience_features() {
     rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
     rt.processCommands();
     TEST_ASSERT_EQUAL_STRING("设置", rt.topScreen()->barTitle());
-    rt.dispatchEvent(core::Event::makeAction(core::Action::kPrev, 1050u));     // wrap 0 -> 4 (System)
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kPrev, 1050u));     // wrap 0 -> 5 (Network)
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kPrev, 1065u));     // 5 -> 4 (System)
     rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm, 1080u));  // enter System group
     TEST_ASSERT_EQUAL_STRING("系统与硬件", rt.topScreen()->barTitle());
     // Item 0 in System group is Language -> Confirm opens OptionPicker -> Next selects English -> Confirm saves
@@ -837,7 +845,8 @@ void checkSavedWifi() {
     };
     rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
     rt.processCommands();
-    for (auto a : {A::kPrev, A::kConfirm, A::kPrev, A::kPrev, A::kConfirm}) act(a);
+    // Group 5 (Network): Status(0), Connect(1), AutoConnect(2), Saved Wi-Fi(3), Forget(4), Transfer(5).
+    for (auto a : {A::kPrev, A::kConfirm, A::kNext, A::kNext, A::kNext, A::kConfirm}) act(a);
     TEST_ASSERT_FALSE(rt.arena().hasOwner());
     TEST_ASSERT_NULL(rt.compositor().activeOverlay());
     rt.compositor().dismissToast();
@@ -864,7 +873,9 @@ void checkSavedWifi() {
         act(A::kConfirm);
         TEST_ASSERT_EQUAL_UINT32(2, rt.arena().wifi()->history.number);
         act(A::kNext);
-        act(A::kConfirm);
+        act(A::kConfirm);  // opens action menu for the selected saved network
+        TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+        act(A::kConfirm);  // "Select & connect"
         TEST_ASSERT_FALSE(rt.arena().hasOwner());
     };
     flash.failRename = true;
@@ -879,9 +890,30 @@ void checkSavedWifi() {
     TEST_ASSERT_EQUAL_STRING("TestNetwork-12345678901234567891", saved.wifiSsid);
     TEST_ASSERT_EQUAL_STRING(saved.wifiSsid, saved.wifiPassword);
     TEST_ASSERT_EQUAL_STRING(saved.wifiSsid, rt.config().wifiSsid);
+    // Forget the active saved network via the action sheet + confirm dialog.
+    // Opening the picker already focuses ...91 (the active network on page 2).
     act(A::kConfirm);
     TEST_ASSERT_EQUAL_UINT32(2, rt.arena().wifi()->history.number);
+    act(A::kConfirm);  // action sheet for ...91
+    act(A::kNext);     // "Forget Wi-Fi"
+    act(A::kConfirm);  // ConfirmDialog
+    act(A::kBack);     // cancel forget
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    TEST_ASSERT_EQUAL_STRING("TestNetwork-12345678901234567891", rt.config().wifiSsid);
+    act(A::kConfirm);
+    act(A::kConfirm);
     act(A::kNext);
+    act(A::kConfirm);
+    act(A::kNext);     // move focus from Cancel -> Forget
+    act(A::kConfirm);  // confirm forget
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    TEST_ASSERT_EQUAL_STRING("", rt.config().wifiSsid);
+    TEST_ASSERT_TRUE(services::ConfigStore::load(fs, saved));
+    TEST_ASSERT_EQUAL_STRING("", saved.wifiSsid);
+    // Re-add ...91 so pagination assertion below matches.
+    TEST_ASSERT_TRUE(history.remember(fs, "TestNetwork-12345678901234567891", "TestNetwork-12345678901234567891"));
+    act(A::kConfirm);  // opens on page 0 (no active Wi-Fi)
+    act(A::kPrev);     // Next page > -> page 1
     act(A::kConfirm);
     TEST_ASSERT_EQUAL_UINT32(1, rt.arena().wifi()->history.number);
     rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
@@ -1152,13 +1184,84 @@ void test_settings_screen_exposes_all_configurable_options() {
     TEST_ASSERT_EQUAL_INT16(-10, loaded.batteryCalibrationMv);
 }
 
+void test_reader_turns_during_panel_busy_match_individual_turns() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    const char* path = "/books/turns.txt";
+    char book[2048]{};
+    size_t len = 0;
+    for (unsigned i = 1; i <= 90; ++i) {
+        len += std::snprintf(book + len, sizeof(book) - len, "Line %u  正文\r\n", i);
+    }
+    TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>(book), len));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    auto* reader = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    using A = core::Action;
+    auto turn = [&](A a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        return rt.render(canvas, font, panel);
+    };
+    rt.render(canvas, font, panel);
+    const auto first = fb;
+    const auto flushes = panel.flushes;
+    panel.busy = true;
+    for (A a : {A::kNext, A::kPageNext, A::kPrev, A::kNext, A::kNext}) {
+        TEST_ASSERT_TRUE(turn(a) == core::RefreshMode::kNone);
+    }
+    TEST_ASSERT_EQUAL_UINT32(3, reader->currentPage());
+    TEST_ASSERT_EQUAL_UINT32(5, rt.readingRun().pagesTurned());
+    TEST_ASSERT_FALSE(reader->hasPendingUnsavedProgress());
+    const auto saved = reader->currentOffset();
+    TEST_ASSERT_EQUAL_UINT32(saved, rt.config().lastBookOffset);
+    TEST_ASSERT_EQUAL_UINT32(flushes, panel.flushes);
+    TEST_ASSERT_EQUAL_MEMORY(first.bytes, fb.bytes, sizeof(fb.bytes));
+    panel.busy = false;
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT32(flushes + 1, panel.flushes);
+    const auto batched = fb;
+    for (unsigned i = 0; i < 3; ++i) turn(A::kPagePrev);
+    TEST_ASSERT_EQUAL_UINT32(0, reader->currentOffset());
+    TEST_ASSERT_EQUAL_MEMORY(first.bytes, fb.bytes, sizeof(fb.bytes));
+    for (unsigned i = 0; i < 3; ++i) turn(A::kNext);
+    TEST_ASSERT_EQUAL_UINT32(saved, reader->currentOffset());
+    TEST_ASSERT_EQUAL_MEMORY(batched.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // A failed intermediate read must not advance across the missing page.
+    panel.busy = true;
+    turn(A::kNext);
+    const auto pending = reader->currentOffset();
+    const auto turns = rt.readingRun().pagesTurned();
+    TEST_ASSERT_TRUE(vfs.remove(path));
+    turn(A::kNext);
+    TEST_ASSERT_TRUE(reader->hasReadError());
+    TEST_ASSERT_EQUAL_UINT32(pending, reader->currentOffset());
+    TEST_ASSERT_EQUAL_UINT32(turns, rt.readingRun().pagesTurned());
+    panel.busy = false;
+    TEST_ASSERT_TRUE(rt.render(canvas, font, panel) != core::RefreshMode::kNone);
+    turn(A::kBack);
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kLauncher);
+}
+
 template <uint16_t W, uint16_t H>
 static void verify_reader_menu(bool portrait) {
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
     const char* path = "/books/long-title-for-the-menu-summary-with-no-room-left.txt";
-    const char* book = "Chapter 1 Long chapter heading in a narrow viewport\nSample text\n";
+    const char* book = "Chapter 1 Long chapter heading in a narrow viewport\nSample text\n"
+                       "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\nr\ns\nt\nu\nv\nw\nx\ny\nz\n";
     TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>(book), std::strlen(book)));
     runtime::AppRuntime rt;
     rt.init(&vfs, core::kCapNone);
@@ -1180,14 +1283,26 @@ static void verify_reader_menu(bool portrait) {
     auto compare = [&]() {
         rt.render(canvas, font, panel);
         snapshot = fb;
-        rt.compositor().invalidateFull(false);
-        rt.render(canvas, font, panel);
+        rt.compositor().invalidateFull(true);
+        TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kFullClean);
         TEST_ASSERT_EQUAL_MEMORY(snapshot.bytes, fb.bytes, sizeof(fb.bytes));
     };
     compare();
     act(core::Action::kConfirm);
     TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
     compare();
+    const auto menu = rt.compositor().activeOverlay()->bounds(canvas.bounds());
+    for (const auto a : {core::Action::kNext, core::Action::kPrev}) {
+        for (unsigned i = 0; i < 6; ++i) {
+            act(a);
+            flash.readCalls = 0;
+            TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kPartialRect);
+            const auto dirty = panel.lastDirty;
+            TEST_ASSERT_TRUE(dirty.w * dirty.h < menu.w * menu.h);
+            TEST_ASSERT_EQUAL_UINT32(0, flash.readCalls);
+            compare();
+        }
+    }
     auto& state = rt.mutableState();
     state.timeValid = state.batteryValid = true;
     state.utcSeconds = 3600;
@@ -2652,6 +2767,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     rt.render(canvas, font, panel);
     TEST_ASSERT_EQUAL_STRING("文件", rt.topScreen()->barTitle());
     TEST_ASSERT_EQUAL_UINT(1u, sd.refreshStorageStatsCalls);
+    TEST_ASSERT_EQUAL_UINT(1u, flash.storageStatsCalls);
 
     // Verify internal storage capacity row renders "1/2M" without dangling stack buffer corruption.
     static gfx::StaticFramebuffer<296, 128> expectedFb;
@@ -2664,15 +2780,19 @@ void test_files_simple_mode_and_multi_partition_navigation() {
                        static_cast<int16_t>(canvas.height() - barH)}, 6u, rowH);
     refList.setSelected(0u);
     const core::Rect row0 = refList.rowRect(0u);
-    refList.render(expectedCanvas, font, row0, [](uint16_t idx) -> uikit::ListItemView {
-        if (idx == 0u) return {"内部存储", "1/2M", gfx::icons::kFolder16, false, true};
-        return {"", nullptr, nullptr, false, false};
-    });
-    for (int16_t y = row0.y; y < row0.bottom(); ++y) {
-        for (int16_t x = row0.x; x < row0.right(); ++x) {
-            TEST_ASSERT_EQUAL(expectedCanvas.getPixel(x, y), canvas.getPixel(x, y));
+    auto checkCapacity = [&](const char* text) {
+        expectedCanvas.clear(true);
+        refList.render(expectedCanvas, font, row0, [&](uint16_t idx) -> uikit::ListItemView {
+            if (idx == 0u) return {"内部存储", text, gfx::icons::kFolder16, false, true};
+            return {"", nullptr, nullptr, false, false};
+        });
+        for (int16_t y = row0.y; y < row0.bottom(); ++y) {
+            for (int16_t x = row0.x; x < row0.right(); ++x) {
+                TEST_ASSERT_EQUAL(expectedCanvas.getPixel(x, y), canvas.getPixel(x, y));
+            }
         }
-    }
+    };
+    checkCapacity("1/2M");
 
     uint32_t t = 1100u;
     auto act = [&](core::Action a) {
@@ -2685,6 +2805,12 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     };
 
     // Root: [internal, p2 (LBA 500), p1 (LBA 1000), p3 (failed)].
+    act(core::Action::kNext);
+    act(core::Action::kPrev);
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT(1u, flash.storageStatsCalls);
+    checkCapacity("1/2M");
     act(core::Action::kConfirm);  // enter internal storage
     TEST_ASSERT_EQUAL_STRING("内部存储", rt.topScreen()->barTitle());
     act(core::Action::kConfirm);  // enter books
@@ -2695,8 +2821,11 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     TEST_ASSERT_EQUAL_STRING("internal.txt", ws->entries[0].name);
     act(core::Action::kBack);     // internal storage, focus on books
     TEST_ASSERT_EQUAL_STRING("内部存储", rt.topScreen()->barTitle());
+    flash.overrideUsedBytes = flash.overrideTotalBytes;
     act(core::Action::kBack);     // root, focus internal
     TEST_ASSERT_EQUAL_STRING("文件", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_UINT(2u, flash.storageStatsCalls);
+    checkCapacity("0/2M");
 
     // First SD entry is partition 2 because its start LBA is lower.
     ws = rt.arena().files();
@@ -2894,7 +3023,7 @@ void runHwSwInfoProfile(int profile) {
     rt.processCommands();
     for (int i = 0; i < 4; ++i) act(core::Action::kNext);  // System group (index 4)
     act(core::Action::kConfirm);
-    groupCount = 15;        // includes saved Wi-Fi
+    groupCount = 14;        // System group (saved Wi-Fi moved to Network)
     cursor = 0;
     const uint32_t callsBefore = sd.refreshStorageStatsCalls;
     enterItem(11, "硬件信息");  // item 11 = Hardware Info
@@ -3115,6 +3244,7 @@ int main() {
     RUN_TEST(test_weather_layout_and_partial_redraw_consistency);
     RUN_TEST(test_jump_chapters_and_cancel_incremental_pagination);
     RUN_TEST(test_jump_rebuilds_old_window_and_preserves_position_on_read_failure);
+    RUN_TEST(test_reader_turns_during_panel_busy_match_individual_turns);
     RUN_TEST(test_reader_menu_redraw_and_freeze);
     RUN_TEST(test_sleep_from_settings_and_battery_values);
     RUN_TEST(test_ui_font_and_reading_font_are_independent_with_fallbacks);

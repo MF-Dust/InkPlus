@@ -482,8 +482,11 @@ void AppRuntime::syncSystemBar() {
             const auto* ws = arena_.transfer();
             bar.network = !ws || ws->staConnecting ? NetworkStatus::kConnecting
                            : ws->isApMode ? NetworkStatus::kAp : NetworkStatus::kSta;
-        } else if (state_.weatherSync.state == services::WeatherSyncState::kSyncing) {
+        } else if (state_.weatherSync.state == services::WeatherSyncState::kSyncing ||
+                   state_.wifiConnecting) {
             bar.network = NetworkStatus::kConnecting;
+        } else if (state_.wifiConnected) {
+            bar.network = NetworkStatus::kSta;
         }
     }
     if (config_.systemBarClockEnabled && state_.timeValid && (!top || top->wantsSystemBarClock())) {
@@ -555,7 +558,7 @@ void AppRuntime::dispatchEvent(const core::Event& ev) {
                     ++staleEventsDropped_;
                 }
             } else if (dirty) {
-                compositor_.invalidate(ov->bounds(compositor_.viewport()));
+                compositor_.invalidate(ov->actionDamage(compositor_.viewport()));
             }
             processCommands();
             return;
@@ -667,12 +670,91 @@ void AppRuntime::processCommands() {
                 using namespace services::i18n;
                 auto* ws = arena_.wifi();
                 if (!ws) break;
+                const bool connectNow = cmd.appId == core::AppId::kSettings;
                 const bool saved = saveWifiChoice(*vfs_, config_, *ws, cmd.arg16);
                 arena_.release();
-                if (!saved) recordError(core::Status::Fail(core::ErrorCode::kIoError));
+                if (!saved) {
+                    recordError(core::Status::Fail(core::ErrorCode::kIoError));
+                } else if (connectNow && hooks_.onConnectWifi) {
+                    hooks_.onConnectWifi(hooks_.userData);
+                    syncSystemBar();
+                }
                 compositor_.showToast(tr(langFromConfig(config_.locale),
                                          saved ? StrId::kSettingsWifiNetworkChanged
                                                : StrId::kSettingsWifiNetworkSelectFail), state_.nowMs);
+                break;
+            }
+            case core::CommandType::kConnectWifi: {
+                using namespace services::i18n;
+                const auto lang = langFromConfig(config_.locale);
+                if (config_.wifiSsid[0] == '\0') {
+                    compositor_.showToast(tr(lang, StrId::kSettingsWifiSetup), state_.nowMs);
+                } else if (hooks_.onConnectWifi) {
+                    hooks_.onConnectWifi(hooks_.userData);
+                    syncSystemBar();
+                    compositor_.showToast(
+                        tr(lang, state_.wifiConnected ? StrId::kSettingsWifiConnected
+                                                      : StrId::kSettingsWifiConnecting),
+                        state_.nowMs);
+                } else {
+                    compositor_.showToast(tr(lang, StrId::kSettingsWifiConnecting), state_.nowMs);
+                }
+                break;
+            }
+            case core::CommandType::kDisconnectWifi: {
+                using namespace services::i18n;
+                if (hooks_.onDisconnectWifi) {
+                    hooks_.onDisconnectWifi(hooks_.userData);
+                } else {
+                    state_.wifiConnected = false;
+                    state_.wifiConnecting = false;
+                    state_.wifiRssi = 0;
+                    state_.wifiIp[0] = '\0';
+                }
+                syncSystemBar();
+                compositor_.showToast(tr(langFromConfig(config_.locale),
+                                         StrId::kSettingsWifiDisconnected), state_.nowMs);
+                break;
+            }
+            case core::CommandType::kForgetWifi: {
+                using namespace services::i18n;
+                auto* ws = arena_.wifi();
+                if (!ws) break;
+                const uint8_t slot = static_cast<uint8_t>(cmd.arg16);
+                bool ok = false;
+                bool clearedActive = false;
+                if (slot < ws->history.page.count) {
+                    const bool isActive =
+                        std::strcmp(config_.wifiSsid, ws->history.page.entries[slot].ssid) == 0;
+                    if (isActive) {
+                        ws->staged = config_;
+                        ws->staged.wifiSsid[0] = '\0';
+                        ws->staged.wifiPassword[0] = '\0';
+                        if (services::ConfigStore::save(*vfs_, ws->staged, ws->checked)) {
+                            config_ = ws->staged;
+                            clearedActive = true;
+                            ok = ws->history.erase(*vfs_, slot);
+                        }
+                    } else {
+                        ok = ws->history.erase(*vfs_, slot);
+                    }
+                }
+                arena_.release();
+                if (clearedActive) {
+                    if (hooks_.onDisconnectWifi) {
+                        hooks_.onDisconnectWifi(hooks_.userData);
+                    } else {
+                        state_.wifiConnected = false;
+                        state_.wifiConnecting = false;
+                        state_.wifiRssi = 0;
+                        state_.wifiIp[0] = '\0';
+                    }
+                    syncSystemBar();
+                }
+                if (!ok) recordError(core::Status::Fail(core::ErrorCode::kIoError));
+                compositor_.showToast(tr(langFromConfig(config_.locale),
+                                         ok ? StrId::kSettingsWifiForgot
+                                            : StrId::kSettingsWifiForgetFail), state_.nowMs);
                 break;
             }
             case core::CommandType::kSaveConfig:

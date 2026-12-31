@@ -147,20 +147,20 @@ const char* FilesScreen::barTitle() const {
                 if (info.state == core::PartitionState::kMounted && info.label[0] != '\0') {
                     char combined[64]{};
                     INKSLIP_SNPRINTF_P(combined, sizeof(combined), INKSLIP_PSTR("%s - %s"), base, info.label);
-                    gfx::copyUtf8Truncated(ws->partitionTitle, sizeof(ws->partitionTitle), combined);
+                    gfx::copyUtf8Truncated(ws->storageText, sizeof(ws->storageText), combined);
                 } else {
-                    gfx::copyUtf8Truncated(ws->partitionTitle, sizeof(ws->partitionTitle), base);
+                    gfx::copyUtf8Truncated(ws->storageText, sizeof(ws->storageText), base);
                 }
-                return ws->partitionTitle;
+                return ws->storageText;
             }
         } else {
             const char* base = vfs::baseName(savedDir_);
-            title = ws ? formatDisplayName(base, ws->partitionTitle, sizeof(ws->partitionTitle)) : base;
+            title = ws ? formatDisplayName(base, ws->storageText, sizeof(ws->storageText)) : base;
         }
     }
     if (title && title[0] != '\0') return title;
     if (savedDir_[0] != '\0' && std::strcmp(savedDir_, "/") != 0) {
-        return ws ? formatDisplayName(savedDir_, ws->partitionTitle, sizeof(ws->partitionTitle)) : savedDir_;
+        return ws ? formatDisplayName(savedDir_, ws->storageText, sizeof(ws->storageText)) : savedDir_;
     }
     return services::i18n::tr(lang, services::i18n::StrId::kFilesTitle);
 }
@@ -196,20 +196,6 @@ const char* FilesScreen::partitionStateText(core::PartitionState state,
     }
 }
 
-void FilesScreen::mountAndReload(runtime::ScreenContext& ctx, const char* dir,
-                                 uint16_t restoreSelection) {
-    cfg_ = &ctx.config;
-    vfs_ = &ctx.vfs;
-    sd_ = ctx.sdStorage;
-    arenaRef_ = &ctx.arena;
-    (void)ctx.arena.acquireFiles(core::AppId::kFiles, &wsHandle_);
-    lastViewport_ = ctx.compositor.viewport();
-    reloadDir(ctx, (dir && dir[0]) ? dir : "/");
-    if (runtime::FilesWorkspace* ws = workspace()) {
-        if (restoreSelection < ws->count) list_.setSelected(restoreSelection);
-    }
-}
-
 void FilesScreen::releaseWorkspace(runtime::ScreenContext& ctx) {
     if (runtime::FilesWorkspace* ws = workspace()) {
         stopPreview(ctx, *ws);
@@ -226,7 +212,6 @@ void FilesScreen::releaseWorkspace(runtime::ScreenContext& ctx) {
 
 void FilesScreen::onEnter(runtime::ScreenContext& ctx) {
     cfg_ = &ctx.config;
-    vfs_ = &ctx.vfs;
     sd_ = ctx.sdStorage;
     if (ctx.sdStorage) ctx.sdStorage->refresh();
     arenaRef_ = &ctx.arena;
@@ -250,7 +235,6 @@ void FilesScreen::onSuspend(runtime::ScreenContext& ctx) {
 
 void FilesScreen::onResume(runtime::ScreenContext& ctx) {
     cfg_ = &ctx.config;
-    vfs_ = &ctx.vfs;
     sd_ = ctx.sdStorage;
     if (ctx.sdStorage) ctx.sdStorage->refresh();
     arenaRef_ = &ctx.arena;
@@ -277,7 +261,6 @@ void FilesScreen::onExit(runtime::ScreenContext& ctx) {
     savedDir_[0] = '\0';
     savedSelected_ = 0u;
     simpleView_ = kSimpleNone;
-    simpleRootRows_ = 0u;
 }
 
 bool FilesScreen::persistBeforeModeChange(runtime::ScreenContext& ctx) {
@@ -314,34 +297,45 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
     using services::i18n::StrId;
     using services::i18n::tr;
     simpleView_ = kSimpleRoot;
-    simpleRootRows_ = 0u;
     std::snprintf(ws->currentDir, sizeof(ws->currentDir), "/");
     ws->entries[0] = {};
     std::snprintf(ws->entries[0].name, sizeof(ws->entries[0].name), "%s",
                   tr(lang, StrId::kFilesInternalStorage));
     ws->entries[0].isDir = true;
     simpleRootNumbers_[0] = 0u;
-    simpleRootRows_ = 1u;
-    ws->internalStats = ctx.vfs.storageStats("/");
+    ws->count = 1u;
+
+    // LittleFS may traverse the filesystem for used space. Sample on root
+    // entry/resume, alongside SD statistics, never on a focus or Toast repaint.
+    ws->storageText[0] = '\0';
+    const auto stats = ctx.vfs.storageStats("/");
+    if (stats.mounted && stats.totalBytes >= stats.usedBytes) {
+        formatCapacity(stats.totalBytes - stats.usedBytes, stats.totalBytes,
+                       ws->storageText, sizeof(ws->storageText));
+    }
 
     if (sd_ && sd_->tableState() == core::SdTableState::kReady) {
         sd_->refreshStorageStats();
         struct RootPart {
-            uint8_t number = 0u;
-            uint32_t lba = 0u;
-            core::PartitionInfo info{};
+            uint32_t lba;
+            uint8_t number;
+            bool mounted;
+            char label[sizeof(core::PartitionInfo::label)];
         };
         RootPart parts[vfs::kMaxSdPartitions]{};
+        static_assert(sizeof(parts) <= 256u);
+        static_assert(sizeof(simpleRootNumbers_) >= 1u + vfs::kMaxSdPartitions);
         uint8_t partCount = 0u;
         const uint8_t total = sd_->partitionCount();
         const uint8_t limit = total > vfs::kMaxSdPartitions ? vfs::kMaxSdPartitions : total;
         for (uint8_t i = 0u; i < limit; ++i) {
             core::PartitionInfo info{};
             if (!sd_->partitionAt(i, info)) continue;
-            parts[partCount].number = info.number;
-            parts[partCount].lba = info.startLba;
-            parts[partCount].info = info;
-            ++partCount;
+            auto& part = parts[partCount++];
+            part.number = info.number;
+            part.lba = info.startLba;
+            part.mounted = info.state == core::PartitionState::kMounted;
+            std::memcpy(part.label, info.label, sizeof(part.label) - 1u);
         }
         for (uint8_t i = 1u; i < partCount; ++i) {
             RootPart key = parts[i];
@@ -353,22 +347,20 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
             }
             parts[j] = key;
         }
-        for (uint8_t i = 0u; i < partCount && simpleRootRows_ < 5u; ++i) {
-            const uint8_t row = simpleRootRows_;
+        for (uint8_t i = 0u; i < partCount; ++i) {
+            const size_t row = ws->count++;
             ws->entries[row] = {};
             char base[32]{};
             std::snprintf(base, sizeof(base), tr(lang, StrId::kFilesSdPartitionFmt),
                           static_cast<unsigned>(parts[i].number));
-            if (parts[i].info.state == core::PartitionState::kMounted &&
-                parts[i].info.label[0] != '\0') {
+            if (parts[i].mounted && parts[i].label[0] != '\0') {
                 std::snprintf(ws->entries[row].name, sizeof(ws->entries[row].name),
-                              "%s - %s", base, parts[i].info.label);
+                              "%s - %s", base, parts[i].label);
             } else {
                 std::snprintf(ws->entries[row].name, sizeof(ws->entries[row].name), "%s", base);
             }
-            ws->entries[row].isDir = parts[i].info.state == core::PartitionState::kMounted;
+            ws->entries[row].isDir = parts[i].mounted;
             simpleRootNumbers_[row] = parts[i].number;
-            simpleRootRows_ = static_cast<uint8_t>(row + 1u);
         }
         if (total > vfs::kMaxSdPartitions || sd_->partitionCount() > vfs::kMaxSdPartitions) {
             (void)ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesSdIgnoredExtra)));
@@ -376,7 +368,6 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
     } else if (sd_ && sd_->tableState() == core::SdTableState::kUnsupported) {
         (void)ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesSdTableUnsupported)));
     }
-    ws->count = simpleRootRows_;
     syncList(ctx.compositor.viewport());
     ctx.compositor.invalidate(ctx.compositor.contentRect());
 }
@@ -632,7 +623,6 @@ void FilesScreen::onPreviewEvent(const core::Event& ev, runtime::ScreenContext& 
 
 void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     cfg_ = &ctx.config;
-    vfs_ = &ctx.vfs;
     sd_ = ctx.sdStorage;
     const auto lang = services::i18n::langFromConfig(ctx.config.locale);
     using services::i18n::StrId;
@@ -808,7 +798,7 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     uint8_t num = 0u;
                     (void)vfs::parseSdPartitionPath(ws->currentDir, &num);
                     reloadSimpleRoot(ctx);
-                    for (uint16_t i = 0u; i < simpleRootRows_; ++i) {
+                    for (uint16_t i = 0u; i < ws->count; ++i) {
                         if (simpleRootNumbers_[i] == num) {
                             list_.setSelected(i);
                             break;
@@ -896,10 +886,8 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         return;
     }
 
-    // Buffers must outlive the lambda call: ListView::drawRow dereferences the returned pointers
-    // after the fetch callback has returned.
-    char sizeBuf[24]{};
-    char capBuf[24]{};
+    // ListView draws each row before fetching the next one.
+    char detail[32]{};
     char nameBuf[64]{};
     list_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
         if (idx == ws->count) return {tr(lang, StrId::kFilesRecentImage), nullptr, gfx::icons::kImage16, false, true};
@@ -910,23 +898,17 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             return {displayName, nullptr, gfx::icons::kFolder16, false, true};
         }
         if (simpleView_ == kSimpleRoot) {
-            if (idx == 0u || simpleRootNumbers_[idx] == 0u) {
-                capBuf[0] = '\0';
-                const core::StorageStats& st = ws->internalStats;
-                if (st.mounted && st.totalBytes >= st.usedBytes) {
-                    formatCapacity(st.totalBytes - st.usedBytes, st.totalBytes,
-                                   capBuf, sizeof(capBuf));
-                }
-                return {e.name, capBuf[0] ? capBuf : nullptr, gfx::icons::kFolder16,
-                        false, true};
+            if (idx == 0u) {
+                return {e.name, ws->storageText[0] ? ws->storageText : nullptr,
+                        gfx::icons::kFolder16, false, true};
             }
             core::PartitionInfo info{};
             if (!findSimplePartition(simpleRootNumbers_[idx], info)) {
                 return {e.name, nullptr, gfx::icons::kHardDrive16, false, false};
             }
             if (info.state == core::PartitionState::kMounted) {
-                formatCapacity(info.freeBytes, info.totalBytes, capBuf, sizeof(capBuf));
-                return {e.name, capBuf, gfx::icons::kHardDrive16, false, true};
+                formatCapacity(info.freeBytes, info.totalBytes, detail, sizeof(detail));
+                return {e.name, detail, gfx::icons::kHardDrive16, false, true};
             }
             return {e.name, partitionStateText(info.state, lang), gfx::icons::kHardDrive16, false, false};
         }
@@ -935,7 +917,7 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const uint8_t* icon = fileIcon(e, isFont, isDel);
         if (e.isDir) {
             if (std::strcmp(ws->currentDir, "/") == 0 && std::strncmp(e.name, "mnt/", 4) == 0) {
-                char mountPath[32]{};
+                char mountPath[sizeof(e.name) + 1u]{};
                 std::snprintf(mountPath, sizeof(mountPath), "/%s", e.name);
                 uint8_t partNum = 0u;
                 if (vfs::parseSdPartitionPath(mountPath, &partNum)) {
@@ -943,8 +925,8 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     if (findSimplePartition(partNum, info) &&
                         info.state == core::PartitionState::kMounted &&
                         info.label[0] != '\0') {
-                        std::snprintf(capBuf, sizeof(capBuf), "%s", info.label);
-                        return {displayName, capBuf, gfx::icons::kHardDrive16, false, true};
+                        std::snprintf(detail, sizeof(detail), "%s", info.label);
+                        return {displayName, detail, gfx::icons::kHardDrive16, false, true};
                     }
                     return {displayName, tr(lang, StrId::kFilesDirTag), gfx::icons::kHardDrive16, false, true};
                 }
@@ -970,16 +952,16 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
         if (e.size >= 1024u * 1024u) {
             const uint32_t tenths = static_cast<uint32_t>((static_cast<uint64_t>(e.size) * 10u) / (1024u * 1024u));
-            std::snprintf(sizeBuf, sizeof(sizeBuf), "%lu.%lu MB",
+            std::snprintf(detail, sizeof(detail), "%lu.%lu MB",
                           static_cast<unsigned long>(tenths / 10u),
                           static_cast<unsigned long>(tenths % 10u));
         } else if (e.size >= 1024u) {
-            std::snprintf(sizeBuf, sizeof(sizeBuf), "%lu KB",
+            std::snprintf(detail, sizeof(detail), "%lu KB",
                           static_cast<unsigned long>((e.size + 512u) / 1024u));
         } else {
-            std::snprintf(sizeBuf, sizeof(sizeBuf), "%lu B", static_cast<unsigned long>(e.size));
+            std::snprintf(detail, sizeof(detail), "%lu B", static_cast<unsigned long>(e.size));
         }
-        return uikit::ListItemView::plain(displayName, sizeBuf, icon, true);
+        return uikit::ListItemView::plain(displayName, detail, icon, true);
     });
 }
 

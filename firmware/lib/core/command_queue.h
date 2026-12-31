@@ -31,6 +31,9 @@ enum class CommandType : uint8_t {
     kSelectWifi = 19,
     kSyncTime = 20,
     kApplyConfig = 21,
+    kConnectWifi = 22,
+    kDisconnectWifi = 23,
+    kForgetWifi = 24,
 };
 
 struct Command {
@@ -100,6 +103,7 @@ constexpr bool isCriticalCommand(CommandType t) {
     switch (t) {
         case CommandType::kSetUtc:
         case CommandType::kSelectWifi:
+        case CommandType::kForgetWifi:
         case CommandType::kSleep:
         case CommandType::kExitTransfer:
         case CommandType::kGoHome:

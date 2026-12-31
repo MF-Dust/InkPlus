@@ -24,6 +24,10 @@ public:
     // Handle a semantic Action. Returns true if the overlay's visual state changed (needs redraw).
     // When outDismissed is set to true, outResult carries the dialog outcome to deliver to the Screen.
     virtual bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) = 0;
+    // Include both old and new pixels affected by the last non-dismissing action.
+    virtual core::Rect actionDamage(core::Rect viewport) const { return bounds(viewport); }
+    // Opt in only when render() replaces every pixel inside bounds().
+    virtual bool opaque() const { return false; }
 };
 
 }  // namespace compositor

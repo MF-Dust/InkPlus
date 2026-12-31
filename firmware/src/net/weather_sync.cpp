@@ -345,12 +345,19 @@ void tickWeatherSync(runtime::AppRuntime& rt, uint32_t nowMs) {
         gSync.timeRequested = gSync.manualTime = false;
     }
     if (!transferActive() && !gSync.ownsWifi && (gSync.session || gSync.timeRequested)) {
-        startStation(cfg.wifiSsid, cfg.wifiPassword);
-        gSync.ownsWifi = true;
-        gSync.fromSettings = settings;
-        gSync.phase = Phase::kWifiConnecting;
-        gSync.deadlineMs = nowMs + kWifiConnectTimeoutMs;
-        return;
+#if defined(INKSLIP_A7_SIM)
+        if (radio.status() == WL_CONNECTED && rt.state().wifiConnected) {
+            gSync.phase = Phase::kIdle;
+        } else
+#endif
+        {
+            startStation(cfg.wifiSsid, cfg.wifiPassword);
+            gSync.ownsWifi = true;
+            gSync.fromSettings = settings;
+            gSync.phase = Phase::kWifiConnecting;
+            gSync.deadlineMs = nowMs + kWifiConnectTimeoutMs;
+            return;
+        }
     }
     if (gSync.phase == Phase::kWifiConnecting) {
         if (radio.status() != WL_CONNECTED) {

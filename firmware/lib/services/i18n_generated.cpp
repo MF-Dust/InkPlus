@@ -52,1275 +52,1273 @@ bool startsWithPrimary(const char* locale, const char* primary) {
     return *locale == '\0' || *locale == '-' || *locale == '_';
 }
 
+const char* const kLocaleCodes[kLangCount] = {"zh-CN", "en"};
+const char* const kLocalePrimaries[kLangCount] = {"zh", "en"};
+const bool kLocaleShowLunar[kLangCount] = {true, false};
+
+const uint16_t kLocaleNativeNames[kLangCount] I18N_PROGMEM = {0u, 13u};
+
+const uint16_t kStrings[kStrCount][kLangCount] I18N_PROGMEM = {
+    {21u, 28u},
+    {31u, 38u},
+    {45u, 52u},
+    {55u, 62u},
+    {66u, 73u},
+    {78u, 85u},
+    {89u, 99u},
+    {106u, 113u},
+    {118u, 125u},
+    {134u, 145u},
+    {157u, 157u},
+    {163u, 170u},
+    {175u, 182u},
+    {188u, 195u},
+    {201u, 208u},
+    {216u, 223u},
+    {232u, 239u},
+    {248u, 255u},
+    {264u, 271u},
+    {276u, 283u},
+    {289u, 296u},
+    {301u, 311u},
+    {318u, 325u},
+    {332u, 348u},
+    {361u, 377u},
+    {396u, 412u},
+    {427u, 443u},
+    {460u, 485u},
+    {318u, 513u},
+    {524u, 531u},
+    {248u, 537u},
+    {248u, 255u},
+    {541u, 563u},
+    {589u, 610u},
+    {628u, 644u},
+    {661u, 677u},
+    {690u, 703u},
+    {713u, 726u},
+    {739u, 757u},
+    {772u, 795u},
+    {810u, 823u},
+    {833u, 846u},
+    {855u, 868u},
+    {880u, 880u},
+    {886u, 886u},
+    {895u, 895u},
+    {904u, 926u},
+    {948u, 973u},
+    {1005u, 1042u},
+    {1069u, 1089u},
+    {1108u, 1127u},
+    {1140u, 1165u},
+    {1192u, 1211u},
+    {1225u, 1241u},
+    {1263u, 1282u},
+    {1303u, 1328u},
+    {1352u, 1377u},
+    {1403u, 1419u},
+    {1434u, 1456u},
+    {1470u, 1508u},
+    {1538u, 1551u},
+    {1559u, 1585u},
+    {1616u, 1635u},
+    {1655u, 1684u},
+    {1712u, 1740u},
+    {1761u, 1787u},
+    {1808u, 1818u},
+    {1831u, 1841u},
+    {1854u, 1885u},
+    {175u, 182u},
+    {1910u, 1917u},
+    {1922u, 1929u},
+    {1936u, 1943u},
+    {1951u, 1970u},
+    {1990u, 2009u},
+    {2024u, 2037u},
+    {2049u, 2098u},
+    {2128u, 2144u},
+    {2157u, 2179u},
+    {2200u, 2222u},
+    {2238u, 2260u},
+    {248u, 2281u},
+    {2285u, 2300u},
+    {2309u, 2316u},
+    {2324u, 2331u},
+    {2338u, 2351u},
+    {2368u, 531u},
+    {2375u, 2382u},
+    {2388u, 2404u},
+    {2420u, 2436u},
+    {2452u, 2480u},
+    {2507u, 2530u},
+    {2553u, 2572u},
+    {2596u, 2624u},
+    {2647u, 2672u},
+    {2701u, 2726u},
+    {2757u, 2770u},
+    {2783u, 2802u},
+    {2818u, 2867u},
+    {2912u, 2949u},
+    {188u, 195u},
+    {2982u, 2989u},
+    {2996u, 3003u},
+    {3011u, 3030u},
+    {201u, 208u},
+    {3045u, 3064u},
+    {3080u, 3105u},
+    {3132u, 3144u},
+    {3152u, 3189u},
+    {3213u, 3241u},
+    {3265u, 3293u},
+    {3319u, 3348u},
+    {3378u, 3401u},
+    {3427u, 3447u},
+    {3474u, 3502u},
+    {3529u, 3557u},
+    {3583u, 3608u},
+    {3633u, 3664u},
+    {3691u, 3716u},
+    {3737u, 3762u},
+    {3789u, 3811u},
+    {3833u, 3843u},
+    {3851u, 3861u},
+    {3868u, 3878u},
+    {3884u, 3894u},
+    {3902u, 3911u},
+    {3921u, 3934u},
+    {3947u, 3957u},
+    {3961u, 3968u},
+    {3971u, 3978u},
+    {3983u, 3993u},
+    {3997u, 4036u},
+    {4068u, 4105u},
+    {4132u, 4154u},
+    {4177u, 4214u},
+    {4253u, 4279u},
+    {4294u, 4317u},
+    {4334u, 4356u},
+    {232u, 239u},
+    {4368u, 4384u},
+    {4399u, 4418u},
+    {4432u, 4448u},
+    {4461u, 4477u},
+    {4493u, 4509u},
+    {4527u, 4534u},
+    {4542u, 4555u},
+    {4564u, 4577u},
+    {4587u, 4600u},
+    {4613u, 4626u},
+    {4634u, 4647u},
+    {4655u, 4674u},
+    {4689u, 4702u},
+    {4716u, 4729u},
+    {4741u, 4757u},
+    {4775u, 4791u},
+    {4803u, 4822u},
+    {4838u, 4851u},
+    {4868u, 4881u},
+    {4894u, 4907u},
+    {4922u, 4935u},
+    {4946u, 4959u},
+    {4975u, 4988u},
+    {4998u, 5011u},
+    {5022u, 5035u},
+    {5050u, 5063u},
+    {5072u, 5085u},
+    {5099u, 5112u},
+    {5120u, 5131u},
+    {5140u, 5150u},
+    {5155u, 5168u},
+    {5176u, 5183u},
+    {5191u, 5204u},
+    {5214u, 5227u},
+    {5239u, 5246u},
+    {5256u, 5269u},
+    {5284u, 5297u},
+    {5309u, 5322u},
+    {5336u, 5349u},
+    {5364u, 5371u},
+    {5381u, 5388u},
+    {5397u, 5415u},
+    {5434u, 5452u},
+    {5470u, 5488u},
+    {5506u, 5524u},
+    {5540u, 5553u},
+    {5558u, 5571u},
+    {5577u, 5584u},
+    {216u, 223u},
+    {5592u, 5599u},
+    {5610u, 5623u},
+    {5632u, 5642u},
+    {5654u, 5667u},
+    {5681u, 5694u},
+    {5708u, 5727u},
+    {5745u, 5764u},
+    {5781u, 5800u},
+    {5817u, 5836u},
+    {5851u, 5864u},
+    {5871u, 5884u},
+    {5890u, 5897u},
+    {5906u, 5913u},
+    {5920u, 5937u},
+    {5945u, 5953u},
+    {5962u, 5970u},
+    {5980u, 5988u},
+    {5996u, 6004u},
+    {6013u, 6021u},
+    {6032u, 6052u},
+    {6069u, 6094u},
+    {6123u, 6136u},
+    {6145u, 6158u},
+    {6170u, 6183u},
+    {6195u, 6208u},
+    {6220u, 6233u},
+    {6247u, 6257u},
+    {6266u, 6279u},
+    {6291u, 6301u},
+    {6315u, 6331u},
+    {6343u, 6356u},
+    {6366u, 6382u},
+    {5309u, 5322u},
+    {6392u, 6432u},
+    {6471u, 6484u},
+    {6490u, 5349u},
+    {6509u, 6561u},
+    {6609u, 6616u},
+    {6622u, 6653u},
+    {6688u, 6688u},
+    {6696u, 6712u},
+    {6725u, 6725u},
+    {6731u, 6731u},
+    {6737u, 6737u},
+    {6745u, 6761u},
+    {6774u, 6790u},
+    {6802u, 6812u},
+    {6826u, 6842u},
+    {6857u, 6891u},
+    {6920u, 6932u},
+    {6944u, 6956u},
+    {6972u, 6992u},
+    {7015u, 7028u},
+    {7035u, 7045u},
+    {7055u, 7065u},
+    {7076u, 7086u},
+    {7099u, 7109u},
+    {7123u, 7136u},
+    {7150u, 7163u},
+    {7180u, 7193u},
+    {7206u, 7222u},
+    {7239u, 7252u},
+    {7239u, 7252u},
+    {7265u, 7299u},
+    {7325u, 7344u},
+    {7360u, 7380u},
+    {7403u, 7425u},
+    {7442u, 7455u},
+    {7465u, 7478u},
+    {7485u, 7504u},
+    {7517u, 7551u},
+    {7570u, 7592u},
+    {7615u, 7634u},
+    {7653u, 7669u},
+    {7686u, 7723u},
+    {7750u, 7775u},
+    {7800u, 7825u},
+    {7845u, 7881u},
+    {6343u, 6356u},
+    {7913u, 7926u},
+    {7940u, 7953u},
+    {7967u, 7977u},
+    {7983u, 7993u},
+    {7997u, 8004u},
+    {8013u, 8026u},
+    {8037u, 8050u},
+    {8062u, 8078u},
+    {8089u, 8108u},
+    {8119u, 8135u},
+    {5050u, 5063u},
+    {6688u, 6688u},
+    {8146u, 8159u},
+    {2338u, 8173u},
+    {8185u, 8198u},
+    {8212u, 8225u},
+    {8234u, 8244u},
+    {8252u, 8267u},
+    {8275u, 8286u},
+    {8290u, 8309u},
+    {8319u, 8332u},
+    {8344u, 8354u},
+    {8362u, 8372u},
+    {8379u, 8389u},
+    {8397u, 8372u},
+    {8407u, 8420u},
+    {8429u, 8442u},
+    {8448u, 8459u},
+    {8471u, 8484u},
+    {8498u, 8511u},
+    {8524u, 8537u},
+    {8544u, 8560u},
+    {8570u, 8586u},
+    {8600u, 8616u},
+    {8630u, 8640u},
+    {8651u, 8670u},
+    {8688u, 8707u},
+    {8722u, 8741u},
+    {4587u, 8759u},
+    {4613u, 4626u},
+    {4634u, 8769u},
+    {8782u, 8795u},
+    {4542u, 4555u},
+    {8809u, 8822u},
+    {8831u, 8844u},
+    {8860u, 8873u},
+    {8888u, 8904u},
+    {8913u, 8926u},
+    {8936u, 8949u},
+    {8964u, 8971u},
+    {8979u, 8979u},
+    {8985u, 8985u},
+    {8992u, 8992u},
+    {9007u, 9023u},
+    {9033u, 9049u},
+    {9059u, 9078u},
+    {9093u, 9127u},
+    {9160u, 9194u},
+    {9222u, 9253u},
+    {9286u, 9317u},
+    {9347u, 9381u},
+    {9414u, 9445u},
+    {9479u, 9510u},
+    {9541u, 9552u},
+    {9563u, 9581u},
+    {9594u, 9626u},
+    {9656u, 9669u},
+    {9681u, 9700u},
+    {9718u, 9737u},
+    {9755u, 9768u},
+    {9786u, 9803u},
+    {9821u, 9849u},
+};
+
+const uint16_t kWeekdays[7][kLangCount] I18N_PROGMEM = {
+    {9871u, 9878u},
+    {9882u, 9889u},
+    {9893u, 9900u},
+    {9904u, 9911u},
+    {9915u, 9922u},
+    {9926u, 9933u},
+    {9937u, 9944u},
+};
+
+const uint16_t kWeatherConds[kWeatherCondCount][kLangCount] I18N_PROGMEM = {
+    {9948u, 6484u},
+    {9952u, 9959u},
+    {9966u, 9970u},
+    {9979u, 9983u},
+    {9987u, 9997u},
+    {10005u, 10012u},
+    {10017u, 10024u},
+    {10035u, 10039u},
+    {10044u, 10051u},
+    {10059u, 10066u},
+    {10076u, 10086u},
+    {10092u, 10099u},
+};
+
+const uint16_t kWeatherDays[kWeatherDayCount][kLangCount] I18N_PROGMEM = {
+    {10105u, 10112u},
+    {10118u, 10125u},
+    {10130u, 10137u},
+};
+
+const uint16_t kDurMinFmts[kLangCount] I18N_PROGMEM = {10143u, 10150u};
+
+const uint16_t kDurHourMinFmts[kLangCount] I18N_PROGMEM = {9007u, 10155u};
+
+const uint16_t kLunarLeapPrefixes[kLangCount] I18N_PROGMEM = {10167u, 10171u};
+
+const uint16_t kLunarFestivals[kLunarFestCount][kLangCount] I18N_PROGMEM = {
+    {10173u, 10180u},
+    {10190u, 10197u},
+    {10212u, 10222u},
+    {10235u, 10245u},
+    {10257u, 10264u},
+    {10269u, 10279u},
+    {10290u, 10300u},
+};
+
+const uint16_t kLunarMonths[12][kLangCount] I18N_PROGMEM = {
+    {10313u, 10320u},
+    {10324u, 10331u},
+    {10335u, 10342u},
+    {10346u, 10353u},
+    {10357u, 10364u},
+    {10368u, 10375u},
+    {10379u, 10386u},
+    {10390u, 10397u},
+    {10401u, 10408u},
+    {10412u, 10419u},
+    {10423u, 10430u},
+    {10434u, 10441u},
+};
+
+const uint16_t kLunarDays[30][kLangCount] I18N_PROGMEM = {
+    {10445u, 10452u},
+    {10455u, 10462u},
+    {10465u, 10472u},
+    {10475u, 10482u},
+    {10485u, 10492u},
+    {10495u, 10502u},
+    {10505u, 10512u},
+    {10515u, 10522u},
+    {10525u, 10532u},
+    {10535u, 10542u},
+    {10545u, 10552u},
+    {10555u, 10562u},
+    {10565u, 10572u},
+    {10575u, 10582u},
+    {10585u, 10592u},
+    {10595u, 10602u},
+    {10605u, 10612u},
+    {10615u, 10622u},
+    {10625u, 10632u},
+    {10635u, 10642u},
+    {10645u, 10652u},
+    {10655u, 10662u},
+    {10665u, 10672u},
+    {10675u, 10682u},
+    {10685u, 10692u},
+    {10695u, 10702u},
+    {10705u, 10712u},
+    {10715u, 10722u},
+    {10725u, 10732u},
+    {10735u, 10742u},
+};
+
+const uint16_t kSampleTitles[kLangCount] I18N_PROGMEM = {10745u, 10758u};
+
+const uint16_t kSampleFallbackLines[5][kLangCount] I18N_PROGMEM = {
+    {10764u, 10803u},
+    {10832u, 10877u},
+    {10910u, 10949u},
+    {10972u, 11006u},
+    {11041u, 11074u},
+};
+
+const char kTextPool[] I18N_PROGMEM =
+    "简体中文" "\0"
+    "English" "\0"
+    "确定" "\0"
+    "OK" "\0"
+    "取消" "\0"
+    "Cancel" "\0"
+    "开启" "\0"
+    "On" "\0"
+    "关闭" "\0"
+    "Off" "\0"
+    "自动" "\0"
+    "Auto" "\0"
+    "执行" "\0"
+    "Run" "\0"
+    "%u 分钟" "\0"
+    "%u min" "\0"
+    "%u 秒" "\0"
+    "%u s" "\0"
+    "%u 页" "\0"
+    "%u pages" "\0"
+    "每 %u 页" "\0"
+    "Every %u pg" "\0"
+    "%u px" "\0"
+    "阅读" "\0"
+    "Read" "\0"
+    "文件" "\0"
+    "Files" "\0"
+    "时钟" "\0"
+    "Clock" "\0"
+    "天气" "\0"
+    "Weather" "\0"
+    "传书" "\0"
+    "Transfer" "\0"
+    "设置" "\0"
+    "Settings" "\0"
+    "目录" "\0"
+    "Chapters" "\0"
+    "跳转" "\0"
+    "Jump" "\0"
+    "休眠" "\0"
+    "Sleep" "\0"
+    "书签" "\0"
+    "Mark" "\0"
+    "已标记" "\0"
+    "Marked" "\0"
+    "排版" "\0"
+    "Layout" "\0"
+    "目录扫描中" "\0"
+    "Scanning TOC" "\0"
+    "章节识别中" "\0"
+    "Detecting chapters" "\0"
+    "书签已保存" "\0"
+    "Bookmark saved" "\0"
+    "书签已移除" "\0"
+    "Bookmark removed" "\0"
+    "书签已满（16 个）" "\0"
+    "Bookmark limit reached (16)" "\0"
+    "Typography" "\0"
+    "书库" "\0"
+    "Books" "\0"
+    "TOC" "\0"
+    "未找到章节标题" "\0"
+    "No chapter headings found" "\0"
+    "目录扫描中 %u%%" "\0"
+    "Scanning TOC %u%%" "\0"
+    "按进度跳转" "\0"
+    "Jump by Progress" "\0"
+    "按页码跳转" "\0"
+    "Jump to Page" "\0"
+    "书签列表" "\0"
+    "Bookmarks" "\0"
+    "暂无书签" "\0"
+    "No bookmarks" "\0"
+    "已跳转至 %u%%" "\0"
+    "Jumped to %u%%" "\0"
+    "已跳转至第 %u 页" "\0"
+    "Now on page %u" "\0"
+    "书籍信息" "\0"
+    "Book Info" "\0"
+    "文本编码" "\0"
+    "Encoding" "\0"
+    "自动检测" "\0"
+    "Auto Detect" "\0"
+    "UTF-8" "\0"
+    "UTF-16LE" "\0"
+    "UTF-16BE" "\0"
+    "文本编码已切换" "\0"
+    "Text encoding updated" "\0"
+    "文本编码解析失败" "\0"
+    "Unsupported or invalid encoding" "\0"
+    "文件疑似二进制，无法阅读" "\0"
+    "Binary file cannot be read" "\0"
+    "暂不支持 UTF-32" "\0"
+    "UTF-32 unsupported" "\0"
+    "尚未打开书籍" "\0"
+    "No book open" "\0"
+    "长按右键浏览文件" "\0"
+    "Hold Right to browse files" "\0"
+    "书籍内容为空" "\0"
+    "Book is empty" "\0"
+    "已是第一页" "\0"
+    "Already at first page" "\0"
+    "已到最后一页" "\0"
+    "Already at last page" "\0"
+    "正在补建前页索引" "\0"
+    "Indexing previous pages" "\0"
+    "正在重建前页索引" "\0"
+    "Rebuilding previous index" "\0"
+    "索引中  %u%%" "\0"
+    "Indexing  %u%%" "\0"
+    "自动翻页已关闭" "\0"
+    "Auto turn off" "\0"
+    "自动翻页满 30 分钟，已暂停" "\0"
+    "Auto turn paused after 30 min" "\0"
+    "本次阅读" "\0"
+    "Session" "\0"
+    "目录仅收录前 64 章" "\0"
+    "Only first 64 chapters indexed" "\0"
+    "已到章节边界" "\0"
+    "At chapter boundary" "\0"
+    "索引 %u / %u  返回取消" "\0"
+    "Index %u / %u  Back cancels" "\0"
+    "目标页超出全书范围" "\0"
+    "Target page past end" "\0"
+    "自动翻页：%u 秒/页" "\0"
+    "Auto turn: %u s/page" "\0"
+    "上一章" "\0"
+    "Prev Chapter" "\0"
+    "下一章" "\0"
+    "Next Chapter" "\0"
+    "目录仍在扫描，请稍候" "\0"
+    "Scanning TOC, retry soon" "\0"
+    "打开" "\0"
+    "Open" "\0"
+    "删除" "\0"
+    "Delete" "\0"
+    "恢复" "\0"
+    "Restore" "\0"
+    "设为阅读字库" "\0"
+    "Use as Reading Font" "\0"
+    "设为界面字库" "\0"
+    "Use as UI Font" "\0"
+    "删除文件" "\0"
+    "Delete File" "\0"
+    "确认删除该文件？此操作不可撤销。" "\0"
+    "Delete this file permanently?" "\0"
+    "文件已删除" "\0"
+    "File deleted" "\0"
+    "阅读字库已启用" "\0"
+    "Reading font enabled" "\0"
+    "界面字库已启用" "\0"
+    "UI font enabled" "\0"
+    "此目录暂无内容" "\0"
+    "This folder is empty" "\0"
+    "Dir" "\0"
+    "返回: 上级" "\0"
+    "Back: Up" "\0"
+    "在读" "\0"
+    "Reading" "\0"
+    "启用" "\0"
+    "Active" "\0"
+    "内部存储" "\0"
+    "Internal Storage" "\0"
+    "书籍" "\0"
+    "字库" "\0"
+    "Fonts" "\0"
+    "SD 卡分区 %u" "\0"
+    "SD Partition %u" "\0"
+    "SD 卡已拔出" "\0"
+    "SD card removed" "\0"
+    "SD 文件系统不受支持" "\0"
+    "Unsupported SD file system" "\0"
+    "不支持 exFAT 格式" "\0"
+    "exFAT is not supported" "\0"
+    "SD 卡挂载失败" "\0"
+    "Failed to mount SD card" "\0"
+    "SD 分区超出支持上限" "\0"
+    "Too many SD partitions" "\0"
+    "仅挂载前 4 个分区" "\0"
+    "Only first 4 partitions used" "\0"
+    "SD 分区表不受支持" "\0"
+    "Unsupported SD partition table" "\0"
+    "最近图片" "\0"
+    "Recent Image" "\0"
+    "暂无最近图片" "\0"
+    "No recent image" "\0"
+    "打开失败：文件不可读或格式不支持" "\0"
+    "Cannot open file (unsupported or unreadable)" "\0"
+    "无法进入目录，可能已移除" "\0"
+    "Folder unavailable (SD removed?)" "\0"
+    "室内" "\0"
+    "Indoor" "\0"
+    "室外" "\0"
+    "Outdoor" "\0"
+    "确认切换天气" "\0"
+    "OK for Weather" "\0"
+    "暂无天气数据" "\0"
+    "No weather data" "\0"
+    "短按右键同步天气" "\0"
+    "Press Next to sync weather" "\0"
+    "湿度 %u%%" "\0"
+    "RH %u%%" "\0"
+    "天气同步成功，缓存已更新" "\0"
+    "Weather synced to cache" "\0"
+    "未开启在线天气同步" "\0"
+    "Online sync is disabled" "\0"
+    "天气同步参数不完整" "\0"
+    "Weather config incomplete" "\0"
+    "不支持 HTTPS 天气地址" "\0"
+    "HTTPS weather URL unsupported" "\0"
+    "未配置 Wi-Fi 名称" "\0"
+    "Wi-Fi SSID not configured" "\0"
+    "连接 Wi-Fi 超时" "\0"
+    "Wi-Fi connection timed out" "\0"
+    "天气服务器连接失败" "\0"
+    "Weather server unreachable" "\0"
+    "天气服务返回错误码" "\0"
+    "Weather HTTP error status" "\0"
+    "天气服务响应超时" "\0"
+    "Weather server timed out" "\0"
+    "天气响应超出大小上限" "\0"
+    "Weather response too large" "\0"
+    "天气数据解析失败" "\0"
+    "Weather parse failed" "\0"
+    "天气缓存写入失败" "\0"
+    "Weather cache write failed" "\0"
+    "天气同步已取消" "\0"
+    "Weather sync canceled" "\0"
+    "%s  %d级" "\0"
+    "%s  W%d" "\0"
+    "更新 %s" "\0"
+    "Upd %s" "\0"
+    "已过期" "\0"
+    "Stale" "\0"
+    "同步中" "\0"
+    "Syncing" "\0"
+    "雨 %u%%" "\0"
+    "Rain %u%%" "\0"
+    "传书模式" "\0"
+    "TransferMode" "\0"
+    "局域网" "\0"
+    "LAN" "\0"
+    "热点" "\0"
+    "AP" "\0"
+    "密码" "\0"
+    "Pass" "\0"
+    "配对码" "\0"
+    "PIN" "\0"
+    "短按切二维码  长按返回退出" "\0"
+    "Short: next QR  Hold Back: exit" "\0"
+    "长按返回键停止传书并退出" "\0"
+    "Hold Back to stop and exit" "\0"
+    "正在连接 Wi-Fi..." "\0"
+    "Connecting to Wi-Fi..." "\0"
+    "Wi-Fi 启动失败，请重启重试" "\0"
+    "Wi-Fi failed to start. Reboot to retry" "\0"
+    "热点入网二维码 1/2" "\0"
+    "Wi-Fi QR (1/2)" "\0"
+    "传书网页地址 2/2" "\0"
+    "Web URL QR (2/2)" "\0"
+    "局域网传书地址" "\0"
+    "LAN Web URL" "\0"
+    "阅读与排版" "\0"
+    "Reading & Type" "\0"
+    "显示与状态栏" "\0"
+    "Display & Bar" "\0"
+    "时间与时钟" "\0"
+    "Time & Clock" "\0"
+    "电源与待机" "\0"
+    "Power & Standby" "\0"
+    "系统与硬件" "\0"
+    "System & Hardware" "\0"
+    "网络" "\0"
+    "Network" "\0"
+    "界面语言" "\0"
+    "Language" "\0"
+    "正文字号" "\0"
+    "Font Size" "\0"
+    "阅读字库" "\0"
+    "Reading Font" "\0"
+    "界面字库" "\0"
+    "UI Font" "\0"
+    "默认字库" "\0"
+    "Default" "\0"
+    "内置应急字库" "\0"
+    "Emergency Font" "\0"
+    "排版预设" "\0"
+    "Layout Preset" "\0"
+    "阅读方向" "\0"
+    "Orientation" "\0"
+    "阅读状态栏" "\0"
+    "Reader Status Bar" "\0"
+    "标点避头尾" "\0"
+    "CJK Kinsoku" "\0"
+    "英文单词换行" "\0"
+    "ASCII Word Wrap" "\0"
+    "全刷间隔" "\0"
+    "Full Clean Every" "\0"
+    "深色显示" "\0"
+    "Dark Display" "\0"
+    "待机画面" "\0"
+    "Standby Screen" "\0"
+    "自动休眠" "\0"
+    "Auto Sleep" "\0"
+    "空闲节能" "\0"
+    "Idle Power Save" "\0"
+    "自动翻页" "\0"
+    "Auto Turn" "\0"
+    "快捷长按" "\0"
+    "Quick Hold" "\0"
+    "开机界面" "\0"
+    "Startup Screen" "\0"
+    "时钟芯片" "\0"
+    "RTC Chip" "\0"
+    "右键引脚" "\0"
+    "Right Key Pin" "\0"
+    "电量显示" "\0"
+    "Battery" "\0"
+    "图标 + %" "\0"
+    "Icon + %" "\0"
+    "仅图标" "\0"
+    "Icon" "\0"
+    "仅百分比" "\0"
+    "Percent" "\0"
+    "电压" "\0"
+    "Voltage" "\0"
+    "立即休眠" "\0"
+    "Sleep now" "\0"
+    "电量微调" "\0"
+    "Battery Cal" "\0"
+    "时区" "\0"
+    "Time Zone" "\0"
+    "立即全刷" "\0"
+    "Full Clean Now" "\0"
+    "清理缓存" "\0"
+    "Clear Cache" "\0"
+    "收纳清屏" "\0"
+    "Storage Clear" "\0"
+    "恢复默认" "\0"
+    "Reset Defaults" "\0"
+    "横屏" "\0"
+    "Landscape" "\0"
+    "竖屏" "\0"
+    "Portrait" "\0"
+    "标准（6 行）" "\0"
+    "Standard (6 lines)" "\0"
+    "紧凑（7 行）" "\0"
+    "Compact (7 lines)" "\0"
+    "宽松（5 行）" "\0"
+    "Relaxed (5 lines)" "\0"
+    "大字（4 行）" "\0"
+    "Large (4 lines)" "\0"
+    "保持完整" "\0"
+    "Keep" "\0"
+    "允许折行" "\0"
+    "Split" "\0"
+    "待机" "\0"
+    "Standby" "\0"
+    "全刷" "\0"
+    "Full Clean" "\0"
+    "上次功能" "\0"
+    "Last app" "\0"
+    "小时制" "\0"
+    "Time format" "\0"
+    "时钟全刷" "\0"
+    "Clock refresh" "\0"
+    "极简时钟" "\0"
+    "Minimal clock" "\0"
+    "自动同步天气" "\0"
+    "Auto weather sync" "\0"
+    "天气更新间隔" "\0"
+    "Weather interval" "\0"
+    "立即同步天气" "\0"
+    "Sync weather now" "\0"
+    "自动联网校时" "\0"
+    "Auto time sync" "\0"
+    "时区规则" "\0"
+    "Region" "\0"
+    "固定偏移" "\0"
+    "Fixed" "\0"
+    "上海" "\0"
+    "Shanghai" "\0"
+    "柏林" "\0"
+    "Berlin" "\0"
+    "手动校时 UTC" "\0"
+    "Set UTC" "\0"
+    "UTC 年" "\0"
+    "UTC year" "\0"
+    "UTC 月" "\0"
+    "UTC month" "\0"
+    "UTC 日" "\0"
+    "UTC day" "\0"
+    "UTC 时" "\0"
+    "UTC hour" "\0"
+    "UTC 分" "\0"
+    "UTC minute" "\0"
+    "RTC 时钟已校准" "\0"
+    "RTC clock synced" "\0"
+    "校时失败，请重试" "\0"
+    "Clock sync failed. Try again" "\0"
+    "顶栏时间" "\0"
+    "Bar time" "\0"
+    "顶栏存储" "\0"
+    "Bar storage" "\0"
+    "顶栏网络" "\0"
+    "Bar network" "\0"
+    "顶栏电量" "\0"
+    "Bar battery" "\0"
+    "翻页间隔" "\0"
+    "Turn interval" "\0"
+    "主界面" "\0"
+    "Launcher" "\0"
+    "继续阅读" "\0"
+    "Resume Read" "\0"
+    "进度卡" "\0"
+    "Progress Card" "\0"
+    "定格当前页" "\0"
+    "Freeze Page" "\0"
+    "电子纸条" "\0"
+    "Memo Slip" "\0"
+    "自定义壁纸" "\0"
+    "Wallpaper" "\0"
+    "刷白屏幕并休眠，进度将保存" "\0"
+    "Clear panel white and enter deep sleep" "\0"
+    "清屏休眠" "\0"
+    "Clear" "\0"
+    "恢复默认设置" "\0"
+    "恢复默认设置？保留语言、Wi-Fi 与进度" "\0"
+    "Reset settings? Keeps language, Wi-Fi, progress" "\0"
+    "重置" "\0"
+    "Reset" "\0"
+    "默认设置已保存并生效" "\0"
+    "Default settings saved and applied" "\0"
+    "MicroSD" "\0"
+    "SD 频率上限" "\0"
+    "SD max speed" "\0"
+    "4 MHz" "\0"
+    "1 MHz" "\0"
+    "400 kHz" "\0"
+    "文件管理器" "\0"
+    "File manager" "\0"
+    "已保存 Wi-Fi" "\0"
+    "Saved Wi-Fi" "\0"
+    "未选择" "\0"
+    "None selected" "\0"
+    "已切换 Wi-Fi" "\0"
+    "Wi-Fi selected" "\0"
+    "请在传书网页中设置 Wi-Fi" "\0"
+    "Add Wi-Fi in the Web Console" "\0"
+    "下一页 >" "\0"
+    "Next page >" "\0"
+    "< 上一页" "\0"
+    "< Previous page" "\0"
+    "切换 Wi-Fi 失败" "\0"
+    "Failed to select Wi-Fi" "\0"
+    "网络状态" "\0"
+    "Status" "\0"
+    "已连接" "\0"
+    "Connected" "\0"
+    "连接中" "\0"
+    "Connecting" "\0"
+    "已断开" "\0"
+    "Disconnected" "\0"
+    "未连接" "\0"
+    "Not connected" "\0"
+    "连接 Wi-Fi" "\0"
+    "Connect Wi-Fi" "\0"
+    "断开 Wi-Fi" "\0"
+    "Disconnect Wi-Fi" "\0"
+    "自动连接" "\0"
+    "Auto-connect" "\0"
+    "选择并连接" "\0"
+    "Select & connect" "\0"
+    "忘记 Wi-Fi" "\0"
+    "Forget Wi-Fi" "\0"
+    "确认删除已保存的网络？" "\0"
+    "Remove saved credentials?" "\0"
+    "已忘记该 Wi-Fi" "\0"
+    "Wi-Fi forgotten" "\0"
+    "忘记 Wi-Fi 失败" "\0"
+    "Failed to forget Wi-Fi" "\0"
+    "无线传书与配网" "\0"
+    "Transfer & Setup" "\0"
+    "目录模式" "\0"
+    "Directory" "\0"
+    "简易模式" "\0"
+    "Simple" "\0"
+    "显示系统文件" "\0"
+    "System files" "\0"
+    "缓存清理失败：存储异常" "\0"
+    "Cache clear failed" "\0"
+    "已触发全屏刷新" "\0"
+    "Full refresh triggered" "\0"
+    "缓存清理完成" "\0"
+    "Cache cleanup done" "\0"
+    "InkSlip  待机" "\0"
+    "InkSlip  Standby" "\0"
+    "按左键（重置键）唤醒设备" "\0"
+    "Press Left (Reset) to wake" "\0"
+    "暂无最近阅读记录" "\0"
+    "No recent reading record" "\0"
+    "电量过低，已休眠" "\0"
+    "Low Battery Standby" "\0"
+    "电池低于 3.3V，请及时充电" "\0"
+    "Battery below 3.3V. Charge now." "\0"
+    "硬件信息" "\0"
+    "Hardware Info" "\0"
+    "软件信息" "\0"
+    "Software Info" "\0"
+    "开发板" "\0"
+    "Board" "\0"
+    "处理器" "\0"
+    "MCU" "\0"
+    "主频" "\0"
+    "CPU Freq" "\0"
+    "Flash 容量" "\0"
+    "Flash Size" "\0"
+    "Flash 频率" "\0"
+    "Flash Speed" "\0"
+    "屏幕分辨率" "\0"
+    "Resolution" "\0"
+    "面板物理尺寸" "\0"
+    "Panel Size" "\0"
+    "屏幕控制器" "\0"
+    "Controller" "\0"
+    "SD 分区数" "\0"
+    "SD Partitions" "\0"
+    "Internal FS" "\0"
+    "内部可用" "\0"
+    "Internal Free" "\0"
+    "SD 总容量" "\0"
+    "SD Total" "\0"
+    "SD 可用" "\0"
+    "SD Free" "\0"
+    "MicroSD 卡槽" "\0"
+    "SD Slot" "\0"
+    "外置 RTC" "\0"
+    "RTC" "\0"
+    "温湿度传感器" "\0"
+    "Temp/Humi" "\0"
+    "电量检测" "\0"
+    "Battery ADC" "\0"
+    "已配备" "\0"
+    "Present" "\0"
+    "未配备" "\0"
+    "Absent" "\0"
+    "已挂载" "\0"
+    "Mounted" "\0"
+    "未挂载" "\0"
+    "固件版本" "\0"
+    "Firmware" "\0"
+    "构建时间" "\0"
+    "Built" "\0"
+    "API 版本" "\0"
+    "API Version" "\0"
+    "配置版本" "\0"
+    "Config Schema" "\0"
+    "复位原因" "\0"
+    "Reset Reason" "\0"
+    "运行时长" "\0"
+    "Uptime" "\0"
+    "剩余堆内存" "\0"
+    "Free Heap" "\0"
+    "最大可用块" "\0"
+    "Largest Block" "\0"
+    "最低剩余堆" "\0"
+    "Min Free Heap" "\0"
+    "栈余量" "\0"
+    "Stack Free" "\0"
+    "局部刷新次数" "\0"
+    "Partial Refreshes" "\0"
+    "全屏刷新次数" "\0"
+    "Full Refreshes" "\0"
+    "命令队列溢出" "\0"
+    "Command Overflows" "\0"
+    "Read Font" "\0"
+    "Default Font" "\0"
+    "外置字库" "\0"
+    "External Font" "\0"
+    "上电复位" "\0"
+    "Power on" "\0"
+    "深睡唤醒" "\0"
+    "Deep sleep wake" "\0"
+    "软件复位" "\0"
+    "Software reset" "\0"
+    "看门狗复位" "\0"
+    "Watchdog" "\0"
+    "异常复位" "\0"
+    "Exception" "\0"
+    "外部复位" "\0"
+    "External reset" "\0"
+    "未知" "\0"
+    "Unknown" "\0"
+    "%u MB" "\0"
+    "%u MHz" "\0"
+    "%.1f / %.1f MB" "\0"
+    "%u 时 %02u 分" "\0"
+    "%uh %02um" "\0"
+    "%u 分 %02u 秒" "\0"
+    "%um %02us" "\0"
+    "刷屏失败次数" "\0"
+    "Panel Failures" "\0"
+    "保存失败：写入存储异常" "\0"
+    "Save failed: storage write error" "\0"
+    "删除失败：书籍正在阅读" "\0"
+    "Cannot delete: book is open" "\0"
+    "读取失败：存储不可用" "\0"
+    "Read failed: storage unavailable" "\0"
+    "按返回键或主页键恢复" "\0"
+    "Press Back or Home to recover" "\0"
+    "界面层级已满，请先返回" "\0"
+    "Screen stack full. Go back first" "\0"
+    "休眠取消：进度未保存" "\0"
+    "Sleep aborted: progress not saved" "\0"
+    "进入待机失败，请重试" "\0"
+    "Failed to enter standby. Retry" "\0"
+    "RSS 阅读" "\0"
+    "RSS reader" "\0"
+    "暂无 RSS 订阅" "\0"
+    "No RSS feeds" "\0"
+    "请在传书网页中设置 RSS" "\0"
+    "Set up RSS in the Web Console" "\0"
+    "更新订阅" "\0"
+    "Update feed" "\0"
+    "等待中继响应" "\0"
+    "Waiting for relay" "\0"
+    "正在下载 %u KB" "\0"
+    "Downloading %u KB" "\0"
+    "检查文章" "\0"
+    "Checking articles" "\0"
+    "RSS 更新失败" "\0"
+    "RSS update failed" "\0"
+    "已到可回翻的第一页" "\0"
+    "Start of page history" "\0"
+    "周日" "\0"
+    "Sun" "\0"
+    "周一" "\0"
+    "Mon" "\0"
+    "周二" "\0"
+    "Tue" "\0"
+    "周三" "\0"
+    "Wed" "\0"
+    "周四" "\0"
+    "Thu" "\0"
+    "周五" "\0"
+    "Fri" "\0"
+    "周六" "\0"
+    "Sat" "\0"
+    "晴" "\0"
+    "多云" "\0"
+    "Cloudy" "\0"
+    "阴" "\0"
+    "Overcast" "\0"
+    "雾" "\0"
+    "Fog" "\0"
+    "毛毛雨" "\0"
+    "Drizzle" "\0"
+    "小雨" "\0"
+    "Rain" "\0"
+    "大雨" "\0"
+    "Heavy Rain" "\0"
+    "雪" "\0"
+    "Snow" "\0"
+    "阵雨" "\0"
+    "Showers" "\0"
+    "阵雪" "\0"
+    "Snow Shwr" "\0"
+    "雷阵雨" "\0"
+    "Storm" "\0"
+    "大风" "\0"
+    "Windy" "\0"
+    "今天" "\0"
+    "Today" "\0"
+    "明天" "\0"
+    "Tmrw" "\0"
+    "后天" "\0"
+    "Day 3" "\0"
+    "%u 分" "\0"
+    "%u m" "\0"
+    "%u h %02u m" "\0"
+    "闰" "\0"
+    "*" "\0"
+    "除夕" "\0"
+    "Lunar Eve" "\0"
+    "春节" "\0"
+    "Lunar New Year" "\0"
+    "元宵节" "\0"
+    "Lantern Fest" "\0"
+    "端午节" "\0"
+    "Dragon Boat" "\0"
+    "七夕" "\0"
+    "Qixi" "\0"
+    "中秋节" "\0"
+    "Mid-Autumn" "\0"
+    "重阳节" "\0"
+    "Double Ninth" "\0"
+    "正月" "\0"
+    "M01" "\0"
+    "二月" "\0"
+    "M02" "\0"
+    "三月" "\0"
+    "M03" "\0"
+    "四月" "\0"
+    "M04" "\0"
+    "五月" "\0"
+    "M05" "\0"
+    "六月" "\0"
+    "M06" "\0"
+    "七月" "\0"
+    "M07" "\0"
+    "八月" "\0"
+    "M08" "\0"
+    "九月" "\0"
+    "M09" "\0"
+    "十月" "\0"
+    "M10" "\0"
+    "冬月" "\0"
+    "M11" "\0"
+    "腊月" "\0"
+    "M12" "\0"
+    "初一" "\0"
+    "01" "\0"
+    "初二" "\0"
+    "02" "\0"
+    "初三" "\0"
+    "03" "\0"
+    "初四" "\0"
+    "04" "\0"
+    "初五" "\0"
+    "05" "\0"
+    "初六" "\0"
+    "06" "\0"
+    "初七" "\0"
+    "07" "\0"
+    "初八" "\0"
+    "08" "\0"
+    "初九" "\0"
+    "09" "\0"
+    "初十" "\0"
+    "10" "\0"
+    "十一" "\0"
+    "11" "\0"
+    "十二" "\0"
+    "12" "\0"
+    "十三" "\0"
+    "13" "\0"
+    "十四" "\0"
+    "14" "\0"
+    "十五" "\0"
+    "15" "\0"
+    "十六" "\0"
+    "16" "\0"
+    "十七" "\0"
+    "17" "\0"
+    "十八" "\0"
+    "18" "\0"
+    "十九" "\0"
+    "19" "\0"
+    "二十" "\0"
+    "20" "\0"
+    "廿一" "\0"
+    "21" "\0"
+    "廿二" "\0"
+    "22" "\0"
+    "廿三" "\0"
+    "23" "\0"
+    "廿四" "\0"
+    "24" "\0"
+    "廿五" "\0"
+    "25" "\0"
+    "廿六" "\0"
+    "26" "\0"
+    "廿七" "\0"
+    "27" "\0"
+    "廿八" "\0"
+    "28" "\0"
+    "廿九" "\0"
+    "29" "\0"
+    "三十" "\0"
+    "30" "\0"
+    "使用指南" "\0"
+    "Guide" "\0"
+    "InkSlip 墨水屏阅读器使用指南" "\0"
+    "InkSlip E-Paper Reader Guide" "\0"
+    "短按中键 / 右键  上一页 / 下一页" "\0"
+    "Tap Middle / Right to turn pages" "\0"
+    "长按中键返回  长按右键确认" "\0"
+    "Hold Middle to go back" "\0"
+    "阅读时长按右键打开菜单" "\0"
+    "Hold Right to confirm or open menu" "\0"
+    "传书模式  HTTP API 配对码" "\0"
+    "TransferMode  HTTP API pairing";
+static_assert(sizeof(kTextPool) == 11105u, "Expected UTF-8 translation bytes");
+
 #if INKSLIP_USE_PROGMEM
 constexpr size_t kTrSlotCount = 8u;
 constexpr size_t kTrSlotBytes = 64u;
 char g_trSlots[kTrSlotCount][kTrSlotBytes];
 uint8_t g_trSlotNext = 0u;
-
-const char* readProgmemStr(const char* const* ptrAddr) {
-    const char* pgm = reinterpret_cast<const char*>(INKSLIP_PGM_READ_PTR(ptrAddr));
-    char* dst = g_trSlots[g_trSlotNext];
-    g_trSlotNext = static_cast<uint8_t>((g_trSlotNext + 1u) % kTrSlotCount);
-    if (!pgm) {
-        dst[0] = '\0';
-        return dst;
-    }
-    INKSLIP_PGM_STRNCPY(dst, pgm, kTrSlotBytes - 1u);
-    dst[kTrSlotBytes - 1u] = '\0';
-    return dst;
-}
-#else
-const char* readProgmemStr(const char* const* ptrAddr) {
-    const char* s = *ptrAddr;
-    return s ? s : "";
-}
 #endif
 
-const char* const kLocaleCodes[kLangCount] = {"zh-CN", "en"};
-const char* const kLocalePrimaries[kLangCount] = {"zh", "en"};
-const bool kLocaleShowLunar[kLangCount] = {true, false};
-
-const char kNative_0[] I18N_PROGMEM = "简体中文";
-const char kNative_1[] I18N_PROGMEM = "English";
-const char* const kLocaleNativeNames[kLangCount] I18N_PROGMEM = {kNative_0, kNative_1};
-
-const char kS_0_0[] I18N_PROGMEM = "确定";
-const char kS_0_1[] I18N_PROGMEM = "OK";
-const char kS_1_0[] I18N_PROGMEM = "取消";
-const char kS_1_1[] I18N_PROGMEM = "Cancel";
-const char kS_2_0[] I18N_PROGMEM = "开启";
-const char kS_2_1[] I18N_PROGMEM = "On";
-const char kS_3_0[] I18N_PROGMEM = "关闭";
-const char kS_3_1[] I18N_PROGMEM = "Off";
-const char kS_4_0[] I18N_PROGMEM = "自动";
-const char kS_4_1[] I18N_PROGMEM = "Auto";
-const char kS_5_0[] I18N_PROGMEM = "执行";
-const char kS_5_1[] I18N_PROGMEM = "Run";
-const char kS_6_0[] I18N_PROGMEM = "%u 分钟";
-const char kS_6_1[] I18N_PROGMEM = "%u min";
-const char kS_7_0[] I18N_PROGMEM = "%u 秒";
-const char kS_7_1[] I18N_PROGMEM = "%u s";
-const char kS_8_0[] I18N_PROGMEM = "%u 页";
-const char kS_8_1[] I18N_PROGMEM = "%u pages";
-const char kS_9_0[] I18N_PROGMEM = "每 %u 页";
-const char kS_9_1[] I18N_PROGMEM = "Every %u pg";
-const char kS_10_0[] I18N_PROGMEM = "%u px";
-const char kS_10_1[] I18N_PROGMEM = "%u px";
-const char kS_11_0[] I18N_PROGMEM = "阅读";
-const char kS_11_1[] I18N_PROGMEM = "Read";
-const char kS_12_0[] I18N_PROGMEM = "文件";
-const char kS_12_1[] I18N_PROGMEM = "Files";
-const char kS_13_0[] I18N_PROGMEM = "时钟";
-const char kS_13_1[] I18N_PROGMEM = "Clock";
-const char kS_14_0[] I18N_PROGMEM = "天气";
-const char kS_14_1[] I18N_PROGMEM = "Weather";
-const char kS_15_0[] I18N_PROGMEM = "传书";
-const char kS_15_1[] I18N_PROGMEM = "Transfer";
-const char kS_16_0[] I18N_PROGMEM = "设置";
-const char kS_16_1[] I18N_PROGMEM = "Settings";
-const char kS_17_0[] I18N_PROGMEM = "目录";
-const char kS_17_1[] I18N_PROGMEM = "Chapters";
-const char kS_18_0[] I18N_PROGMEM = "跳转";
-const char kS_18_1[] I18N_PROGMEM = "Jump";
-const char kS_19_0[] I18N_PROGMEM = "休眠";
-const char kS_19_1[] I18N_PROGMEM = "Sleep";
-const char kS_20_0[] I18N_PROGMEM = "书签";
-const char kS_20_1[] I18N_PROGMEM = "Mark";
-const char kS_21_0[] I18N_PROGMEM = "已标记";
-const char kS_21_1[] I18N_PROGMEM = "Marked";
-const char kS_22_0[] I18N_PROGMEM = "排版";
-const char kS_22_1[] I18N_PROGMEM = "Layout";
-const char kS_23_0[] I18N_PROGMEM = "目录扫描中";
-const char kS_23_1[] I18N_PROGMEM = "Scanning TOC";
-const char kS_24_0[] I18N_PROGMEM = "章节识别中";
-const char kS_24_1[] I18N_PROGMEM = "Detecting chapters";
-const char kS_25_0[] I18N_PROGMEM = "书签已保存";
-const char kS_25_1[] I18N_PROGMEM = "Bookmark saved";
-const char kS_26_0[] I18N_PROGMEM = "书签已移除";
-const char kS_26_1[] I18N_PROGMEM = "Bookmark removed";
-const char kS_27_0[] I18N_PROGMEM = "书签已满（16 个）";
-const char kS_27_1[] I18N_PROGMEM = "Bookmark limit reached (16)";
-const char kS_28_0[] I18N_PROGMEM = "排版";
-const char kS_28_1[] I18N_PROGMEM = "Typography";
-const char kS_29_0[] I18N_PROGMEM = "书库";
-const char kS_29_1[] I18N_PROGMEM = "Books";
-const char kS_30_0[] I18N_PROGMEM = "目录";
-const char kS_30_1[] I18N_PROGMEM = "TOC";
-const char kS_31_0[] I18N_PROGMEM = "目录";
-const char kS_31_1[] I18N_PROGMEM = "Chapters";
-const char kS_32_0[] I18N_PROGMEM = "未找到章节标题";
-const char kS_32_1[] I18N_PROGMEM = "No chapter headings found";
-const char kS_33_0[] I18N_PROGMEM = "目录扫描中 %u%%";
-const char kS_33_1[] I18N_PROGMEM = "Scanning TOC %u%%";
-const char kS_34_0[] I18N_PROGMEM = "按进度跳转";
-const char kS_34_1[] I18N_PROGMEM = "Jump by Progress";
-const char kS_35_0[] I18N_PROGMEM = "按页码跳转";
-const char kS_35_1[] I18N_PROGMEM = "Jump to Page";
-const char kS_36_0[] I18N_PROGMEM = "书签列表";
-const char kS_36_1[] I18N_PROGMEM = "Bookmarks";
-const char kS_37_0[] I18N_PROGMEM = "暂无书签";
-const char kS_37_1[] I18N_PROGMEM = "No bookmarks";
-const char kS_38_0[] I18N_PROGMEM = "已跳转至 %u%%";
-const char kS_38_1[] I18N_PROGMEM = "Jumped to %u%%";
-const char kS_39_0[] I18N_PROGMEM = "已跳转至第 %u 页";
-const char kS_39_1[] I18N_PROGMEM = "Now on page %u";
-const char kS_40_0[] I18N_PROGMEM = "书籍信息";
-const char kS_40_1[] I18N_PROGMEM = "Book Info";
-const char kS_41_0[] I18N_PROGMEM = "文本编码";
-const char kS_41_1[] I18N_PROGMEM = "Encoding";
-const char kS_42_0[] I18N_PROGMEM = "自动检测";
-const char kS_42_1[] I18N_PROGMEM = "Auto Detect";
-const char kS_43_0[] I18N_PROGMEM = "UTF-8";
-const char kS_43_1[] I18N_PROGMEM = "UTF-8";
-const char kS_44_0[] I18N_PROGMEM = "UTF-16LE";
-const char kS_44_1[] I18N_PROGMEM = "UTF-16LE";
-const char kS_45_0[] I18N_PROGMEM = "UTF-16BE";
-const char kS_45_1[] I18N_PROGMEM = "UTF-16BE";
-const char kS_46_0[] I18N_PROGMEM = "文本编码已切换";
-const char kS_46_1[] I18N_PROGMEM = "Text encoding updated";
-const char kS_47_0[] I18N_PROGMEM = "文本编码解析失败";
-const char kS_47_1[] I18N_PROGMEM = "Unsupported or invalid encoding";
-const char kS_48_0[] I18N_PROGMEM = "文件疑似二进制，无法阅读";
-const char kS_48_1[] I18N_PROGMEM = "Binary file cannot be read";
-const char kS_49_0[] I18N_PROGMEM = "暂不支持 UTF-32";
-const char kS_49_1[] I18N_PROGMEM = "UTF-32 unsupported";
-const char kS_50_0[] I18N_PROGMEM = "尚未打开书籍";
-const char kS_50_1[] I18N_PROGMEM = "No book open";
-const char kS_51_0[] I18N_PROGMEM = "长按右键浏览文件";
-const char kS_51_1[] I18N_PROGMEM = "Hold Right to browse files";
-const char kS_52_0[] I18N_PROGMEM = "书籍内容为空";
-const char kS_52_1[] I18N_PROGMEM = "Book is empty";
-const char kS_53_0[] I18N_PROGMEM = "已是第一页";
-const char kS_53_1[] I18N_PROGMEM = "Already at first page";
-const char kS_54_0[] I18N_PROGMEM = "已到最后一页";
-const char kS_54_1[] I18N_PROGMEM = "Already at last page";
-const char kS_55_0[] I18N_PROGMEM = "正在补建前页索引";
-const char kS_55_1[] I18N_PROGMEM = "Indexing previous pages";
-const char kS_56_0[] I18N_PROGMEM = "正在重建前页索引";
-const char kS_56_1[] I18N_PROGMEM = "Rebuilding previous index";
-const char kS_57_0[] I18N_PROGMEM = "索引中  %u%%";
-const char kS_57_1[] I18N_PROGMEM = "Indexing  %u%%";
-const char kS_58_0[] I18N_PROGMEM = "自动翻页已关闭";
-const char kS_58_1[] I18N_PROGMEM = "Auto turn off";
-const char kS_59_0[] I18N_PROGMEM = "自动翻页满 30 分钟，已暂停";
-const char kS_59_1[] I18N_PROGMEM = "Auto turn paused after 30 min";
-const char kS_60_0[] I18N_PROGMEM = "本次阅读";
-const char kS_60_1[] I18N_PROGMEM = "Session";
-const char kS_61_0[] I18N_PROGMEM = "目录仅收录前 64 章";
-const char kS_61_1[] I18N_PROGMEM = "Only first 64 chapters indexed";
-const char kS_62_0[] I18N_PROGMEM = "已到章节边界";
-const char kS_62_1[] I18N_PROGMEM = "At chapter boundary";
-const char kS_63_0[] I18N_PROGMEM = "索引 %u / %u  返回取消";
-const char kS_63_1[] I18N_PROGMEM = "Index %u / %u  Back cancels";
-const char kS_64_0[] I18N_PROGMEM = "目标页超出全书范围";
-const char kS_64_1[] I18N_PROGMEM = "Target page past end";
-const char kS_65_0[] I18N_PROGMEM = "自动翻页：%u 秒/页";
-const char kS_65_1[] I18N_PROGMEM = "Auto turn: %u s/page";
-const char kS_66_0[] I18N_PROGMEM = "上一章";
-const char kS_66_1[] I18N_PROGMEM = "Prev Chapter";
-const char kS_67_0[] I18N_PROGMEM = "下一章";
-const char kS_67_1[] I18N_PROGMEM = "Next Chapter";
-const char kS_68_0[] I18N_PROGMEM = "目录仍在扫描，请稍候";
-const char kS_68_1[] I18N_PROGMEM = "Scanning TOC, retry soon";
-const char kS_69_0[] I18N_PROGMEM = "文件";
-const char kS_69_1[] I18N_PROGMEM = "Files";
-const char kS_70_0[] I18N_PROGMEM = "打开";
-const char kS_70_1[] I18N_PROGMEM = "Open";
-const char kS_71_0[] I18N_PROGMEM = "删除";
-const char kS_71_1[] I18N_PROGMEM = "Delete";
-const char kS_72_0[] I18N_PROGMEM = "恢复";
-const char kS_72_1[] I18N_PROGMEM = "Restore";
-const char kS_73_0[] I18N_PROGMEM = "设为阅读字库";
-const char kS_73_1[] I18N_PROGMEM = "Use as Reading Font";
-const char kS_74_0[] I18N_PROGMEM = "设为界面字库";
-const char kS_74_1[] I18N_PROGMEM = "Use as UI Font";
-const char kS_75_0[] I18N_PROGMEM = "删除文件";
-const char kS_75_1[] I18N_PROGMEM = "Delete File";
-const char kS_76_0[] I18N_PROGMEM = "确认删除该文件？此操作不可撤销。";
-const char kS_76_1[] I18N_PROGMEM = "Delete this file permanently?";
-const char kS_77_0[] I18N_PROGMEM = "文件已删除";
-const char kS_77_1[] I18N_PROGMEM = "File deleted";
-const char kS_78_0[] I18N_PROGMEM = "阅读字库已启用";
-const char kS_78_1[] I18N_PROGMEM = "Reading font enabled";
-const char kS_79_0[] I18N_PROGMEM = "界面字库已启用";
-const char kS_79_1[] I18N_PROGMEM = "UI font enabled";
-const char kS_80_0[] I18N_PROGMEM = "此目录暂无内容";
-const char kS_80_1[] I18N_PROGMEM = "This folder is empty";
-const char kS_81_0[] I18N_PROGMEM = "目录";
-const char kS_81_1[] I18N_PROGMEM = "Dir";
-const char kS_82_0[] I18N_PROGMEM = "返回: 上级";
-const char kS_82_1[] I18N_PROGMEM = "Back: Up";
-const char kS_83_0[] I18N_PROGMEM = "在读";
-const char kS_83_1[] I18N_PROGMEM = "Reading";
-const char kS_84_0[] I18N_PROGMEM = "启用";
-const char kS_84_1[] I18N_PROGMEM = "Active";
-const char kS_85_0[] I18N_PROGMEM = "内部存储";
-const char kS_85_1[] I18N_PROGMEM = "Internal Storage";
-const char kS_86_0[] I18N_PROGMEM = "书籍";
-const char kS_86_1[] I18N_PROGMEM = "Books";
-const char kS_87_0[] I18N_PROGMEM = "字库";
-const char kS_87_1[] I18N_PROGMEM = "Fonts";
-const char kS_88_0[] I18N_PROGMEM = "SD 卡分区 %u";
-const char kS_88_1[] I18N_PROGMEM = "SD Partition %u";
-const char kS_89_0[] I18N_PROGMEM = "SD 卡已拔出";
-const char kS_89_1[] I18N_PROGMEM = "SD card removed";
-const char kS_90_0[] I18N_PROGMEM = "SD 文件系统不受支持";
-const char kS_90_1[] I18N_PROGMEM = "Unsupported SD file system";
-const char kS_91_0[] I18N_PROGMEM = "不支持 exFAT 格式";
-const char kS_91_1[] I18N_PROGMEM = "exFAT is not supported";
-const char kS_92_0[] I18N_PROGMEM = "SD 卡挂载失败";
-const char kS_92_1[] I18N_PROGMEM = "Failed to mount SD card";
-const char kS_93_0[] I18N_PROGMEM = "SD 分区超出支持上限";
-const char kS_93_1[] I18N_PROGMEM = "Too many SD partitions";
-const char kS_94_0[] I18N_PROGMEM = "仅挂载前 4 个分区";
-const char kS_94_1[] I18N_PROGMEM = "Only first 4 partitions used";
-const char kS_95_0[] I18N_PROGMEM = "SD 分区表不受支持";
-const char kS_95_1[] I18N_PROGMEM = "Unsupported SD partition table";
-const char kS_96_0[] I18N_PROGMEM = "最近图片";
-const char kS_96_1[] I18N_PROGMEM = "Recent Image";
-const char kS_97_0[] I18N_PROGMEM = "暂无最近图片";
-const char kS_97_1[] I18N_PROGMEM = "No recent image";
-const char kS_98_0[] I18N_PROGMEM = "打开失败：文件不可读或格式不支持";
-const char kS_98_1[] I18N_PROGMEM = "Cannot open file (unsupported or unreadable)";
-const char kS_99_0[] I18N_PROGMEM = "无法进入目录，可能已移除";
-const char kS_99_1[] I18N_PROGMEM = "Folder unavailable (SD removed?)";
-const char kS_100_0[] I18N_PROGMEM = "时钟";
-const char kS_100_1[] I18N_PROGMEM = "Clock";
-const char kS_101_0[] I18N_PROGMEM = "室内";
-const char kS_101_1[] I18N_PROGMEM = "Indoor";
-const char kS_102_0[] I18N_PROGMEM = "室外";
-const char kS_102_1[] I18N_PROGMEM = "Outdoor";
-const char kS_103_0[] I18N_PROGMEM = "确认切换天气";
-const char kS_103_1[] I18N_PROGMEM = "OK for Weather";
-const char kS_104_0[] I18N_PROGMEM = "天气";
-const char kS_104_1[] I18N_PROGMEM = "Weather";
-const char kS_105_0[] I18N_PROGMEM = "暂无天气数据";
-const char kS_105_1[] I18N_PROGMEM = "No weather data";
-const char kS_106_0[] I18N_PROGMEM = "短按右键同步天气";
-const char kS_106_1[] I18N_PROGMEM = "Press Next to sync weather";
-const char kS_107_0[] I18N_PROGMEM = "湿度 %u%%";
-const char kS_107_1[] I18N_PROGMEM = "RH %u%%";
-const char kS_108_0[] I18N_PROGMEM = "天气同步成功，缓存已更新";
-const char kS_108_1[] I18N_PROGMEM = "Weather synced to cache";
-const char kS_109_0[] I18N_PROGMEM = "未开启在线天气同步";
-const char kS_109_1[] I18N_PROGMEM = "Online sync is disabled";
-const char kS_110_0[] I18N_PROGMEM = "天气同步参数不完整";
-const char kS_110_1[] I18N_PROGMEM = "Weather config incomplete";
-const char kS_111_0[] I18N_PROGMEM = "不支持 HTTPS 天气地址";
-const char kS_111_1[] I18N_PROGMEM = "HTTPS weather URL unsupported";
-const char kS_112_0[] I18N_PROGMEM = "未配置 Wi-Fi 名称";
-const char kS_112_1[] I18N_PROGMEM = "Wi-Fi SSID not configured";
-const char kS_113_0[] I18N_PROGMEM = "连接 Wi-Fi 超时";
-const char kS_113_1[] I18N_PROGMEM = "Wi-Fi connection timed out";
-const char kS_114_0[] I18N_PROGMEM = "天气服务器连接失败";
-const char kS_114_1[] I18N_PROGMEM = "Weather server unreachable";
-const char kS_115_0[] I18N_PROGMEM = "天气服务返回错误码";
-const char kS_115_1[] I18N_PROGMEM = "Weather HTTP error status";
-const char kS_116_0[] I18N_PROGMEM = "天气服务响应超时";
-const char kS_116_1[] I18N_PROGMEM = "Weather server timed out";
-const char kS_117_0[] I18N_PROGMEM = "天气响应超出大小上限";
-const char kS_117_1[] I18N_PROGMEM = "Weather response too large";
-const char kS_118_0[] I18N_PROGMEM = "天气数据解析失败";
-const char kS_118_1[] I18N_PROGMEM = "Weather parse failed";
-const char kS_119_0[] I18N_PROGMEM = "天气缓存写入失败";
-const char kS_119_1[] I18N_PROGMEM = "Weather cache write failed";
-const char kS_120_0[] I18N_PROGMEM = "天气同步已取消";
-const char kS_120_1[] I18N_PROGMEM = "Weather sync canceled";
-const char kS_121_0[] I18N_PROGMEM = "%s  %d级";
-const char kS_121_1[] I18N_PROGMEM = "%s  W%d";
-const char kS_122_0[] I18N_PROGMEM = "更新 %s";
-const char kS_122_1[] I18N_PROGMEM = "Upd %s";
-const char kS_123_0[] I18N_PROGMEM = "已过期";
-const char kS_123_1[] I18N_PROGMEM = "Stale";
-const char kS_124_0[] I18N_PROGMEM = "同步中";
-const char kS_124_1[] I18N_PROGMEM = "Syncing";
-const char kS_125_0[] I18N_PROGMEM = "雨 %u%%";
-const char kS_125_1[] I18N_PROGMEM = "Rain %u%%";
-const char kS_126_0[] I18N_PROGMEM = "传书模式";
-const char kS_126_1[] I18N_PROGMEM = "TransferMode";
-const char kS_127_0[] I18N_PROGMEM = "局域网";
-const char kS_127_1[] I18N_PROGMEM = "LAN";
-const char kS_128_0[] I18N_PROGMEM = "热点";
-const char kS_128_1[] I18N_PROGMEM = "AP";
-const char kS_129_0[] I18N_PROGMEM = "密码";
-const char kS_129_1[] I18N_PROGMEM = "Pass";
-const char kS_130_0[] I18N_PROGMEM = "配对码";
-const char kS_130_1[] I18N_PROGMEM = "PIN";
-const char kS_131_0[] I18N_PROGMEM = "短按切二维码  长按返回退出";
-const char kS_131_1[] I18N_PROGMEM = "Short: next QR  Hold Back: exit";
-const char kS_132_0[] I18N_PROGMEM = "长按返回键停止传书并退出";
-const char kS_132_1[] I18N_PROGMEM = "Hold Back to stop and exit";
-const char kS_133_0[] I18N_PROGMEM = "正在连接 Wi-Fi...";
-const char kS_133_1[] I18N_PROGMEM = "Connecting to Wi-Fi...";
-const char kS_134_0[] I18N_PROGMEM = "Wi-Fi 启动失败，请重启重试";
-const char kS_134_1[] I18N_PROGMEM = "Wi-Fi failed to start. Reboot to retry";
-const char kS_135_0[] I18N_PROGMEM = "热点入网二维码 1/2";
-const char kS_135_1[] I18N_PROGMEM = "Wi-Fi QR (1/2)";
-const char kS_136_0[] I18N_PROGMEM = "传书网页地址 2/2";
-const char kS_136_1[] I18N_PROGMEM = "Web URL QR (2/2)";
-const char kS_137_0[] I18N_PROGMEM = "局域网传书地址";
-const char kS_137_1[] I18N_PROGMEM = "LAN Web URL";
-const char kS_138_0[] I18N_PROGMEM = "设置";
-const char kS_138_1[] I18N_PROGMEM = "Settings";
-const char kS_139_0[] I18N_PROGMEM = "阅读与排版";
-const char kS_139_1[] I18N_PROGMEM = "Reading & Type";
-const char kS_140_0[] I18N_PROGMEM = "显示与状态栏";
-const char kS_140_1[] I18N_PROGMEM = "Display & Bar";
-const char kS_141_0[] I18N_PROGMEM = "时间与时钟";
-const char kS_141_1[] I18N_PROGMEM = "Time & Clock";
-const char kS_142_0[] I18N_PROGMEM = "电源与待机";
-const char kS_142_1[] I18N_PROGMEM = "Power & Standby";
-const char kS_143_0[] I18N_PROGMEM = "系统与硬件";
-const char kS_143_1[] I18N_PROGMEM = "System & Hardware";
-const char kS_144_0[] I18N_PROGMEM = "界面语言";
-const char kS_144_1[] I18N_PROGMEM = "Language";
-const char kS_145_0[] I18N_PROGMEM = "正文字号";
-const char kS_145_1[] I18N_PROGMEM = "Font Size";
-const char kS_146_0[] I18N_PROGMEM = "阅读字库";
-const char kS_146_1[] I18N_PROGMEM = "Reading Font";
-const char kS_147_0[] I18N_PROGMEM = "界面字库";
-const char kS_147_1[] I18N_PROGMEM = "UI Font";
-const char kS_148_0[] I18N_PROGMEM = "默认字库";
-const char kS_148_1[] I18N_PROGMEM = "Default";
-const char kS_149_0[] I18N_PROGMEM = "内置应急字库";
-const char kS_149_1[] I18N_PROGMEM = "Emergency Font";
-const char kS_150_0[] I18N_PROGMEM = "排版预设";
-const char kS_150_1[] I18N_PROGMEM = "Layout Preset";
-const char kS_151_0[] I18N_PROGMEM = "阅读方向";
-const char kS_151_1[] I18N_PROGMEM = "Orientation";
-const char kS_152_0[] I18N_PROGMEM = "阅读状态栏";
-const char kS_152_1[] I18N_PROGMEM = "Reader Status Bar";
-const char kS_153_0[] I18N_PROGMEM = "标点避头尾";
-const char kS_153_1[] I18N_PROGMEM = "CJK Kinsoku";
-const char kS_154_0[] I18N_PROGMEM = "英文单词换行";
-const char kS_154_1[] I18N_PROGMEM = "ASCII Word Wrap";
-const char kS_155_0[] I18N_PROGMEM = "全刷间隔";
-const char kS_155_1[] I18N_PROGMEM = "Full Clean Every";
-const char kS_156_0[] I18N_PROGMEM = "深色显示";
-const char kS_156_1[] I18N_PROGMEM = "Dark Display";
-const char kS_157_0[] I18N_PROGMEM = "待机画面";
-const char kS_157_1[] I18N_PROGMEM = "Standby Screen";
-const char kS_158_0[] I18N_PROGMEM = "自动休眠";
-const char kS_158_1[] I18N_PROGMEM = "Auto Sleep";
-const char kS_159_0[] I18N_PROGMEM = "空闲节能";
-const char kS_159_1[] I18N_PROGMEM = "Idle Power Save";
-const char kS_160_0[] I18N_PROGMEM = "自动翻页";
-const char kS_160_1[] I18N_PROGMEM = "Auto Turn";
-const char kS_161_0[] I18N_PROGMEM = "快捷长按";
-const char kS_161_1[] I18N_PROGMEM = "Quick Hold";
-const char kS_162_0[] I18N_PROGMEM = "开机界面";
-const char kS_162_1[] I18N_PROGMEM = "Startup Screen";
-const char kS_163_0[] I18N_PROGMEM = "时钟芯片";
-const char kS_163_1[] I18N_PROGMEM = "RTC Chip";
-const char kS_164_0[] I18N_PROGMEM = "右键引脚";
-const char kS_164_1[] I18N_PROGMEM = "Right Key Pin";
-const char kS_165_0[] I18N_PROGMEM = "电量显示";
-const char kS_165_1[] I18N_PROGMEM = "Battery";
-const char kS_166_0[] I18N_PROGMEM = "图标 + %";
-const char kS_166_1[] I18N_PROGMEM = "Icon + %";
-const char kS_167_0[] I18N_PROGMEM = "仅图标";
-const char kS_167_1[] I18N_PROGMEM = "Icon";
-const char kS_168_0[] I18N_PROGMEM = "仅百分比";
-const char kS_168_1[] I18N_PROGMEM = "Percent";
-const char kS_169_0[] I18N_PROGMEM = "电压";
-const char kS_169_1[] I18N_PROGMEM = "Voltage";
-const char kS_170_0[] I18N_PROGMEM = "立即休眠";
-const char kS_170_1[] I18N_PROGMEM = "Sleep now";
-const char kS_171_0[] I18N_PROGMEM = "电量微调";
-const char kS_171_1[] I18N_PROGMEM = "Battery Cal";
-const char kS_172_0[] I18N_PROGMEM = "时区";
-const char kS_172_1[] I18N_PROGMEM = "Time Zone";
-const char kS_173_0[] I18N_PROGMEM = "立即全刷";
-const char kS_173_1[] I18N_PROGMEM = "Full Clean Now";
-const char kS_174_0[] I18N_PROGMEM = "清理缓存";
-const char kS_174_1[] I18N_PROGMEM = "Clear Cache";
-const char kS_175_0[] I18N_PROGMEM = "收纳清屏";
-const char kS_175_1[] I18N_PROGMEM = "Storage Clear";
-const char kS_176_0[] I18N_PROGMEM = "恢复默认";
-const char kS_176_1[] I18N_PROGMEM = "Reset Defaults";
-const char kS_177_0[] I18N_PROGMEM = "横屏";
-const char kS_177_1[] I18N_PROGMEM = "Landscape";
-const char kS_178_0[] I18N_PROGMEM = "竖屏";
-const char kS_178_1[] I18N_PROGMEM = "Portrait";
-const char kS_179_0[] I18N_PROGMEM = "标准（6 行）";
-const char kS_179_1[] I18N_PROGMEM = "Standard (6 lines)";
-const char kS_180_0[] I18N_PROGMEM = "紧凑（7 行）";
-const char kS_180_1[] I18N_PROGMEM = "Compact (7 lines)";
-const char kS_181_0[] I18N_PROGMEM = "宽松（5 行）";
-const char kS_181_1[] I18N_PROGMEM = "Relaxed (5 lines)";
-const char kS_182_0[] I18N_PROGMEM = "大字（4 行）";
-const char kS_182_1[] I18N_PROGMEM = "Large (4 lines)";
-const char kS_183_0[] I18N_PROGMEM = "保持完整";
-const char kS_183_1[] I18N_PROGMEM = "Keep";
-const char kS_184_0[] I18N_PROGMEM = "允许折行";
-const char kS_184_1[] I18N_PROGMEM = "Split";
-const char kS_185_0[] I18N_PROGMEM = "待机";
-const char kS_185_1[] I18N_PROGMEM = "Standby";
-const char kS_186_0[] I18N_PROGMEM = "传书";
-const char kS_186_1[] I18N_PROGMEM = "Transfer";
-const char kS_187_0[] I18N_PROGMEM = "全刷";
-const char kS_187_1[] I18N_PROGMEM = "Full Clean";
-const char kS_188_0[] I18N_PROGMEM = "上次功能";
-const char kS_188_1[] I18N_PROGMEM = "Last app";
-const char kS_189_0[] I18N_PROGMEM = "小时制";
-const char kS_189_1[] I18N_PROGMEM = "Time format";
-const char kS_190_0[] I18N_PROGMEM = "时钟全刷";
-const char kS_190_1[] I18N_PROGMEM = "Clock refresh";
-const char kS_191_0[] I18N_PROGMEM = "极简时钟";
-const char kS_191_1[] I18N_PROGMEM = "Minimal clock";
-const char kS_192_0[] I18N_PROGMEM = "自动同步天气";
-const char kS_192_1[] I18N_PROGMEM = "Auto weather sync";
-const char kS_193_0[] I18N_PROGMEM = "天气更新间隔";
-const char kS_193_1[] I18N_PROGMEM = "Weather interval";
-const char kS_194_0[] I18N_PROGMEM = "立即同步天气";
-const char kS_194_1[] I18N_PROGMEM = "Sync weather now";
-const char kS_195_0[] I18N_PROGMEM = "自动联网校时";
-const char kS_195_1[] I18N_PROGMEM = "Auto time sync";
-const char kS_196_0[] I18N_PROGMEM = "时区规则";
-const char kS_196_1[] I18N_PROGMEM = "Region";
-const char kS_197_0[] I18N_PROGMEM = "固定偏移";
-const char kS_197_1[] I18N_PROGMEM = "Fixed";
-const char kS_198_0[] I18N_PROGMEM = "上海";
-const char kS_198_1[] I18N_PROGMEM = "Shanghai";
-const char kS_199_0[] I18N_PROGMEM = "柏林";
-const char kS_199_1[] I18N_PROGMEM = "Berlin";
-const char kS_200_0[] I18N_PROGMEM = "手动校时 UTC";
-const char kS_200_1[] I18N_PROGMEM = "Set UTC";
-const char kS_201_0[] I18N_PROGMEM = "UTC 年";
-const char kS_201_1[] I18N_PROGMEM = "UTC year";
-const char kS_202_0[] I18N_PROGMEM = "UTC 月";
-const char kS_202_1[] I18N_PROGMEM = "UTC month";
-const char kS_203_0[] I18N_PROGMEM = "UTC 日";
-const char kS_203_1[] I18N_PROGMEM = "UTC day";
-const char kS_204_0[] I18N_PROGMEM = "UTC 时";
-const char kS_204_1[] I18N_PROGMEM = "UTC hour";
-const char kS_205_0[] I18N_PROGMEM = "UTC 分";
-const char kS_205_1[] I18N_PROGMEM = "UTC minute";
-const char kS_206_0[] I18N_PROGMEM = "RTC 时钟已校准";
-const char kS_206_1[] I18N_PROGMEM = "RTC clock synced";
-const char kS_207_0[] I18N_PROGMEM = "校时失败，请重试";
-const char kS_207_1[] I18N_PROGMEM = "Clock sync failed. Try again";
-const char kS_208_0[] I18N_PROGMEM = "顶栏时间";
-const char kS_208_1[] I18N_PROGMEM = "Bar time";
-const char kS_209_0[] I18N_PROGMEM = "顶栏存储";
-const char kS_209_1[] I18N_PROGMEM = "Bar storage";
-const char kS_210_0[] I18N_PROGMEM = "顶栏网络";
-const char kS_210_1[] I18N_PROGMEM = "Bar network";
-const char kS_211_0[] I18N_PROGMEM = "顶栏电量";
-const char kS_211_1[] I18N_PROGMEM = "Bar battery";
-const char kS_212_0[] I18N_PROGMEM = "翻页间隔";
-const char kS_212_1[] I18N_PROGMEM = "Turn interval";
-const char kS_213_0[] I18N_PROGMEM = "主界面";
-const char kS_213_1[] I18N_PROGMEM = "Launcher";
-const char kS_214_0[] I18N_PROGMEM = "继续阅读";
-const char kS_214_1[] I18N_PROGMEM = "Resume Read";
-const char kS_215_0[] I18N_PROGMEM = "进度卡";
-const char kS_215_1[] I18N_PROGMEM = "Progress Card";
-const char kS_216_0[] I18N_PROGMEM = "定格当前页";
-const char kS_216_1[] I18N_PROGMEM = "Freeze Page";
-const char kS_217_0[] I18N_PROGMEM = "电子纸条";
-const char kS_217_1[] I18N_PROGMEM = "Memo Slip";
-const char kS_218_0[] I18N_PROGMEM = "自定义壁纸";
-const char kS_218_1[] I18N_PROGMEM = "Wallpaper";
-const char kS_219_0[] I18N_PROGMEM = "收纳清屏";
-const char kS_219_1[] I18N_PROGMEM = "Storage Clear";
-const char kS_220_0[] I18N_PROGMEM = "刷白屏幕并休眠，进度将保存";
-const char kS_220_1[] I18N_PROGMEM = "Clear panel white and enter deep sleep";
-const char kS_221_0[] I18N_PROGMEM = "清屏休眠";
-const char kS_221_1[] I18N_PROGMEM = "Clear";
-const char kS_222_0[] I18N_PROGMEM = "恢复默认设置";
-const char kS_222_1[] I18N_PROGMEM = "Reset Defaults";
-const char kS_223_0[] I18N_PROGMEM = "恢复默认设置？保留语言、Wi-Fi 与进度";
-const char kS_223_1[] I18N_PROGMEM = "Reset settings? Keeps language, Wi-Fi, progress";
-const char kS_224_0[] I18N_PROGMEM = "重置";
-const char kS_224_1[] I18N_PROGMEM = "Reset";
-const char kS_225_0[] I18N_PROGMEM = "默认设置已保存并生效";
-const char kS_225_1[] I18N_PROGMEM = "Default settings saved and applied";
-const char kS_226_0[] I18N_PROGMEM = "MicroSD";
-const char kS_226_1[] I18N_PROGMEM = "MicroSD";
-const char kS_227_0[] I18N_PROGMEM = "SD 频率上限";
-const char kS_227_1[] I18N_PROGMEM = "SD max speed";
-const char kS_228_0[] I18N_PROGMEM = "4 MHz";
-const char kS_228_1[] I18N_PROGMEM = "4 MHz";
-const char kS_229_0[] I18N_PROGMEM = "1 MHz";
-const char kS_229_1[] I18N_PROGMEM = "1 MHz";
-const char kS_230_0[] I18N_PROGMEM = "400 kHz";
-const char kS_230_1[] I18N_PROGMEM = "400 kHz";
-const char kS_231_0[] I18N_PROGMEM = "文件管理器";
-const char kS_231_1[] I18N_PROGMEM = "File manager";
-const char kS_232_0[] I18N_PROGMEM = "已保存 Wi-Fi";
-const char kS_232_1[] I18N_PROGMEM = "Saved Wi-Fi";
-const char kS_233_0[] I18N_PROGMEM = "未选择";
-const char kS_233_1[] I18N_PROGMEM = "None selected";
-const char kS_234_0[] I18N_PROGMEM = "已切换 Wi-Fi";
-const char kS_234_1[] I18N_PROGMEM = "Wi-Fi selected";
-const char kS_235_0[] I18N_PROGMEM = "请在传书网页中设置 Wi-Fi";
-const char kS_235_1[] I18N_PROGMEM = "Add Wi-Fi in the Web Console";
-const char kS_236_0[] I18N_PROGMEM = "下一页 >";
-const char kS_236_1[] I18N_PROGMEM = "Next page >";
-const char kS_237_0[] I18N_PROGMEM = "< 上一页";
-const char kS_237_1[] I18N_PROGMEM = "< Previous page";
-const char kS_238_0[] I18N_PROGMEM = "切换 Wi-Fi 失败";
-const char kS_238_1[] I18N_PROGMEM = "Failed to select Wi-Fi";
-const char kS_239_0[] I18N_PROGMEM = "目录模式";
-const char kS_239_1[] I18N_PROGMEM = "Directory";
-const char kS_240_0[] I18N_PROGMEM = "简易模式";
-const char kS_240_1[] I18N_PROGMEM = "Simple";
-const char kS_241_0[] I18N_PROGMEM = "显示系统文件";
-const char kS_241_1[] I18N_PROGMEM = "System files";
-const char kS_242_0[] I18N_PROGMEM = "缓存清理失败：存储异常";
-const char kS_242_1[] I18N_PROGMEM = "Cache clear failed";
-const char kS_243_0[] I18N_PROGMEM = "已触发全屏刷新";
-const char kS_243_1[] I18N_PROGMEM = "Full refresh triggered";
-const char kS_244_0[] I18N_PROGMEM = "缓存清理完成";
-const char kS_244_1[] I18N_PROGMEM = "Cache cleanup done";
-const char kS_245_0[] I18N_PROGMEM = "InkSlip  待机";
-const char kS_245_1[] I18N_PROGMEM = "InkSlip  Standby";
-const char kS_246_0[] I18N_PROGMEM = "按左键（重置键）唤醒设备";
-const char kS_246_1[] I18N_PROGMEM = "Press Left (Reset) to wake";
-const char kS_247_0[] I18N_PROGMEM = "暂无最近阅读记录";
-const char kS_247_1[] I18N_PROGMEM = "No recent reading record";
-const char kS_248_0[] I18N_PROGMEM = "电量过低，已休眠";
-const char kS_248_1[] I18N_PROGMEM = "Low Battery Standby";
-const char kS_249_0[] I18N_PROGMEM = "电池低于 3.3V，请及时充电";
-const char kS_249_1[] I18N_PROGMEM = "Battery below 3.3V. Charge now.";
-const char kS_250_0[] I18N_PROGMEM = "电子纸条";
-const char kS_250_1[] I18N_PROGMEM = "Memo Slip";
-const char kS_251_0[] I18N_PROGMEM = "硬件信息";
-const char kS_251_1[] I18N_PROGMEM = "Hardware Info";
-const char kS_252_0[] I18N_PROGMEM = "软件信息";
-const char kS_252_1[] I18N_PROGMEM = "Software Info";
-const char kS_253_0[] I18N_PROGMEM = "开发板";
-const char kS_253_1[] I18N_PROGMEM = "Board";
-const char kS_254_0[] I18N_PROGMEM = "处理器";
-const char kS_254_1[] I18N_PROGMEM = "MCU";
-const char kS_255_0[] I18N_PROGMEM = "主频";
-const char kS_255_1[] I18N_PROGMEM = "CPU Freq";
-const char kS_256_0[] I18N_PROGMEM = "Flash 容量";
-const char kS_256_1[] I18N_PROGMEM = "Flash Size";
-const char kS_257_0[] I18N_PROGMEM = "Flash 频率";
-const char kS_257_1[] I18N_PROGMEM = "Flash Speed";
-const char kS_258_0[] I18N_PROGMEM = "屏幕分辨率";
-const char kS_258_1[] I18N_PROGMEM = "Resolution";
-const char kS_259_0[] I18N_PROGMEM = "面板物理尺寸";
-const char kS_259_1[] I18N_PROGMEM = "Panel Size";
-const char kS_260_0[] I18N_PROGMEM = "屏幕控制器";
-const char kS_260_1[] I18N_PROGMEM = "Controller";
-const char kS_261_0[] I18N_PROGMEM = "时钟芯片";
-const char kS_261_1[] I18N_PROGMEM = "RTC Chip";
-const char kS_262_0[] I18N_PROGMEM = "MicroSD";
-const char kS_262_1[] I18N_PROGMEM = "MicroSD";
-const char kS_263_0[] I18N_PROGMEM = "SD 分区数";
-const char kS_263_1[] I18N_PROGMEM = "SD Partitions";
-const char kS_264_0[] I18N_PROGMEM = "内部存储";
-const char kS_264_1[] I18N_PROGMEM = "Internal FS";
-const char kS_265_0[] I18N_PROGMEM = "内部可用";
-const char kS_265_1[] I18N_PROGMEM = "Internal Free";
-const char kS_266_0[] I18N_PROGMEM = "SD 总容量";
-const char kS_266_1[] I18N_PROGMEM = "SD Total";
-const char kS_267_0[] I18N_PROGMEM = "SD 可用";
-const char kS_267_1[] I18N_PROGMEM = "SD Free";
-const char kS_268_0[] I18N_PROGMEM = "MicroSD 卡槽";
-const char kS_268_1[] I18N_PROGMEM = "SD Slot";
-const char kS_269_0[] I18N_PROGMEM = "外置 RTC";
-const char kS_269_1[] I18N_PROGMEM = "RTC";
-const char kS_270_0[] I18N_PROGMEM = "温湿度传感器";
-const char kS_270_1[] I18N_PROGMEM = "Temp/Humi";
-const char kS_271_0[] I18N_PROGMEM = "电量检测";
-const char kS_271_1[] I18N_PROGMEM = "Battery ADC";
-const char kS_272_0[] I18N_PROGMEM = "已配备";
-const char kS_272_1[] I18N_PROGMEM = "Present";
-const char kS_273_0[] I18N_PROGMEM = "未配备";
-const char kS_273_1[] I18N_PROGMEM = "Absent";
-const char kS_274_0[] I18N_PROGMEM = "已挂载";
-const char kS_274_1[] I18N_PROGMEM = "Mounted";
-const char kS_275_0[] I18N_PROGMEM = "未挂载";
-const char kS_275_1[] I18N_PROGMEM = "Absent";
-const char kS_276_0[] I18N_PROGMEM = "固件版本";
-const char kS_276_1[] I18N_PROGMEM = "Firmware";
-const char kS_277_0[] I18N_PROGMEM = "构建时间";
-const char kS_277_1[] I18N_PROGMEM = "Built";
-const char kS_278_0[] I18N_PROGMEM = "API 版本";
-const char kS_278_1[] I18N_PROGMEM = "API Version";
-const char kS_279_0[] I18N_PROGMEM = "配置版本";
-const char kS_279_1[] I18N_PROGMEM = "Config Schema";
-const char kS_280_0[] I18N_PROGMEM = "复位原因";
-const char kS_280_1[] I18N_PROGMEM = "Reset Reason";
-const char kS_281_0[] I18N_PROGMEM = "运行时长";
-const char kS_281_1[] I18N_PROGMEM = "Uptime";
-const char kS_282_0[] I18N_PROGMEM = "剩余堆内存";
-const char kS_282_1[] I18N_PROGMEM = "Free Heap";
-const char kS_283_0[] I18N_PROGMEM = "最大可用块";
-const char kS_283_1[] I18N_PROGMEM = "Largest Block";
-const char kS_284_0[] I18N_PROGMEM = "最低剩余堆";
-const char kS_284_1[] I18N_PROGMEM = "Min Free Heap";
-const char kS_285_0[] I18N_PROGMEM = "栈余量";
-const char kS_285_1[] I18N_PROGMEM = "Stack Free";
-const char kS_286_0[] I18N_PROGMEM = "局部刷新次数";
-const char kS_286_1[] I18N_PROGMEM = "Partial Refreshes";
-const char kS_287_0[] I18N_PROGMEM = "全屏刷新次数";
-const char kS_287_1[] I18N_PROGMEM = "Full Refreshes";
-const char kS_288_0[] I18N_PROGMEM = "命令队列溢出";
-const char kS_288_1[] I18N_PROGMEM = "Command Overflows";
-const char kS_289_0[] I18N_PROGMEM = "阅读字库";
-const char kS_289_1[] I18N_PROGMEM = "Read Font";
-const char kS_290_0[] I18N_PROGMEM = "界面字库";
-const char kS_290_1[] I18N_PROGMEM = "UI Font";
-const char kS_291_0[] I18N_PROGMEM = "默认字库";
-const char kS_291_1[] I18N_PROGMEM = "Default Font";
-const char kS_292_0[] I18N_PROGMEM = "外置字库";
-const char kS_292_1[] I18N_PROGMEM = "External Font";
-const char kS_293_0[] I18N_PROGMEM = "界面语言";
-const char kS_293_1[] I18N_PROGMEM = "Language";
-const char kS_294_0[] I18N_PROGMEM = "上电复位";
-const char kS_294_1[] I18N_PROGMEM = "Power on";
-const char kS_295_0[] I18N_PROGMEM = "深睡唤醒";
-const char kS_295_1[] I18N_PROGMEM = "Deep sleep wake";
-const char kS_296_0[] I18N_PROGMEM = "软件复位";
-const char kS_296_1[] I18N_PROGMEM = "Software reset";
-const char kS_297_0[] I18N_PROGMEM = "看门狗复位";
-const char kS_297_1[] I18N_PROGMEM = "Watchdog";
-const char kS_298_0[] I18N_PROGMEM = "异常复位";
-const char kS_298_1[] I18N_PROGMEM = "Exception";
-const char kS_299_0[] I18N_PROGMEM = "外部复位";
-const char kS_299_1[] I18N_PROGMEM = "External reset";
-const char kS_300_0[] I18N_PROGMEM = "未知";
-const char kS_300_1[] I18N_PROGMEM = "Unknown";
-const char kS_301_0[] I18N_PROGMEM = "%u MB";
-const char kS_301_1[] I18N_PROGMEM = "%u MB";
-const char kS_302_0[] I18N_PROGMEM = "%u MHz";
-const char kS_302_1[] I18N_PROGMEM = "%u MHz";
-const char kS_303_0[] I18N_PROGMEM = "%.1f / %.1f MB";
-const char kS_303_1[] I18N_PROGMEM = "%.1f / %.1f MB";
-const char kS_304_0[] I18N_PROGMEM = "%u 时 %02u 分";
-const char kS_304_1[] I18N_PROGMEM = "%uh %02um";
-const char kS_305_0[] I18N_PROGMEM = "%u 分 %02u 秒";
-const char kS_305_1[] I18N_PROGMEM = "%um %02us";
-const char kS_306_0[] I18N_PROGMEM = "刷屏失败次数";
-const char kS_306_1[] I18N_PROGMEM = "Panel Failures";
-const char kS_307_0[] I18N_PROGMEM = "保存失败：写入存储异常";
-const char kS_307_1[] I18N_PROGMEM = "Save failed: storage write error";
-const char kS_308_0[] I18N_PROGMEM = "删除失败：书籍正在阅读";
-const char kS_308_1[] I18N_PROGMEM = "Cannot delete: book is open";
-const char kS_309_0[] I18N_PROGMEM = "读取失败：存储不可用";
-const char kS_309_1[] I18N_PROGMEM = "Read failed: storage unavailable";
-const char kS_310_0[] I18N_PROGMEM = "按返回键或主页键恢复";
-const char kS_310_1[] I18N_PROGMEM = "Press Back or Home to recover";
-const char kS_311_0[] I18N_PROGMEM = "界面层级已满，请先返回";
-const char kS_311_1[] I18N_PROGMEM = "Screen stack full. Go back first";
-const char kS_312_0[] I18N_PROGMEM = "休眠取消：进度未保存";
-const char kS_312_1[] I18N_PROGMEM = "Sleep aborted: progress not saved";
-const char kS_313_0[] I18N_PROGMEM = "进入待机失败，请重试";
-const char kS_313_1[] I18N_PROGMEM = "Failed to enter standby. Retry";
-const char kS_314_0[] I18N_PROGMEM = "RSS 阅读";
-const char kS_314_1[] I18N_PROGMEM = "RSS reader";
-const char kS_315_0[] I18N_PROGMEM = "暂无 RSS 订阅";
-const char kS_315_1[] I18N_PROGMEM = "No RSS feeds";
-const char kS_316_0[] I18N_PROGMEM = "请在传书网页中设置 RSS";
-const char kS_316_1[] I18N_PROGMEM = "Set up RSS in the Web Console";
-const char kS_317_0[] I18N_PROGMEM = "更新订阅";
-const char kS_317_1[] I18N_PROGMEM = "Update feed";
-const char kS_318_0[] I18N_PROGMEM = "等待中继响应";
-const char kS_318_1[] I18N_PROGMEM = "Waiting for relay";
-const char kS_319_0[] I18N_PROGMEM = "正在下载 %u KB";
-const char kS_319_1[] I18N_PROGMEM = "Downloading %u KB";
-const char kS_320_0[] I18N_PROGMEM = "检查文章";
-const char kS_320_1[] I18N_PROGMEM = "Checking articles";
-const char kS_321_0[] I18N_PROGMEM = "RSS 更新失败";
-const char kS_321_1[] I18N_PROGMEM = "RSS update failed";
-const char kS_322_0[] I18N_PROGMEM = "已到可回翻的第一页";
-const char kS_322_1[] I18N_PROGMEM = "Start of page history";
-const char* const kStrings[kStrCount][kLangCount] I18N_PROGMEM = {
-    {kS_0_0, kS_0_1},
-    {kS_1_0, kS_1_1},
-    {kS_2_0, kS_2_1},
-    {kS_3_0, kS_3_1},
-    {kS_4_0, kS_4_1},
-    {kS_5_0, kS_5_1},
-    {kS_6_0, kS_6_1},
-    {kS_7_0, kS_7_1},
-    {kS_8_0, kS_8_1},
-    {kS_9_0, kS_9_1},
-    {kS_10_0, kS_10_1},
-    {kS_11_0, kS_11_1},
-    {kS_12_0, kS_12_1},
-    {kS_13_0, kS_13_1},
-    {kS_14_0, kS_14_1},
-    {kS_15_0, kS_15_1},
-    {kS_16_0, kS_16_1},
-    {kS_17_0, kS_17_1},
-    {kS_18_0, kS_18_1},
-    {kS_19_0, kS_19_1},
-    {kS_20_0, kS_20_1},
-    {kS_21_0, kS_21_1},
-    {kS_22_0, kS_22_1},
-    {kS_23_0, kS_23_1},
-    {kS_24_0, kS_24_1},
-    {kS_25_0, kS_25_1},
-    {kS_26_0, kS_26_1},
-    {kS_27_0, kS_27_1},
-    {kS_28_0, kS_28_1},
-    {kS_29_0, kS_29_1},
-    {kS_30_0, kS_30_1},
-    {kS_31_0, kS_31_1},
-    {kS_32_0, kS_32_1},
-    {kS_33_0, kS_33_1},
-    {kS_34_0, kS_34_1},
-    {kS_35_0, kS_35_1},
-    {kS_36_0, kS_36_1},
-    {kS_37_0, kS_37_1},
-    {kS_38_0, kS_38_1},
-    {kS_39_0, kS_39_1},
-    {kS_40_0, kS_40_1},
-    {kS_41_0, kS_41_1},
-    {kS_42_0, kS_42_1},
-    {kS_43_0, kS_43_1},
-    {kS_44_0, kS_44_1},
-    {kS_45_0, kS_45_1},
-    {kS_46_0, kS_46_1},
-    {kS_47_0, kS_47_1},
-    {kS_48_0, kS_48_1},
-    {kS_49_0, kS_49_1},
-    {kS_50_0, kS_50_1},
-    {kS_51_0, kS_51_1},
-    {kS_52_0, kS_52_1},
-    {kS_53_0, kS_53_1},
-    {kS_54_0, kS_54_1},
-    {kS_55_0, kS_55_1},
-    {kS_56_0, kS_56_1},
-    {kS_57_0, kS_57_1},
-    {kS_58_0, kS_58_1},
-    {kS_59_0, kS_59_1},
-    {kS_60_0, kS_60_1},
-    {kS_61_0, kS_61_1},
-    {kS_62_0, kS_62_1},
-    {kS_63_0, kS_63_1},
-    {kS_64_0, kS_64_1},
-    {kS_65_0, kS_65_1},
-    {kS_66_0, kS_66_1},
-    {kS_67_0, kS_67_1},
-    {kS_68_0, kS_68_1},
-    {kS_69_0, kS_69_1},
-    {kS_70_0, kS_70_1},
-    {kS_71_0, kS_71_1},
-    {kS_72_0, kS_72_1},
-    {kS_73_0, kS_73_1},
-    {kS_74_0, kS_74_1},
-    {kS_75_0, kS_75_1},
-    {kS_76_0, kS_76_1},
-    {kS_77_0, kS_77_1},
-    {kS_78_0, kS_78_1},
-    {kS_79_0, kS_79_1},
-    {kS_80_0, kS_80_1},
-    {kS_81_0, kS_81_1},
-    {kS_82_0, kS_82_1},
-    {kS_83_0, kS_83_1},
-    {kS_84_0, kS_84_1},
-    {kS_85_0, kS_85_1},
-    {kS_86_0, kS_86_1},
-    {kS_87_0, kS_87_1},
-    {kS_88_0, kS_88_1},
-    {kS_89_0, kS_89_1},
-    {kS_90_0, kS_90_1},
-    {kS_91_0, kS_91_1},
-    {kS_92_0, kS_92_1},
-    {kS_93_0, kS_93_1},
-    {kS_94_0, kS_94_1},
-    {kS_95_0, kS_95_1},
-    {kS_96_0, kS_96_1},
-    {kS_97_0, kS_97_1},
-    {kS_98_0, kS_98_1},
-    {kS_99_0, kS_99_1},
-    {kS_100_0, kS_100_1},
-    {kS_101_0, kS_101_1},
-    {kS_102_0, kS_102_1},
-    {kS_103_0, kS_103_1},
-    {kS_104_0, kS_104_1},
-    {kS_105_0, kS_105_1},
-    {kS_106_0, kS_106_1},
-    {kS_107_0, kS_107_1},
-    {kS_108_0, kS_108_1},
-    {kS_109_0, kS_109_1},
-    {kS_110_0, kS_110_1},
-    {kS_111_0, kS_111_1},
-    {kS_112_0, kS_112_1},
-    {kS_113_0, kS_113_1},
-    {kS_114_0, kS_114_1},
-    {kS_115_0, kS_115_1},
-    {kS_116_0, kS_116_1},
-    {kS_117_0, kS_117_1},
-    {kS_118_0, kS_118_1},
-    {kS_119_0, kS_119_1},
-    {kS_120_0, kS_120_1},
-    {kS_121_0, kS_121_1},
-    {kS_122_0, kS_122_1},
-    {kS_123_0, kS_123_1},
-    {kS_124_0, kS_124_1},
-    {kS_125_0, kS_125_1},
-    {kS_126_0, kS_126_1},
-    {kS_127_0, kS_127_1},
-    {kS_128_0, kS_128_1},
-    {kS_129_0, kS_129_1},
-    {kS_130_0, kS_130_1},
-    {kS_131_0, kS_131_1},
-    {kS_132_0, kS_132_1},
-    {kS_133_0, kS_133_1},
-    {kS_134_0, kS_134_1},
-    {kS_135_0, kS_135_1},
-    {kS_136_0, kS_136_1},
-    {kS_137_0, kS_137_1},
-    {kS_138_0, kS_138_1},
-    {kS_139_0, kS_139_1},
-    {kS_140_0, kS_140_1},
-    {kS_141_0, kS_141_1},
-    {kS_142_0, kS_142_1},
-    {kS_143_0, kS_143_1},
-    {kS_144_0, kS_144_1},
-    {kS_145_0, kS_145_1},
-    {kS_146_0, kS_146_1},
-    {kS_147_0, kS_147_1},
-    {kS_148_0, kS_148_1},
-    {kS_149_0, kS_149_1},
-    {kS_150_0, kS_150_1},
-    {kS_151_0, kS_151_1},
-    {kS_152_0, kS_152_1},
-    {kS_153_0, kS_153_1},
-    {kS_154_0, kS_154_1},
-    {kS_155_0, kS_155_1},
-    {kS_156_0, kS_156_1},
-    {kS_157_0, kS_157_1},
-    {kS_158_0, kS_158_1},
-    {kS_159_0, kS_159_1},
-    {kS_160_0, kS_160_1},
-    {kS_161_0, kS_161_1},
-    {kS_162_0, kS_162_1},
-    {kS_163_0, kS_163_1},
-    {kS_164_0, kS_164_1},
-    {kS_165_0, kS_165_1},
-    {kS_166_0, kS_166_1},
-    {kS_167_0, kS_167_1},
-    {kS_168_0, kS_168_1},
-    {kS_169_0, kS_169_1},
-    {kS_170_0, kS_170_1},
-    {kS_171_0, kS_171_1},
-    {kS_172_0, kS_172_1},
-    {kS_173_0, kS_173_1},
-    {kS_174_0, kS_174_1},
-    {kS_175_0, kS_175_1},
-    {kS_176_0, kS_176_1},
-    {kS_177_0, kS_177_1},
-    {kS_178_0, kS_178_1},
-    {kS_179_0, kS_179_1},
-    {kS_180_0, kS_180_1},
-    {kS_181_0, kS_181_1},
-    {kS_182_0, kS_182_1},
-    {kS_183_0, kS_183_1},
-    {kS_184_0, kS_184_1},
-    {kS_185_0, kS_185_1},
-    {kS_186_0, kS_186_1},
-    {kS_187_0, kS_187_1},
-    {kS_188_0, kS_188_1},
-    {kS_189_0, kS_189_1},
-    {kS_190_0, kS_190_1},
-    {kS_191_0, kS_191_1},
-    {kS_192_0, kS_192_1},
-    {kS_193_0, kS_193_1},
-    {kS_194_0, kS_194_1},
-    {kS_195_0, kS_195_1},
-    {kS_196_0, kS_196_1},
-    {kS_197_0, kS_197_1},
-    {kS_198_0, kS_198_1},
-    {kS_199_0, kS_199_1},
-    {kS_200_0, kS_200_1},
-    {kS_201_0, kS_201_1},
-    {kS_202_0, kS_202_1},
-    {kS_203_0, kS_203_1},
-    {kS_204_0, kS_204_1},
-    {kS_205_0, kS_205_1},
-    {kS_206_0, kS_206_1},
-    {kS_207_0, kS_207_1},
-    {kS_208_0, kS_208_1},
-    {kS_209_0, kS_209_1},
-    {kS_210_0, kS_210_1},
-    {kS_211_0, kS_211_1},
-    {kS_212_0, kS_212_1},
-    {kS_213_0, kS_213_1},
-    {kS_214_0, kS_214_1},
-    {kS_215_0, kS_215_1},
-    {kS_216_0, kS_216_1},
-    {kS_217_0, kS_217_1},
-    {kS_218_0, kS_218_1},
-    {kS_219_0, kS_219_1},
-    {kS_220_0, kS_220_1},
-    {kS_221_0, kS_221_1},
-    {kS_222_0, kS_222_1},
-    {kS_223_0, kS_223_1},
-    {kS_224_0, kS_224_1},
-    {kS_225_0, kS_225_1},
-    {kS_226_0, kS_226_1},
-    {kS_227_0, kS_227_1},
-    {kS_228_0, kS_228_1},
-    {kS_229_0, kS_229_1},
-    {kS_230_0, kS_230_1},
-    {kS_231_0, kS_231_1},
-    {kS_232_0, kS_232_1},
-    {kS_233_0, kS_233_1},
-    {kS_234_0, kS_234_1},
-    {kS_235_0, kS_235_1},
-    {kS_236_0, kS_236_1},
-    {kS_237_0, kS_237_1},
-    {kS_238_0, kS_238_1},
-    {kS_239_0, kS_239_1},
-    {kS_240_0, kS_240_1},
-    {kS_241_0, kS_241_1},
-    {kS_242_0, kS_242_1},
-    {kS_243_0, kS_243_1},
-    {kS_244_0, kS_244_1},
-    {kS_245_0, kS_245_1},
-    {kS_246_0, kS_246_1},
-    {kS_247_0, kS_247_1},
-    {kS_248_0, kS_248_1},
-    {kS_249_0, kS_249_1},
-    {kS_250_0, kS_250_1},
-    {kS_251_0, kS_251_1},
-    {kS_252_0, kS_252_1},
-    {kS_253_0, kS_253_1},
-    {kS_254_0, kS_254_1},
-    {kS_255_0, kS_255_1},
-    {kS_256_0, kS_256_1},
-    {kS_257_0, kS_257_1},
-    {kS_258_0, kS_258_1},
-    {kS_259_0, kS_259_1},
-    {kS_260_0, kS_260_1},
-    {kS_261_0, kS_261_1},
-    {kS_262_0, kS_262_1},
-    {kS_263_0, kS_263_1},
-    {kS_264_0, kS_264_1},
-    {kS_265_0, kS_265_1},
-    {kS_266_0, kS_266_1},
-    {kS_267_0, kS_267_1},
-    {kS_268_0, kS_268_1},
-    {kS_269_0, kS_269_1},
-    {kS_270_0, kS_270_1},
-    {kS_271_0, kS_271_1},
-    {kS_272_0, kS_272_1},
-    {kS_273_0, kS_273_1},
-    {kS_274_0, kS_274_1},
-    {kS_275_0, kS_275_1},
-    {kS_276_0, kS_276_1},
-    {kS_277_0, kS_277_1},
-    {kS_278_0, kS_278_1},
-    {kS_279_0, kS_279_1},
-    {kS_280_0, kS_280_1},
-    {kS_281_0, kS_281_1},
-    {kS_282_0, kS_282_1},
-    {kS_283_0, kS_283_1},
-    {kS_284_0, kS_284_1},
-    {kS_285_0, kS_285_1},
-    {kS_286_0, kS_286_1},
-    {kS_287_0, kS_287_1},
-    {kS_288_0, kS_288_1},
-    {kS_289_0, kS_289_1},
-    {kS_290_0, kS_290_1},
-    {kS_291_0, kS_291_1},
-    {kS_292_0, kS_292_1},
-    {kS_293_0, kS_293_1},
-    {kS_294_0, kS_294_1},
-    {kS_295_0, kS_295_1},
-    {kS_296_0, kS_296_1},
-    {kS_297_0, kS_297_1},
-    {kS_298_0, kS_298_1},
-    {kS_299_0, kS_299_1},
-    {kS_300_0, kS_300_1},
-    {kS_301_0, kS_301_1},
-    {kS_302_0, kS_302_1},
-    {kS_303_0, kS_303_1},
-    {kS_304_0, kS_304_1},
-    {kS_305_0, kS_305_1},
-    {kS_306_0, kS_306_1},
-    {kS_307_0, kS_307_1},
-    {kS_308_0, kS_308_1},
-    {kS_309_0, kS_309_1},
-    {kS_310_0, kS_310_1},
-    {kS_311_0, kS_311_1},
-    {kS_312_0, kS_312_1},
-    {kS_313_0, kS_313_1},
-    {kS_314_0, kS_314_1},
-    {kS_315_0, kS_315_1},
-    {kS_316_0, kS_316_1},
-    {kS_317_0, kS_317_1},
-    {kS_318_0, kS_318_1},
-    {kS_319_0, kS_319_1},
-    {kS_320_0, kS_320_1},
-    {kS_321_0, kS_321_1},
-    {kS_322_0, kS_322_1},
-};
-
-const char kWd_0_0[] I18N_PROGMEM = "周日";
-const char kWd_0_1[] I18N_PROGMEM = "Sun";
-const char kWd_1_0[] I18N_PROGMEM = "周一";
-const char kWd_1_1[] I18N_PROGMEM = "Mon";
-const char kWd_2_0[] I18N_PROGMEM = "周二";
-const char kWd_2_1[] I18N_PROGMEM = "Tue";
-const char kWd_3_0[] I18N_PROGMEM = "周三";
-const char kWd_3_1[] I18N_PROGMEM = "Wed";
-const char kWd_4_0[] I18N_PROGMEM = "周四";
-const char kWd_4_1[] I18N_PROGMEM = "Thu";
-const char kWd_5_0[] I18N_PROGMEM = "周五";
-const char kWd_5_1[] I18N_PROGMEM = "Fri";
-const char kWd_6_0[] I18N_PROGMEM = "周六";
-const char kWd_6_1[] I18N_PROGMEM = "Sat";
-const char* const kWeekdays[7][kLangCount] I18N_PROGMEM = {
-    {kWd_0_0, kWd_0_1},
-    {kWd_1_0, kWd_1_1},
-    {kWd_2_0, kWd_2_1},
-    {kWd_3_0, kWd_3_1},
-    {kWd_4_0, kWd_4_1},
-    {kWd_5_0, kWd_5_1},
-    {kWd_6_0, kWd_6_1},
-};
-
-const char kWc_0_0[] I18N_PROGMEM = "晴";
-const char kWc_0_1[] I18N_PROGMEM = "Clear";
-const char kWc_1_0[] I18N_PROGMEM = "多云";
-const char kWc_1_1[] I18N_PROGMEM = "Cloudy";
-const char kWc_2_0[] I18N_PROGMEM = "阴";
-const char kWc_2_1[] I18N_PROGMEM = "Overcast";
-const char kWc_3_0[] I18N_PROGMEM = "雾";
-const char kWc_3_1[] I18N_PROGMEM = "Fog";
-const char kWc_4_0[] I18N_PROGMEM = "毛毛雨";
-const char kWc_4_1[] I18N_PROGMEM = "Drizzle";
-const char kWc_5_0[] I18N_PROGMEM = "小雨";
-const char kWc_5_1[] I18N_PROGMEM = "Rain";
-const char kWc_6_0[] I18N_PROGMEM = "大雨";
-const char kWc_6_1[] I18N_PROGMEM = "Heavy Rain";
-const char kWc_7_0[] I18N_PROGMEM = "雪";
-const char kWc_7_1[] I18N_PROGMEM = "Snow";
-const char kWc_8_0[] I18N_PROGMEM = "阵雨";
-const char kWc_8_1[] I18N_PROGMEM = "Showers";
-const char kWc_9_0[] I18N_PROGMEM = "阵雪";
-const char kWc_9_1[] I18N_PROGMEM = "Snow Shwr";
-const char kWc_10_0[] I18N_PROGMEM = "雷阵雨";
-const char kWc_10_1[] I18N_PROGMEM = "Storm";
-const char kWc_11_0[] I18N_PROGMEM = "大风";
-const char kWc_11_1[] I18N_PROGMEM = "Windy";
-const char* const kWeatherConds[kWeatherCondCount][kLangCount] I18N_PROGMEM = {
-    {kWc_0_0, kWc_0_1},
-    {kWc_1_0, kWc_1_1},
-    {kWc_2_0, kWc_2_1},
-    {kWc_3_0, kWc_3_1},
-    {kWc_4_0, kWc_4_1},
-    {kWc_5_0, kWc_5_1},
-    {kWc_6_0, kWc_6_1},
-    {kWc_7_0, kWc_7_1},
-    {kWc_8_0, kWc_8_1},
-    {kWc_9_0, kWc_9_1},
-    {kWc_10_0, kWc_10_1},
-    {kWc_11_0, kWc_11_1},
-};
-
-const char kWday_0_0[] I18N_PROGMEM = "今天";
-const char kWday_0_1[] I18N_PROGMEM = "Today";
-const char kWday_1_0[] I18N_PROGMEM = "明天";
-const char kWday_1_1[] I18N_PROGMEM = "Tmrw";
-const char kWday_2_0[] I18N_PROGMEM = "后天";
-const char kWday_2_1[] I18N_PROGMEM = "Day 3";
-const char* const kWeatherDays[kWeatherDayCount][kLangCount] I18N_PROGMEM = {
-    {kWday_0_0, kWday_0_1},
-    {kWday_1_0, kWday_1_1},
-    {kWday_2_0, kWday_2_1},
-};
-
-const char kDurM_0[] I18N_PROGMEM = "%u 分";
-const char kDurM_1[] I18N_PROGMEM = "%u m";
-const char* const kDurMinFmts[kLangCount] I18N_PROGMEM = {kDurM_0, kDurM_1};
-
-const char kDurHm_0[] I18N_PROGMEM = "%u 时 %02u 分";
-const char kDurHm_1[] I18N_PROGMEM = "%u h %02u m";
-const char* const kDurHourMinFmts[kLangCount] I18N_PROGMEM = {kDurHm_0, kDurHm_1};
-
-const char kLunLeap_0[] I18N_PROGMEM = "闰";
-const char kLunLeap_1[] I18N_PROGMEM = "*";
-const char* const kLunarLeapPrefixes[kLangCount] I18N_PROGMEM = {kLunLeap_0, kLunLeap_1};
-
-const char kLf_0_0[] I18N_PROGMEM = "除夕";
-const char kLf_0_1[] I18N_PROGMEM = "Lunar Eve";
-const char kLf_1_0[] I18N_PROGMEM = "春节";
-const char kLf_1_1[] I18N_PROGMEM = "Lunar New Year";
-const char kLf_2_0[] I18N_PROGMEM = "元宵节";
-const char kLf_2_1[] I18N_PROGMEM = "Lantern Fest";
-const char kLf_3_0[] I18N_PROGMEM = "端午节";
-const char kLf_3_1[] I18N_PROGMEM = "Dragon Boat";
-const char kLf_4_0[] I18N_PROGMEM = "七夕";
-const char kLf_4_1[] I18N_PROGMEM = "Qixi";
-const char kLf_5_0[] I18N_PROGMEM = "中秋节";
-const char kLf_5_1[] I18N_PROGMEM = "Mid-Autumn";
-const char kLf_6_0[] I18N_PROGMEM = "重阳节";
-const char kLf_6_1[] I18N_PROGMEM = "Double Ninth";
-const char* const kLunarFestivals[kLunarFestCount][kLangCount] I18N_PROGMEM = {
-    {kLf_0_0, kLf_0_1},
-    {kLf_1_0, kLf_1_1},
-    {kLf_2_0, kLf_2_1},
-    {kLf_3_0, kLf_3_1},
-    {kLf_4_0, kLf_4_1},
-    {kLf_5_0, kLf_5_1},
-    {kLf_6_0, kLf_6_1},
-};
-
-const char kLm_0_0[] I18N_PROGMEM = "正月";
-const char kLm_0_1[] I18N_PROGMEM = "M01";
-const char kLm_1_0[] I18N_PROGMEM = "二月";
-const char kLm_1_1[] I18N_PROGMEM = "M02";
-const char kLm_2_0[] I18N_PROGMEM = "三月";
-const char kLm_2_1[] I18N_PROGMEM = "M03";
-const char kLm_3_0[] I18N_PROGMEM = "四月";
-const char kLm_3_1[] I18N_PROGMEM = "M04";
-const char kLm_4_0[] I18N_PROGMEM = "五月";
-const char kLm_4_1[] I18N_PROGMEM = "M05";
-const char kLm_5_0[] I18N_PROGMEM = "六月";
-const char kLm_5_1[] I18N_PROGMEM = "M06";
-const char kLm_6_0[] I18N_PROGMEM = "七月";
-const char kLm_6_1[] I18N_PROGMEM = "M07";
-const char kLm_7_0[] I18N_PROGMEM = "八月";
-const char kLm_7_1[] I18N_PROGMEM = "M08";
-const char kLm_8_0[] I18N_PROGMEM = "九月";
-const char kLm_8_1[] I18N_PROGMEM = "M09";
-const char kLm_9_0[] I18N_PROGMEM = "十月";
-const char kLm_9_1[] I18N_PROGMEM = "M10";
-const char kLm_10_0[] I18N_PROGMEM = "冬月";
-const char kLm_10_1[] I18N_PROGMEM = "M11";
-const char kLm_11_0[] I18N_PROGMEM = "腊月";
-const char kLm_11_1[] I18N_PROGMEM = "M12";
-const char* const kLunarMonths[12][kLangCount] I18N_PROGMEM = {
-    {kLm_0_0, kLm_0_1},
-    {kLm_1_0, kLm_1_1},
-    {kLm_2_0, kLm_2_1},
-    {kLm_3_0, kLm_3_1},
-    {kLm_4_0, kLm_4_1},
-    {kLm_5_0, kLm_5_1},
-    {kLm_6_0, kLm_6_1},
-    {kLm_7_0, kLm_7_1},
-    {kLm_8_0, kLm_8_1},
-    {kLm_9_0, kLm_9_1},
-    {kLm_10_0, kLm_10_1},
-    {kLm_11_0, kLm_11_1},
-};
-
-const char kLd_0_0[] I18N_PROGMEM = "初一";
-const char kLd_0_1[] I18N_PROGMEM = "01";
-const char kLd_1_0[] I18N_PROGMEM = "初二";
-const char kLd_1_1[] I18N_PROGMEM = "02";
-const char kLd_2_0[] I18N_PROGMEM = "初三";
-const char kLd_2_1[] I18N_PROGMEM = "03";
-const char kLd_3_0[] I18N_PROGMEM = "初四";
-const char kLd_3_1[] I18N_PROGMEM = "04";
-const char kLd_4_0[] I18N_PROGMEM = "初五";
-const char kLd_4_1[] I18N_PROGMEM = "05";
-const char kLd_5_0[] I18N_PROGMEM = "初六";
-const char kLd_5_1[] I18N_PROGMEM = "06";
-const char kLd_6_0[] I18N_PROGMEM = "初七";
-const char kLd_6_1[] I18N_PROGMEM = "07";
-const char kLd_7_0[] I18N_PROGMEM = "初八";
-const char kLd_7_1[] I18N_PROGMEM = "08";
-const char kLd_8_0[] I18N_PROGMEM = "初九";
-const char kLd_8_1[] I18N_PROGMEM = "09";
-const char kLd_9_0[] I18N_PROGMEM = "初十";
-const char kLd_9_1[] I18N_PROGMEM = "10";
-const char kLd_10_0[] I18N_PROGMEM = "十一";
-const char kLd_10_1[] I18N_PROGMEM = "11";
-const char kLd_11_0[] I18N_PROGMEM = "十二";
-const char kLd_11_1[] I18N_PROGMEM = "12";
-const char kLd_12_0[] I18N_PROGMEM = "十三";
-const char kLd_12_1[] I18N_PROGMEM = "13";
-const char kLd_13_0[] I18N_PROGMEM = "十四";
-const char kLd_13_1[] I18N_PROGMEM = "14";
-const char kLd_14_0[] I18N_PROGMEM = "十五";
-const char kLd_14_1[] I18N_PROGMEM = "15";
-const char kLd_15_0[] I18N_PROGMEM = "十六";
-const char kLd_15_1[] I18N_PROGMEM = "16";
-const char kLd_16_0[] I18N_PROGMEM = "十七";
-const char kLd_16_1[] I18N_PROGMEM = "17";
-const char kLd_17_0[] I18N_PROGMEM = "十八";
-const char kLd_17_1[] I18N_PROGMEM = "18";
-const char kLd_18_0[] I18N_PROGMEM = "十九";
-const char kLd_18_1[] I18N_PROGMEM = "19";
-const char kLd_19_0[] I18N_PROGMEM = "二十";
-const char kLd_19_1[] I18N_PROGMEM = "20";
-const char kLd_20_0[] I18N_PROGMEM = "廿一";
-const char kLd_20_1[] I18N_PROGMEM = "21";
-const char kLd_21_0[] I18N_PROGMEM = "廿二";
-const char kLd_21_1[] I18N_PROGMEM = "22";
-const char kLd_22_0[] I18N_PROGMEM = "廿三";
-const char kLd_22_1[] I18N_PROGMEM = "23";
-const char kLd_23_0[] I18N_PROGMEM = "廿四";
-const char kLd_23_1[] I18N_PROGMEM = "24";
-const char kLd_24_0[] I18N_PROGMEM = "廿五";
-const char kLd_24_1[] I18N_PROGMEM = "25";
-const char kLd_25_0[] I18N_PROGMEM = "廿六";
-const char kLd_25_1[] I18N_PROGMEM = "26";
-const char kLd_26_0[] I18N_PROGMEM = "廿七";
-const char kLd_26_1[] I18N_PROGMEM = "27";
-const char kLd_27_0[] I18N_PROGMEM = "廿八";
-const char kLd_27_1[] I18N_PROGMEM = "28";
-const char kLd_28_0[] I18N_PROGMEM = "廿九";
-const char kLd_28_1[] I18N_PROGMEM = "29";
-const char kLd_29_0[] I18N_PROGMEM = "三十";
-const char kLd_29_1[] I18N_PROGMEM = "30";
-const char* const kLunarDays[30][kLangCount] I18N_PROGMEM = {
-    {kLd_0_0, kLd_0_1},
-    {kLd_1_0, kLd_1_1},
-    {kLd_2_0, kLd_2_1},
-    {kLd_3_0, kLd_3_1},
-    {kLd_4_0, kLd_4_1},
-    {kLd_5_0, kLd_5_1},
-    {kLd_6_0, kLd_6_1},
-    {kLd_7_0, kLd_7_1},
-    {kLd_8_0, kLd_8_1},
-    {kLd_9_0, kLd_9_1},
-    {kLd_10_0, kLd_10_1},
-    {kLd_11_0, kLd_11_1},
-    {kLd_12_0, kLd_12_1},
-    {kLd_13_0, kLd_13_1},
-    {kLd_14_0, kLd_14_1},
-    {kLd_15_0, kLd_15_1},
-    {kLd_16_0, kLd_16_1},
-    {kLd_17_0, kLd_17_1},
-    {kLd_18_0, kLd_18_1},
-    {kLd_19_0, kLd_19_1},
-    {kLd_20_0, kLd_20_1},
-    {kLd_21_0, kLd_21_1},
-    {kLd_22_0, kLd_22_1},
-    {kLd_23_0, kLd_23_1},
-    {kLd_24_0, kLd_24_1},
-    {kLd_25_0, kLd_25_1},
-    {kLd_26_0, kLd_26_1},
-    {kLd_27_0, kLd_27_1},
-    {kLd_28_0, kLd_28_1},
-    {kLd_29_0, kLd_29_1},
-};
-
-const char kSbTitle_0[] I18N_PROGMEM = "使用指南";
-const char kSbTitle_1[] I18N_PROGMEM = "Guide";
-const char* const kSampleTitles[kLangCount] I18N_PROGMEM = {kSbTitle_0, kSbTitle_1};
-
-const char kSbFb_0_0[] I18N_PROGMEM = "InkSlip 墨水屏阅读器使用指南";
-const char kSbFb_0_1[] I18N_PROGMEM = "InkSlip E-Paper Reader Guide";
-const char kSbFb_1_0[] I18N_PROGMEM = "短按中键 / 右键  上一页 / 下一页";
-const char kSbFb_1_1[] I18N_PROGMEM = "Tap Middle / Right to turn pages";
-const char kSbFb_2_0[] I18N_PROGMEM = "长按中键返回  长按右键确认";
-const char kSbFb_2_1[] I18N_PROGMEM = "Hold Middle to go back";
-const char kSbFb_3_0[] I18N_PROGMEM = "阅读时长按右键打开菜单";
-const char kSbFb_3_1[] I18N_PROGMEM = "Hold Right to confirm or open menu";
-const char kSbFb_4_0[] I18N_PROGMEM = "传书模式  HTTP API 配对码";
-const char kSbFb_4_1[] I18N_PROGMEM = "TransferMode  HTTP API pairing";
-const char* const kSampleFallbackLines[5][kLangCount] I18N_PROGMEM = {
-    {kSbFb_0_0, kSbFb_0_1},
-    {kSbFb_1_0, kSbFb_1_1},
-    {kSbFb_2_0, kSbFb_2_1},
-    {kSbFb_3_0, kSbFb_3_1},
-    {kSbFb_4_0, kSbFb_4_1},
-};
+const char* readProgmemStr(const uint16_t* offset) {
+    const char* text = kTextPool + INKSLIP_PGM_READ_U16(offset);
+#if INKSLIP_USE_PROGMEM
+    char* dst = g_trSlots[g_trSlotNext];
+    g_trSlotNext = static_cast<uint8_t>((g_trSlotNext + 1u) % kTrSlotCount);
+    INKSLIP_PGM_STRNCPY(dst, text, kTrSlotBytes - 1u);
+    dst[kTrSlotBytes - 1u] = '\0';
+    return dst;
+#else
+    return text;
+#endif
+}
 
 const char kSbBody_0[] I18N_PROGMEM = "InkSlip 使用指南\n\n第 1 章 开书与翻页\n短按中键选上一项，短按右键选下一项。按约一秒后松开，中键返回，右键确认。在文件中选中 TXT，再确认打开。\n阅读时短按中键或右键翻页。长按右键打开菜单，可查看目录、跳转、调整排版、进入书库或添加书签。若正文乱码，在排版中检查文本编码。\n\n第 2 章 书籍与字库\n可把 UTF-8 文本放到卡的 /books/，把 .rfnt 字库放到 /fonts/。插卡启动后，在文件中进入 /mnt/mmcblk0p1，选择书籍或启用字库。\n传书模式提供本地 HTTP API 与 Web 管理台。连接设备热点或同一局域网，用六位配对码换取会话令牌，即可在网页中管理文件、字库和设置。\n\n第 3 章 返回与休眠\n先关闭弹窗。按住中键两秒回首页，按住右键两秒默认休眠。待机画面可在设置的电源与待机中选择。长期存放前，在显示设置中选择收纳清屏，屏幕刷白后设备会休眠。\n";
 const char kSbBody_1[] I18N_PROGMEM = "InkSlip Quick Guide\n\nChapter 1 - Open a book\nTap Middle for the previous item or Right for the next. Hold for about one second and release Middle to go back or Right to confirm. In Files, select a TXT file and confirm Open.\nTap Middle or Right to turn pages. Hold Right for the reader menu. Choose Chapters, Jump, Typography, Books or Add Bookmark. Check Encoding under Typography if the text looks garbled.\n\nChapter 2 - Books and fonts\nCopy UTF-8 text to /books/ and .rfnt fonts to /fonts/ on your MicroSD card. Start with the card inserted. In Files, open /mnt/mmcblk0p1 to select a book or activate a font.\nTransferMode provides a local HTTP API and Web Console. Join the hotspot or the same LAN and exchange the six-digit Pairing PIN for an AuthToken to manage files, fonts, and settings.\n\nChapter 3 - Sleep\nClose any dialog first. Hold Middle for two seconds to go home. Holding Right for two seconds puts the device to sleep by default. Choose a standby image under Power & Standby. For long-term storage, choose Storage Clear under Display to leave the screen white and put the device to sleep.\n";
@@ -1367,6 +1365,10 @@ Lang nextLang(Lang lang) {
     return static_cast<Lang>((langIdx(lang) + 1u) % kLangCount);
 }
 
+// Keep offset decoding shared across the many UI call sites under LTO.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 const char* tr(Lang lang, StrId id) {
     const size_t idx = static_cast<size_t>(id);
     if (idx >= kStrCount) return "";

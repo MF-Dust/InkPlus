@@ -49,13 +49,17 @@ private:
         }
 
         core::Rect bounds(core::Rect viewport) const override;
+        core::Rect actionDamage(core::Rect viewport) const override;
+        bool opaque() const override { return owner_ != nullptr; }
         void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     core::Rect viewport, core::Rect damage) override;
         bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) override;
 
     private:
+        static core::Rect itemRect(core::Rect viewport, core::Rect box, uint8_t index);
         const ReaderScreen* owner_ = nullptr;
         uint8_t focus_ = 0u;
+        uint8_t previousFocus_ = 0u;
     };
 
     static constexpr uint16_t kDlgMenu = 301u;
@@ -88,7 +92,7 @@ private:
     void reflowCurrentPage(const gfx::FontRenderer& font, core::Rect viewport);
     bool persistProgress(runtime::ScreenContext& ctx);
     void advancePageJump(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws, bool started);
-    bool advanceToNextPage(runtime::ScreenContext& ctx, bool showEofToast);
+    void turnTo(runtime::ScreenContext& ctx, uint32_t offset, uint32_t page);
     void applyEncodingPreference(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws,
                                  reader::EncodingPreference pref);
 

@@ -891,6 +891,8 @@ int main(int argc, char** argv) {
 #if defined(INKSLIP_A7_SIM)
 #include <LittleFS.h>
 #include "net/a7_network.h"
+#include "net/network_transport.h"
+#include "wifi_history.h"
 #endif
 #include "panels/panel_il3820.h"
 #include "platform/platform_hal.h"
@@ -989,8 +991,13 @@ bool syncUtcSeconds(void*, uint64_t utcSeconds) {
     if (!utc.valid()) return false;
     const bool rtcOk = gSensors.writeRtcUtc(utc);
     gClock.sync(utc, rtcOk, platform::millisNow());
+#if defined(INKSLIP_A7_SIM)
+    // A7 LX106 simulator does not emulate an I2C RTC chip; accept software clock sync.
+    return true;
+#else
     // Keep the software clock usable, but report failed RTC persistence to the caller.
     return !board::kHasRtc || rtcOk;
+#endif
 }
 
 bool screenSnapshot(void*, const uint8_t*& data, size_t& bytes, uint16_t& width, uint16_t& height) {
@@ -1081,6 +1088,26 @@ void setup() {
     hooks.onConfigChanged = handleConfigChanged;
     hooks.onRequestTimeSync = [](void*, bool manual) { net::requestTimeSync(manual); };
     hooks.onRequestWeatherSync = [](void*, bool manual) { net::requestWeatherSync(manual); };
+#if defined(INKSLIP_A7_SIM)
+    hooks.onConnectWifi = [](void*) {
+        const auto& cfg = gRuntime.config();
+        if (cfg.wifiSsid[0] == '\0') return;
+        net::startStation(cfg.wifiSsid, cfg.wifiPassword);
+        auto& st = gRuntime.mutableState();
+        st.wifiConnected = (net::radio.status() == WL_CONNECTED);
+        st.wifiConnecting = !st.wifiConnected;
+        st.wifiRssi = static_cast<int8_t>(net::radio.RSSI(0));
+        std::snprintf(st.wifiIp, sizeof(st.wifiIp), "127.0.0.1");
+    };
+    hooks.onDisconnectWifi = [](void*) {
+        net::radio.disconnect(true);
+        auto& st = gRuntime.mutableState();
+        st.wifiConnected = false;
+        st.wifiConnecting = false;
+        st.wifiRssi = 0;
+        st.wifiIp[0] = '\0';
+    };
+#endif
 
     gRuntime.init(&gVfs, board::kBoardCaps, hooks);
     gRuntime.setTelemetry(&gTelemetry);
@@ -1096,6 +1123,29 @@ void setup() {
                        !gVfs.exists(vfs::kConfigBackupPath);
     const bool configOk = fresh ? services::ConfigStore::save(gVfs, gRuntime.config())
                                 : gRuntime.loadedConfig();
+#if defined(INKSLIP_A7_SIM)
+    {
+        auto& cfg = gRuntime.config();
+        if (cfg.wifiSsid[0] == '\0') {
+            std::snprintf(cfg.wifiSsid, sizeof(cfg.wifiSsid), "InkSlip-Sim");
+            cfg.wifiPassword[0] = '\0';
+            cfg.wifiAutoConnectEnabled = true;
+            if (gLittleFs.isMounted()) {
+                services::WifiHistory history;
+                (void)history.remember(gVfs, cfg.wifiSsid, cfg.wifiPassword);
+                (void)services::ConfigStore::save(gVfs, cfg);
+            }
+        }
+        if (cfg.wifiAutoConnectEnabled && cfg.wifiSsid[0] != '\0') {
+            net::startStation(cfg.wifiSsid, cfg.wifiPassword);
+            auto& st = gRuntime.mutableState();
+            st.wifiConnected = (net::radio.status() == WL_CONNECTED);
+            st.wifiConnecting = !st.wifiConnected;
+            st.wifiRssi = static_cast<int8_t>(net::radio.RSSI(0));
+            std::snprintf(st.wifiIp, sizeof(st.wifiIp), "127.0.0.1");
+        }
+    }
+#endif
     INKSLIP_LOGF("fs=%u new=%u config=%u sd=%u parts=%u sdHz=%u sdInitMs=%u fontBytes=%u\n",
                  gLittleFs.isMounted(), fresh, configOk, gSd.anyMounted(),
                  unsigned(gSd.partitionCount()), unsigned(gSd.mountHz()), unsigned(sdMs),
@@ -1196,6 +1246,18 @@ void loop() {
     const bool rssBusy = !net::weatherSyncActive() && !net::transferActive() &&
                          net::tickRssSync(gRuntime.arena(), gVfs, gRuntime.config(), nowMs);
     if (!rssBusy) net::tickWeatherSync(gRuntime, nowMs);
+#if defined(INKSLIP_A7_SIM)
+    if (!net::transferActive()) {
+        const bool connected = (net::radio.status() == WL_CONNECTED);
+        if (st.wifiConnected != connected) {
+            st.wifiConnected = connected;
+            st.wifiConnecting = false;
+            st.wifiRssi = connected ? static_cast<int8_t>(net::radio.RSSI(0)) : 0;
+            if (connected) std::snprintf(st.wifiIp, sizeof(st.wifiIp), "127.0.0.1");
+            else st.wifiIp[0] = '\0';
+        }
+    }
+#endif
     if (!gTransferStartPending && !gTransferStopPending && !net::transferActive()) {
         const services::Config& cfg = gRuntime.config();
         if (!gSdConfigured || gAppliedSdEnabled != cfg.sdEnabled ||

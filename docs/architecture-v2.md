@@ -75,6 +75,8 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 `Canvas` 持有单一 1-bit 帧缓冲，所有绘制基于逻辑视口 `Rect` 且无导航/持久化副作用。图层按 **L0 Screen -> L1 SystemBar（Reader 隐藏）-> L2 Overlay -> L3 Toast** 顺序在脏区裁剪下合成；同一状态与时间下局刷须与全绘逐字节一致（[ADR-0006](adr/0006-single-frame-viewport-canvas.md)、[ADR-0008](adr/0008-zero-buffer-zorder-compositor.md)、[ADR-0022](adr/0022-eink-ui-design-system-and-interaction.md)）。
 
+嵌入式主循环每次在同一帧缓冲上新建 `Canvas`。`AppRuntime::render` 每次按栈顶 Screen 的方向同步合成器视口，尺寸不变时不会额外刷新。Overlay 的 `actionDamage()` 默认返回整个浮层范围。阅读菜单移动焦点时返回旧项与新项的并集。只有浮层声明自身完全不透明且覆盖对齐后的整个脏区时，合成器才跳过下层绘制。关闭浮层仍需修复其完整范围。
+
 `ClockScreen` 的默认布局纵排时分，极简布局横排时分。两版共用 `SystemBar` 的电量与状态显示，时区只在显示层应用。分钟变化重绘数字区，跨本地日期或时间有效性改变时重绘整屏，定时全刷仍由 `clockFullCleanMinutes` 控制。默认布局根据 `kCapTempHumi` 绘制室内读数，按快照变化或过期更新底栏。极简布局隐藏两种读数。大数字复用 Flash 字形并按原点采样，裁剪不改变缩放位置（[ADR-0034](adr/0034-clock-layouts.md)）。
 
 `WeatherScreen` 从 `AppState` 读取室外快照、同步状态和室内读数。顶栏使用城市标题和系统时间。实况、状态横条、预报和室内区共用一套视口计算。快照世代变化时重绘内容区，单独跨过 6 小时过期边界时更新横条，单独改变室内读数时只更新室内区。无 `kCapTempHumi` 时预报占满下部宽度。手动同步经 `kSyncWeather` 和运行时回调交给平台层（[ADR-0035](adr/0035-weather-layout.md)）。
@@ -100,10 +102,13 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 MicroSD 支持 MBR 主分区、扩展/EBR 逻辑分区与 superfloppy（仅 FAT12/16/32，拒绝 GPT/exFAT），按 Linux 分区号保留空缺，最多挂载 4 分区、2 卷 LRU 缓存（上传写流固定卷），旧路径 `/mnt/sd` 已移除。
 
+FilesScreen 每次载入简易模式根列表时统计一次内部存储容量，移动焦点和重绘沿用该次结果。进入分区后，FilesWorkspace 复用这块文字缓冲保存分区标题。返回根列表或从挂起恢复时重新获取容量。
+
 ### 阅读管线与双字库链
 
 - **文档与身份**：`BookRepository` 通过 `IDocument` 打开 `TxtDocument`（UTF-8 / UTF-16 LE/BE）；`BookIdentity` 结合文件长度与头/中/尾各最多 256 B（64 B 分块读取）采样，支持移动后按内容键复用 `BookState`（v4，字节偏移按编码边界对齐，[ADR-0017](adr/0017-book-identity-and-cache-invalidation.md)、[ADR-0021](adr/0021-book-middle-sample.md)）。
-- **分页与章节**：`TextPaginator` 按排版参数生成 `PageIndex`（RAM 保留 128 页窗口，跳页按 Tick 逐页补建并支持取消）；章节扫描单片最多 512 B，上限 64 章。
+- **分页与章节**　`PageIndex` 在 RAM 中环形保留最近 128 个已建立索引的页首偏移，按逻辑页码二分定位。只有从首页开始且未回绕的连续索引可以写入 v4 缓存。跳页按 Tick 逐页补建并支持取消。章节扫描单片最多 512 B，上限 64 章。
+- **连续翻页**　上次翻页还在等待绘制时，再次收到翻页动作会先用 `TextPaginator` 排版当前页。每次有效翻页都更新阅读进度和计数，面板忙时帧缓冲保持不变，空闲后由合成器提交最新画面。
 - **双字库链**：界面（`uiFontPath`，`AppRuntime` 常驻 8 槽缓存）与阅读（`readingFontPath`，位于 `ReaderWorkspace`）分离，同时最多 2 个字库流；空路径均默认尝试 `/usr/fonts/fusion12.rfnt`，缺失或损坏时回退内嵌 ~14 KB `Emergency Font`（[ADR-0018](adr/0018-resource-delivery-and-offline-recovery.md)、[ADR-0024](adr/0024-ui-and-reading-font-split.md)、[ADR-0025](adr/0025-default-ui-external-font.md)）。
 
 ## 传书、配置与硬件电源
@@ -122,8 +127,9 @@ MicroSD 支持 MBR 主分区、扩展/EBR 逻辑分区与 superfloppy（仅 FAT1
 | `kCompactEsp32` | `esp32c3`（296×128） | 1,055,130 / 1,507,328 | 114,688 / 327,680 | 4,736 |
 | `kLargeEsp32` | `esp32`、`esp32s3`（400×300） | 1,055,130 / 1,507,328 | 114,688 / 327,680 | 15,000 |
 
-- **ESP32 系列**采用 `-fno-exceptions` 和 Newlib Nano，ESP32、ESP32-C3 启用 LTO。C3 另启用 `-msave-restore` 和 `-fno-inline-functions-called-once`（[ADR-0036](adr/0036-rss-reading.md)）。固件界面用整数和字符串格式化小数，避免依赖浮点 `printf`（[ADR-0031](adr/0031-esp32-flash-budget.md)）。
+- **ESP32 系列**采用 `-fno-exceptions`、Newlib Nano 和 LTO。C3 另启用 `-msave-restore` 和 `-fno-inline-functions-called-once`（[ADR-0036](adr/0036-rss-reading.md)）。固件界面用整数和字符串格式化小数，避免依赖浮点 `printf`（[ADR-0031](adr/0031-esp32-flash-budget.md)）。
 - **共享与固定结构**：`WorkArena` <= 8,704 B（按最大独占成员含对齐仅计一次）、`OverlaySlot` <= 512 B、`CommandQueue<8>` <= 1,280 B；常驻 UI 字库缓存计入 `AppRuntime`。
+- **界面文案**　`tools/gen_i18n.py` 合并重复的固件短文案，在 Flash 中用 16 位 UTF-8 字节偏移定位。生成时检查总容量不超过 65,536 B。ESP8266 继续使用原有的 8 个 64 B 临时槽，样书正文仍可分段读取。
 - **ESP8266 栈与段布局**：4 KiB 栈下单个局部缓冲 <= 256 B；只读表进 `PROGMEM`，> 128 B 静态缓冲零初始化进 `.bss`（预算脚本同时检查 > 1,024 B 的 `.data` 对象）。运行期堆/最大块/栈余量须通过 `IResourceTelemetry` 实机实测（[ADR-0013](adr/0013-resource-budget-and-telemetry.md)）。
 
 ## 阶段与验收

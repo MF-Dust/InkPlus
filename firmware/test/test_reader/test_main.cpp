@@ -306,6 +306,59 @@ void test_large_stream_short_read_and_long_line_progress() {
     TEST_ASSERT_EQUAL_UINT32(stream.size(), pos);
 }
 
+void test_page_index_keeps_all_recent_offsets_across_wraps() {
+    MemBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    constexpr uint32_t cap = reader::PageIndex::kCacheCap;
+    constexpr uint32_t pages = 3u * cap + 5u;
+    uint8_t data[2 * pages];
+    for (uint32_t i = 0; i < pages; ++i) {
+        data[2 * i] = 'x';
+        data[2 * i + 1] = '\n';
+    }
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/lines.txt", data, sizeof(data)));
+    reader::TxtDocument doc;
+    TEST_ASSERT_TRUE(doc.open(vfs, "/books/lines.txt"));
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    reader::LayoutConfig cfg{};
+    cfg.maxLines = 1;
+    reader::TextPaginator paginator(font, cfg);
+    reader::PageIndex index;
+    auto open = [&]() {
+        TEST_ASSERT_TRUE(index.open(&vfs, "/var/cache/lines.ridx", doc.identity(), paginator.indexHash()));
+    };
+    open();
+    TEST_ASSERT_EQUAL_UINT16(cap, index.stepIndex(*doc.stream(), paginator, cap));
+    TEST_ASSERT_TRUE(index.persist());
+    open();
+    TEST_ASSERT_TRUE(index.loadedFromCache());
+    for (uint32_t p = cap; p < pages; ++p) {
+        TEST_ASSERT_EQUAL_UINT16(1, index.stepIndex(*doc.stream(), paginator, 1));
+        const uint32_t first = p + 1 - cap;
+        uint32_t offset = 0;
+        TEST_ASSERT_FALSE(index.getPageOffset(first - 1, offset));
+        TEST_ASSERT_TRUE(index.beforeWindow(2 * first - 1));
+        TEST_ASSERT_FALSE(index.beforeWindow(2 * first));
+        for (uint32_t i = first; i <= p; ++i) {
+            TEST_ASSERT_TRUE(index.getPageOffset(i, offset));
+            TEST_ASSERT_EQUAL_UINT32(2 * i, offset);
+            TEST_ASSERT_EQUAL_UINT32(i, index.locatePageByOffset(*doc.stream(), paginator, offset + 1));
+        }
+    }
+    TEST_ASSERT_TRUE(index.isComplete());
+    TEST_ASSERT_FALSE(index.persist());
+    open();
+    TEST_ASSERT_TRUE(index.loadedFromCache());
+    TEST_ASSERT_EQUAL_UINT32(cap, index.indexedPages());
+    index.rewind(0);
+    TEST_ASSERT_EQUAL_UINT16(1, index.stepIndex(*doc.stream(), paginator, 1));
+    TEST_ASSERT_TRUE(index.persist());
+    open();
+    TEST_ASSERT_EQUAL_UINT32(1, index.indexedPages());
+}
+
 void test_middle_replacement_and_sampling_limit() {
     MemBackend flash;
     vfs::MountTable vfs;
@@ -435,6 +488,7 @@ int main() {
     RUN_TEST(test_book_repository_state_index_and_chapters);
     RUN_TEST(test_empty_legacy_and_split_multibyte_prefix);
     RUN_TEST(test_large_stream_short_read_and_long_line_progress);
+    RUN_TEST(test_page_index_keeps_all_recent_offsets_across_wraps);
     RUN_TEST(test_middle_replacement_and_sampling_limit);
     RUN_TEST(test_book_identity_move_replace_utf_boundaries_and_9_factor_index_invalidation);
     return UNITY_END();

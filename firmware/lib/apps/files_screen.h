@@ -28,7 +28,6 @@ private:
     enum SimpleView : uint8_t { kSimpleNone = 0, kSimpleRoot = 1, kSimpleInternal = 2, kSimpleDir = 3 };
 
     runtime::FilesWorkspace* workspace() const;
-    void mountAndReload(runtime::ScreenContext& ctx, const char* dir, uint16_t restoreSelection);
     void releaseWorkspace(runtime::ScreenContext& ctx);
     void reloadDir(runtime::ScreenContext& ctx, const char* dir);
     void reloadSimpleRoot(runtime::ScreenContext& ctx);
@@ -47,14 +46,12 @@ private:
     const char* partitionStateText(core::PartitionState state, services::i18n::Lang lang) const;
 
     const services::Config* cfg_ = nullptr;
-    const vfs::MountTable* vfs_ = nullptr;
     core::ISdStorage* sd_ = nullptr;
     runtime::WorkArena* arenaRef_ = nullptr;
     runtime::ArenaHandle<runtime::FilesWorkspace> wsHandle_{};
     char savedDir_[128]{};
     uint16_t savedSelected_ = 0u;
     uint8_t simpleView_ = kSimpleNone;
-    uint8_t simpleRootRows_ = 0u;
     uint8_t simpleRootNumbers_[5]{};
     uikit::ListView list_{};
     core::Rect lastViewport_{};

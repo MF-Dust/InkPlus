@@ -25,9 +25,10 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
     using services::i18n::tr;
     const auto lang = activeLang(cfgRef_);
     const bool narrow = box.w < 200;
-    const int16_t x = compositor::SystemBar::marginXFor(box);
+    const int16_t margin = compositor::SystemBar::marginXFor(box);
+    const int16_t x = box.x + margin;
     const int16_t y = box.y + 8;
-    const int16_t right = box.right() - x;
+    const int16_t right = box.right() - margin;
     const int16_t timeY = narrow ? y + 45 : y;
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
@@ -81,12 +82,36 @@ core::Rect ReaderScreen::ReaderMenuOverlay::bounds(core::Rect viewport) const {
     const int16_t dockH = viewport.h > viewport.w ? 16 + kItemCount * 22
                                                  : 13 + (viewport.h >= 200 ? 52 : 42);
     const int16_t h = dockH + summaryHeight(viewport);
-    return h < viewport.h ? core::Rect{0, static_cast<int16_t>(viewport.h - h), viewport.w, h}
+    return h < viewport.h ? core::Rect{viewport.x, static_cast<int16_t>(viewport.bottom() - h), viewport.w, h}
                           : viewport;
 }
 
+core::Rect ReaderScreen::ReaderMenuOverlay::itemRect(core::Rect viewport, core::Rect box, uint8_t index) {
+    const int16_t margin = compositor::SystemBar::marginXFor(viewport);
+    const int16_t left = box.x + margin;
+    const int16_t width = box.w - 2 * margin;
+    const int16_t divY = box.y + 3 + summaryHeight(viewport);
+    if (viewport.h > viewport.w) {
+        const int16_t zoneTop = divY + 3;
+        const int16_t zoneH = box.bottom() - 3 - zoneTop;
+        const int16_t startY = zoneTop + (zoneH - kItemCount * 22 + 2) / 2;
+        return {left, static_cast<int16_t>(startY + index * 22), width, 20};
+    }
+    const int16_t gap = viewport.w >= 360 ? 6 : 3;
+    const int32_t span = width + gap;
+    const int16_t x0 = left + index * span / kItemCount;
+    const int16_t x1 = left + (index + 1) * span / kItemCount - gap;
+    const int16_t y = divY + 6;
+    return {x0, y, static_cast<int16_t>(x1 > x0 ? x1 - x0 : 1), static_cast<int16_t>(box.bottom() - y - 6)};
+}
+
+core::Rect ReaderScreen::ReaderMenuOverlay::actionDamage(core::Rect viewport) const {
+    const auto box = bounds(viewport);
+    return itemRect(viewport, box, previousFocus_).unite(itemRect(viewport, box, focus_));
+}
+
 void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                                             core::Rect viewport, core::Rect /*damage*/) {
+                                             core::Rect viewport, core::Rect damage) {
     const core::Rect box = bounds(viewport);
     if (box.empty()) return;
 
@@ -103,8 +128,8 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
     canvas.drawHLine(box.x, divY, box.w, true);
     canvas.drawHLine(box.x, static_cast<int16_t>(divY + 1), box.w, true);
 
-    owner_->drawMenuSummary(canvas, font, box);
     divY = static_cast<int16_t>(divY + summaryHeight(viewport));
+    if (damage.y < divY) owner_->drawMenuSummary(canvas, font, box);
     const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
     if (box.w > marginX * 2) {
         canvas.drawDottedHLine(static_cast<int16_t>(box.x + marginX), divY,
@@ -131,13 +156,9 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
         };
         const uint8_t prevPx = font.pixelSize();
         font.setTargetPixelSize(12);
-        const int16_t zoneTop = static_cast<int16_t>(divY + 3);
-        const int16_t zoneH = static_cast<int16_t>(box.bottom() - 3 - zoneTop);
-        const int16_t startY = static_cast<int16_t>(zoneTop + (zoneH - kItemCount * 22 + 2) / 2);
         for (uint8_t i = 0; i < kItemCount; ++i) {
-            const core::Rect rr{static_cast<int16_t>(box.x + marginX),
-                                static_cast<int16_t>(startY + i * 22),
-                                static_cast<int16_t>(box.w - marginX * 2), 20};
+            const core::Rect rr = itemRect(viewport, box, i);
+            if (!rr.intersects(damage)) continue;
             const bool sel = (i == focus_);
             const bool ink = !sel;
             canvas.fillRect(rr, sel);
@@ -170,15 +191,9 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
         gfx::icons::kMoon20,
         bookmarked ? gfx::icons::kBookmarkCheck20 : gfx::icons::kBookmark20,
     };
-    const int16_t gap = viewport.w >= 360 ? 6 : 3;
-    const int16_t availW = static_cast<int16_t>(box.w - marginX * 2);
-    const int32_t spanW = static_cast<int32_t>(availW) + gap;
-    const int16_t tileH = static_cast<int16_t>(box.bottom() - (divY + 6) - 6);
-    const int16_t tileY = static_cast<int16_t>(divY + 6);
     for (uint8_t i = 0; i < kItemCount; ++i) {
-        const int16_t x0 = static_cast<int16_t>(marginX + (static_cast<int32_t>(i) * spanW) / kItemCount);
-        const int16_t x1 = static_cast<int16_t>(marginX + (static_cast<int32_t>(i + 1u) * spanW) / kItemCount - gap);
-        const core::Rect trRect{x0, tileY, static_cast<int16_t>(x1 > x0 ? x1 - x0 : 1), tileH};
+        const core::Rect trRect = itemRect(viewport, box, i);
+        if (!trRect.intersects(damage)) continue;
         uikit::drawModeTile(canvas, font, trRect, icons20[i], 20u, labels[i], i == focus_);
     }
 }
@@ -186,6 +201,7 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
 bool ReaderScreen::ReaderMenuOverlay::onAction(core::Action action, core::DialogResultData& outResult,
                                                bool& outDismissed) {
     outDismissed = false;
+    previousFocus_ = focus_;
     switch (action) {
         case core::Action::kPrev:
             focus_ = static_cast<uint8_t>((focus_ + kItemCount - 1u) % kItemCount);

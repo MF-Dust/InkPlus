@@ -132,24 +132,26 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
     }
 
     // Track current overlay & toast rects so subsequent dismissal repairs the exact area.
-    if (overlay_ && overlay_->visible()) {
-        lastOverlayBounds_ = overlay_->bounds(viewport_);
-    }
+    const bool showOverlay = overlay_ && overlay_->visible();
+    if (showOverlay) lastOverlayBounds_ = overlay_->bounds(viewport_);
     if (toast_.visible()) {
         lastToastBounds_ = toast_.bounds(viewport_);
     }
 
+    // Test the aligned damage. Even one exposed strip needs the lower layers.
+    const bool covered = showOverlay && overlay_->opaque() && lastOverlayBounds_.intersect(damage) == damage;
     canvas.setClip(damage);
-    canvas.fillRect(damage, false);
-
     // Bottom-up Z-Order composition: L0 Screen -> L1 SystemBar -> L2 Overlay -> L3 Toast.
-    if (screen_ && screen_->visible() && screen_->bounds(viewport_).intersects(damage)) {
-        screen_->render(canvas, font, viewport_, damage);
+    if (!covered) {
+        canvas.fillRect(damage, false);
+        if (screen_ && screen_->visible() && screen_->bounds(viewport_).intersects(damage)) {
+            screen_->render(canvas, font, viewport_, damage);
+        }
+        if (systemBar_.visible() && systemBar_.bounds(viewport_).intersects(damage)) {
+            systemBar_.render(canvas, font, viewport_, damage);
+        }
     }
-    if (systemBar_.visible() && systemBar_.bounds(viewport_).intersects(damage)) {
-        systemBar_.render(canvas, font, viewport_, damage);
-    }
-    if (overlay_ && overlay_->visible() && overlay_->bounds(viewport_).intersects(damage)) {
+    if (showOverlay && lastOverlayBounds_.intersects(damage)) {
         overlay_->render(canvas, font, viewport_, damage);
     }
     if (toast_.visible() && toast_.bounds(viewport_).intersects(damage)) {

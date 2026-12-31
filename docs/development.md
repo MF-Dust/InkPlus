@@ -132,7 +132,7 @@ python tools/check_budget.py esp32s3 --check --top 10
 
 预算脚本基于 `firmware.bin` 字节数与 ELF 段检查门禁，对比前后请保持环境与工具链一致，上限见[架构蓝图](architecture-v2.md#资源预算)。
 
-ESP32 系列通过 [PlatformIO 链接脚本](../firmware/scripts/link_flags.py) 选择 Newlib Nano，ESP32 和 ESP32-C3 还启用 LTO。C3 的寄存器保存与内联选项见 [ADR-0036](adr/0036-rss-reading.md)。主机测试的 libc 支持浮点格式化，无法据此确认设备也能显示 `%f`。新增小数显示时请复用定点格式化，例如 `WeatherStore::formatTenths`。变更工具链后按 [ADR-0031](adr/0031-esp32-flash-budget.md) 复核目标链接图及实机显示。
+ESP32 系列通过 [PlatformIO 链接脚本](../firmware/scripts/link_flags.py) 选择 Newlib Nano，三个 ESP32 目标都启用 LTO。C3 的寄存器保存与内联选项见 [ADR-0036](adr/0036-rss-reading.md)。主机测试的 libc 支持浮点格式化，无法据此确认设备也能显示 `%f`。新增小数显示时请复用定点格式化，例如 `WeatherStore::formatTenths`。变更工具链后按 [ADR-0031](adr/0031-esp32-flash-budget.md) 复核目标链接图及实机显示。
 
 ## Web 控制台
 

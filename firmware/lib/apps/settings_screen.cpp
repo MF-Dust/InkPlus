@@ -90,16 +90,24 @@ constexpr SettingsScreen::SettingId kGrpSystemItems[] INKSLIP_PROGMEM = {
     SettingsScreen::SettingId::kClearCache,
     SettingsScreen::SettingId::kHardwareInfo,
     SettingsScreen::SettingId::kSoftwareInfo,
-    SettingsScreen::SettingId::kWifiNetwork,
     SettingsScreen::SettingId::kResetDefaults,
 };
+constexpr SettingsScreen::SettingId kGrpNetworkItems[] INKSLIP_PROGMEM = {
+    SettingsScreen::SettingId::kWifiStatus,
+    SettingsScreen::SettingId::kWifiConnect,
+    SettingsScreen::SettingId::kWifiAutoConnect,
+    SettingsScreen::SettingId::kWifiNetwork,
+    SettingsScreen::SettingId::kWifiForget,
+    SettingsScreen::SettingId::kWifiTransfer,
+};
 
-constexpr SettingsGroupDef kSettingsGroups[5] INKSLIP_PROGMEM = {
+constexpr SettingsGroupDef kSettingsGroups[6] INKSLIP_PROGMEM = {
     {services::i18n::StrId::kSettingsGrpReading, gfx::icons::kType16, kGrpReadingItems},
     {services::i18n::StrId::kSettingsGrpDisplay, gfx::icons::kMonitor16, kGrpDisplayItems},
     {services::i18n::StrId::kSettingsGrpTime, gfx::icons::kClock16, kGrpTimeItems},
     {services::i18n::StrId::kSettingsGrpPower, gfx::icons::kPower16, kGrpPowerItems},
     {services::i18n::StrId::kSettingsGrpSystem, gfx::icons::kCpu16, kGrpSystemItems},
+    {services::i18n::StrId::kSettingsGrpNetwork, gfx::icons::kWifi16, kGrpNetworkItems},
 };
 
 SettingsGroupDef readSettingsGroup(uint8_t idx) {
@@ -389,7 +397,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
         } else if (ev.data.action == core::Action::kBack) {
             const uint8_t closedPage = infoPage_;
             infoPage_ = 0u;
-            activeGroup_ = static_cast<int8_t>(kGroupCount - 1u);
+            activeGroup_ = static_cast<int8_t>(savedGroupFocus_ < kGroupCount ? savedGroupFocus_ : 4u);
             syncList(ctx.compositor.viewport());
             uint16_t target = 0u;
             for (uint16_t i = 0u; i < activeItemCount(); ++i) {
@@ -428,14 +436,75 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 else ctx.arena.release();
                 return;
             }
-            if (ev.data.dialog.accepted && v >= 0 && v != h.page.find(ctx.config.wifiSsid)) {
-                auto select = core::Command::simple(core::CommandType::kSelectWifi);
-                select.arg16 = static_cast<uint16_t>(v);
-                if (ctx.commands.push(select)) {
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+            if (ev.data.dialog.accepted && v >= 0 && v < h.page.count) {
+                wifiActionSlot_ = static_cast<uint8_t>(v);
+                const char* targetSsid = h.page.entries[wifiActionSlot_].ssid;
+                const bool isSelected = std::strcmp(targetSsid, ctx.config.wifiSsid) == 0;
+                const bool isConnected = isSelected && ctx.state.wifiConnected;
+                const char* actions[2]{};
+                uint8_t actionCount = 0u;
+                actions[actionCount++] = tr(lang, isConnected ? StrId::kSettingsWifiDisconnect
+                                                              : StrId::kSettingsWifiUseAndConnect);
+                actions[actionCount++] = tr(lang, StrId::kSettingsWifiForget);
+                ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
+                    kDlgWifiAction, targetSsid, actions, actionCount, 0u));
+                return;
+            }
+            ctx.arena.release();
+            return;
+        }
+        if (ev.data.dialog.requestId == kDlgWifiAction) {
+            auto* ws = ctx.arena.wifi();
+            if (!ws || !ev.data.dialog.accepted) {
+                ctx.arena.release();
+                return;
+            }
+            if (wifiActionSlot_ >= ws->history.page.count) {
+                ctx.arena.release();
+                return;
+            }
+            const char* targetSsid = ws->history.page.entries[wifiActionSlot_].ssid;
+            const bool isConnected =
+                std::strcmp(targetSsid, ctx.config.wifiSsid) == 0 && ctx.state.wifiConnected;
+            if (v == 0) {
+                if (isConnected) {
+                    ctx.arena.release();
+                    (void)ctx.commands.push(core::Command::simple(core::CommandType::kDisconnectWifi));
+                    ctx.compositor.invalidate(ctx.compositor.contentRect());
                     return;
                 }
+                auto select = core::Command::simple(core::CommandType::kSelectWifi);
+                select.appId = core::AppId::kSettings;
+                select.arg16 = wifiActionSlot_;
+                if (ctx.commands.push(select)) {
+                    ctx.compositor.invalidate(ctx.compositor.contentRect());
+                    return;
+                }
+                ctx.arena.release();
                 ctx.compositor.showToast(tr(lang, StrId::kSettingsWifiNetworkSelectFail), ctx.state.nowMs);
+                return;
+            }
+            if (v == 1) {
+                ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::ConfirmDialog>(
+                    kDlgWifiForgetConfirm,
+                    tr(lang, StrId::kSettingsWifiForgetTitle),
+                    targetSsid,
+                    tr(lang, StrId::kCommonCancel),
+                    tr(lang, StrId::kSettingsWifiForget)));
+                return;
+            }
+            ctx.arena.release();
+            return;
+        }
+        if (ev.data.dialog.requestId == kDlgWifiForgetConfirm) {
+            if (ev.data.dialog.accepted && ctx.arena.wifi()) {
+                auto forget = core::Command::simple(core::CommandType::kForgetWifi);
+                forget.arg16 = wifiActionSlot_;
+                if (ctx.commands.push(forget)) {
+                    ctx.compositor.invalidate(ctx.compositor.contentRect());
+                    return;
+                }
+                ctx.compositor.showToast(tr(lang, StrId::kSettingsWifiForgetFail), ctx.state.nowMs);
             }
             ctx.arena.release();
             return;
@@ -860,6 +929,69 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 case SettingId::kWifiNetwork:
                     openWifiPicker(ctx, kDlgWifiNetwork);
                     break;
+                case SettingId::kWifiStatus: {
+                    char msg[64]{};
+                    if (ctx.state.wifiConnected) {
+                        if (ctx.state.wifiIp[0]) {
+                            std::snprintf(msg, sizeof(msg), "%s %s (%ddBm)",
+                                          ctx.config.wifiSsid[0] ? ctx.config.wifiSsid
+                                                                 : tr(lang, StrId::kSettingsWifiConnected),
+                                          ctx.state.wifiIp, static_cast<int>(ctx.state.wifiRssi));
+                        } else {
+                            std::snprintf(msg, sizeof(msg), "%s",
+                                          ctx.config.wifiSsid[0] ? ctx.config.wifiSsid
+                                                                 : tr(lang, StrId::kSettingsWifiConnected));
+                        }
+                    } else if (ctx.state.wifiConnecting) {
+                        std::snprintf(msg, sizeof(msg), "%s", tr(lang, StrId::kSettingsWifiConnecting));
+                    } else {
+                        std::snprintf(msg, sizeof(msg), "%s", tr(lang, StrId::kSettingsWifiNotConnected));
+                    }
+                    ctx.compositor.showToast(msg, ctx.state.nowMs, 2400u);
+                    break;
+                }
+                case SettingId::kWifiConnect:
+                    if (ctx.state.wifiConnected || ctx.state.wifiConnecting) {
+                        (void)ctx.commands.push(core::Command::simple(core::CommandType::kDisconnectWifi));
+                    } else {
+                        (void)ctx.commands.push(core::Command::simple(core::CommandType::kConnectWifi));
+                    }
+                    ctx.compositor.invalidate(ctx.compositor.contentRect());
+                    break;
+                case SettingId::kWifiAutoConnect:
+                    ctx.config.wifiAutoConnectEnabled = !ctx.config.wifiAutoConnectEnabled;
+                    save();
+                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+                    break;
+                case SettingId::kWifiForget: {
+                    if (ctx.config.wifiSsid[0] == '\0') {
+                        ctx.compositor.showToast(tr(lang, StrId::kSettingsWifiNetworkNone), ctx.state.nowMs);
+                        break;
+                    }
+                    auto& h = ctx.arena.acquireWifi()->history;
+                    if (!h.locate(ctx.vfs, ctx.config.wifiSsid)) {
+                        ctx.arena.release();
+                        ctx.compositor.showToast(tr(lang, StrId::kSettingsWifiForgetFail), ctx.state.nowMs);
+                        break;
+                    }
+                    const int slot = h.page.find(ctx.config.wifiSsid);
+                    if (slot < 0) {
+                        ctx.arena.release();
+                        ctx.compositor.showToast(tr(lang, StrId::kSettingsWifiNetworkNone), ctx.state.nowMs);
+                        break;
+                    }
+                    wifiActionSlot_ = static_cast<uint8_t>(slot);
+                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::ConfirmDialog>(
+                        kDlgWifiForgetConfirm,
+                        tr(lang, StrId::kSettingsWifiForgetTitle),
+                        ctx.config.wifiSsid,
+                        tr(lang, StrId::kCommonCancel),
+                        tr(lang, StrId::kSettingsWifiForget)));
+                    break;
+                }
+                case SettingId::kWifiTransfer:
+                    (void)ctx.commands.push(core::Command::simple(core::CommandType::kEnterTransfer));
+                    break;
                 case SettingId::kFileManagerMode: {
                     const char* modes[] = {
                         tr(lang, StrId::kSettingsFmDirectory),
@@ -1090,8 +1222,19 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     break;
                 }
                 case 4:
-                default:
                     std::snprintf(valBuf, sizeof(valBuf), "%s", services::i18n::localeNativeName(lang));
+                    break;
+                case 5:
+                default:
+                    if (state_ && state_->wifiConnected) {
+                        std::snprintf(valBuf, sizeof(valBuf), "%s",
+                                      cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid
+                                                                : tr(lang, StrId::kSettingsWifiConnected));
+                    } else if (state_ && state_->wifiConnecting) {
+                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsWifiConnecting));
+                    } else {
+                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsWifiNotConnected));
+                    }
                     break;
             }
             return uikit::ListItemView::navigation(tr(lang, grp.titleId), valBuf, grp.icon16);
@@ -1233,6 +1376,45 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     tr(lang, StrId::kSettingsWifiNetwork),
                     cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid : tr(lang, StrId::kSettingsWifiNetworkNone),
                     gfx::icons::kWifi16);
+            case SettingId::kWifiStatus:
+                if (state_ && state_->wifiConnected) {
+                    if (state_->wifiIp[0]) {
+                        std::snprintf(valBuf, sizeof(valBuf), "%s", state_->wifiIp);
+                    } else {
+                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsWifiConnected));
+                    }
+                    return uikit::ListItemView::statusBadge(tr(lang, StrId::kSettingsWifiStatus),
+                                                            valBuf, gfx::icons::kWifi16);
+                }
+                if (state_ && state_->wifiConnecting) {
+                    return uikit::ListItemView::statusBadge(tr(lang, StrId::kSettingsWifiStatus),
+                                                            tr(lang, StrId::kSettingsWifiConnecting),
+                                                            gfx::icons::kWifi16);
+                }
+                return uikit::ListItemView::plain(tr(lang, StrId::kSettingsWifiStatus),
+                                                  tr(lang, StrId::kSettingsWifiNotConnected),
+                                                  gfx::icons::kWifi16);
+            case SettingId::kWifiConnect:
+                if (state_ && (state_->wifiConnected || state_->wifiConnecting)) {
+                    return uikit::ListItemView::action(tr(lang, StrId::kSettingsWifiDisconnect),
+                                                       tr(lang, StrId::kCommonRun),
+                                                       gfx::icons::kWifi16);
+                }
+                return uikit::ListItemView::action(tr(lang, StrId::kSettingsWifiConnect),
+                                                   tr(lang, StrId::kCommonRun),
+                                                   gfx::icons::kWifi16);
+            case SettingId::kWifiAutoConnect:
+                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsWifiAutoConnect),
+                                                   cfg_ && cfg_->wifiAutoConnectEnabled,
+                                                   gfx::icons::kRefreshCw16);
+            case SettingId::kWifiForget:
+                return uikit::ListItemView::action(
+                    tr(lang, StrId::kSettingsWifiForget),
+                    cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid : tr(lang, StrId::kSettingsWifiNetworkNone),
+                    gfx::icons::kTrash16);
+            case SettingId::kWifiTransfer:
+                return uikit::ListItemView::navigation(tr(lang, StrId::kSettingsWifiTransfer),
+                                                       nullptr, gfx::icons::kGlobe16);
             case SettingId::kFileManagerMode:
                 return uikit::ListItemView::selector(
                     tr(lang, StrId::kSettingsFileManagerMode),

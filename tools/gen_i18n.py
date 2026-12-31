@@ -552,31 +552,6 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
         "    return *locale == '\\0' || *locale == '-' || *locale == '_';",
         "}",
         "",
-        "#if INKSLIP_USE_PROGMEM",
-        f"constexpr size_t kTrSlotCount = {TR_SLOT_COUNT}u;",
-        f"constexpr size_t kTrSlotBytes = {TR_SLOT_BYTES}u;",
-        "char g_trSlots[kTrSlotCount][kTrSlotBytes];",
-        "uint8_t g_trSlotNext = 0u;",
-        "",
-        "const char* readProgmemStr(const char* const* ptrAddr) {",
-        "    const char* pgm = reinterpret_cast<const char*>(INKSLIP_PGM_READ_PTR(ptrAddr));",
-        "    char* dst = g_trSlots[g_trSlotNext];",
-        "    g_trSlotNext = static_cast<uint8_t>((g_trSlotNext + 1u) % kTrSlotCount);",
-        "    if (!pgm) {",
-        "        dst[0] = '\\0';",
-        "        return dst;",
-        "    }",
-        "    INKSLIP_PGM_STRNCPY(dst, pgm, kTrSlotBytes - 1u);",
-        "    dst[kTrSlotBytes - 1u] = '\\0';",
-        "    return dst;",
-        "}",
-        "#else",
-        "const char* readProgmemStr(const char* const* ptrAddr) {",
-        "    const char* s = *ptrAddr;",
-        "    return s ? s : \"\";",
-        "}",
-        "#endif",
-        "",
     ]
 
     codes = [d["_meta"]["code"] for _, d in locales]
@@ -598,62 +573,100 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
     )
     lines.append("")
 
-    def emit_string_table(prefix: str, rows: list[list[str]], table_name: str, row_dim: str) -> None:
-        for r_idx, row in enumerate(rows):
-            for c_idx, val in enumerate(row):
-                lines.append(f"const char {prefix}_{r_idx}_{c_idx}[] I18N_PROGMEM = {c_escape(val)};")
-        lines.append(f"const char* const {table_name}[{row_dim}][kLangCount] I18N_PROGMEM = {{")
-        for r_idx in range(len(rows)):
-            ptrs = ", ".join(f"{prefix}_{r_idx}_{c_idx}" for c_idx in range(lang_count))
-            lines.append(f"    {{{ptrs}}},")
+    # Store each null-terminated translation once. Offsets are UTF-8 bytes,
+    # independent of the host's pointer width and the number of Unicode scalars.
+    offsets: dict[str, int] = {}
+    pool_bytes = 0
+
+    def offset_row(values: list[str]) -> str:
+        nonlocal pool_bytes
+        for value in values:
+            if "\0" in value:
+                raise ValueError("Firmware translations cannot contain embedded NULs")
+            if value not in offsets:
+                offsets[value] = pool_bytes
+                pool_bytes += len(value.encode("utf-8")) + 1
+        return "{" + ", ".join(f"{offsets[value]}u" for value in values) + "}"
+
+    def emit_string_table(rows: list[list[str]], table_name: str, row_dim: str) -> None:
+        lines.append(f"const uint16_t {table_name}[{row_dim}][kLangCount] I18N_PROGMEM = {{")
+        for row in rows:
+            lines.append(f"    {offset_row(row)},")
         lines.append("};")
         lines.append("")
 
-    def emit_1d_lang_table(prefix: str, vals: list[str], table_name: str) -> None:
-        for c_idx, val in enumerate(vals):
-            lines.append(f"const char {prefix}_{c_idx}[] I18N_PROGMEM = {c_escape(val)};")
-        ptrs = ", ".join(f"{prefix}_{c_idx}" for c_idx in range(lang_count))
-        lines.append(f"const char* const {table_name}[kLangCount] I18N_PROGMEM = {{{ptrs}}};")
+    def emit_1d_lang_table(vals: list[str], table_name: str) -> None:
+        lines.append(f"const uint16_t {table_name}[kLangCount] I18N_PROGMEM = {offset_row(vals)};")
         lines.append("")
 
-    emit_1d_lang_table("kNative", [d["_meta"]["nativeName"] for _, d in locales], "kLocaleNativeNames")
+    emit_1d_lang_table([d["_meta"]["nativeName"] for _, d in locales], "kLocaleNativeNames")
 
     # Main StrId table
     str_rows = [
         [d["firmware"]["strings"][group][key] for _, d in locales]
         for group, key, _, _ in fw_entries
     ]
-    emit_string_table("kS", str_rows, "kStrings", "kStrCount")
+    emit_string_table(str_rows, "kStrings", "kStrCount")
 
     # Weekdays
     wd_rows = [[d["firmware"]["weekdays"][i] for _, d in locales] for i in range(7)]
-    emit_string_table("kWd", wd_rows, "kWeekdays", "7")
+    emit_string_table(wd_rows, "kWeekdays", "7")
 
     # Weather conditions
     wc_rows = [[d["shared"]["weather"]["cond"][k] for _, d in locales] for k in WEATHER_COND_KEYS]
-    emit_string_table("kWc", wc_rows, "kWeatherConds", "kWeatherCondCount")
+    emit_string_table(wc_rows, "kWeatherConds", "kWeatherCondCount")
 
     # Weather day slots
     wday_rows = [[d["shared"]["weather"]["day"][k] for _, d in locales] for k in WEATHER_DAY_KEYS]
-    emit_string_table("kWday", wday_rows, "kWeatherDays", "kWeatherDayCount")
+    emit_string_table(wday_rows, "kWeatherDays", "kWeatherDayCount")
 
     # Duration formats
-    emit_1d_lang_table("kDurM", [d["firmware"]["duration"]["minutesFmt"] for _, d in locales], "kDurMinFmts")
-    emit_1d_lang_table("kDurHm", [d["firmware"]["duration"]["hoursMinutesFmt"] for _, d in locales], "kDurHourMinFmts")
+    emit_1d_lang_table([d["firmware"]["duration"]["minutesFmt"] for _, d in locales], "kDurMinFmts")
+    emit_1d_lang_table([d["firmware"]["duration"]["hoursMinutesFmt"] for _, d in locales], "kDurHourMinFmts")
 
     # Lunar
-    emit_1d_lang_table("kLunLeap", [d["firmware"]["lunar"]["leapPrefix"] for _, d in locales], "kLunarLeapPrefixes")
+    emit_1d_lang_table([d["firmware"]["lunar"]["leapPrefix"] for _, d in locales], "kLunarLeapPrefixes")
     lf_rows = [[d["firmware"]["lunar"]["festivals"][k] for _, d in locales] for k in LUNAR_FESTIVAL_KEYS]
-    emit_string_table("kLf", lf_rows, "kLunarFestivals", "kLunarFestCount")
+    emit_string_table(lf_rows, "kLunarFestivals", "kLunarFestCount")
     lm_rows = [[d["firmware"]["lunar"]["months"][i] for _, d in locales] for i in range(12)]
-    emit_string_table("kLm", lm_rows, "kLunarMonths", "12")
+    emit_string_table(lm_rows, "kLunarMonths", "12")
     ld_rows = [[d["firmware"]["lunar"]["days"][i] for _, d in locales] for i in range(30)]
-    emit_string_table("kLd", ld_rows, "kLunarDays", "30")
+    emit_string_table(ld_rows, "kLunarDays", "30")
 
     # Sample book title, fallback lines, and PROGMEM body
-    emit_1d_lang_table("kSbTitle", [d["firmware"]["sampleBook"]["title"] for _, d in locales], "kSampleTitles")
+    emit_1d_lang_table([d["firmware"]["sampleBook"]["title"] for _, d in locales], "kSampleTitles")
     sb_fb_rows = [[d["firmware"]["sampleBook"]["fallbackLines"][i] for _, d in locales] for i in range(5)]
-    emit_string_table("kSbFb", sb_fb_rows, "kSampleFallbackLines", "5")
+    emit_string_table(sb_fb_rows, "kSampleFallbackLines", "5")
+
+    if pool_bytes > 65536:
+        raise ValueError(f"Firmware translation pool exceeds 16-bit offsets ({pool_bytes} bytes)")
+    lines.append("const char kTextPool[] I18N_PROGMEM =")
+    # The final literal gets its terminator from the compiler.
+    lines.append(' "\\0"\n'.join(f"    {c_escape(value)}" for value in offsets) + ";")
+    lines.extend([
+        f'static_assert(sizeof(kTextPool) == {pool_bytes}u, "Expected UTF-8 translation bytes");',
+        "",
+        "#if INKSLIP_USE_PROGMEM",
+        f"constexpr size_t kTrSlotCount = {TR_SLOT_COUNT}u;",
+        f"constexpr size_t kTrSlotBytes = {TR_SLOT_BYTES}u;",
+        "char g_trSlots[kTrSlotCount][kTrSlotBytes];",
+        "uint8_t g_trSlotNext = 0u;",
+        "#endif",
+        "",
+        "const char* readProgmemStr(const uint16_t* offset) {",
+        "    const char* text = kTextPool + INKSLIP_PGM_READ_U16(offset);",
+        "#if INKSLIP_USE_PROGMEM",
+        "    char* dst = g_trSlots[g_trSlotNext];",
+        "    g_trSlotNext = static_cast<uint8_t>((g_trSlotNext + 1u) % kTrSlotCount);",
+        "    INKSLIP_PGM_STRNCPY(dst, text, kTrSlotBytes - 1u);",
+        "    dst[kTrSlotBytes - 1u] = '\\0';",
+        "    return dst;",
+        "#else",
+        "    return text;",
+        "#endif",
+        "}",
+        "",
+    ])
 
     body_lens: list[int] = []
     for c_idx, (_, d) in enumerate(locales):
@@ -707,6 +720,10 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
         "    return static_cast<Lang>((langIdx(lang) + 1u) % kLangCount);",
         "}",
         "",
+        "// Keep offset decoding shared across the many UI call sites under LTO.",
+        "#if defined(__GNUC__) || defined(__clang__)",
+        "__attribute__((noinline))",
+        "#endif",
         "const char* tr(Lang lang, StrId id) {",
         "    const size_t idx = static_cast<size_t>(id);",
         "    if (idx >= kStrCount) return \"\";",

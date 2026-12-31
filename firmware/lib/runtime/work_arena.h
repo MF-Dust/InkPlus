@@ -40,8 +40,7 @@ struct FilesWorkspace {
     uint8_t pendingImage = 0u;  // Directory index + 1, or zero when saved.
     bool saveImageWhenIdle = false;
     char currentDir[160]{};
-    char partitionTitle[36]{};
-    core::StorageStats internalStats{};
+    char storageText[36]{};  // Internal capacity at the simple root, partition title inside an SD root.
     vfs::VfsReadStream previewStream;
     gfx::ImagePreview preview;
 

@@ -39,7 +39,8 @@ public:
     void close();
     void rewind(uint32_t startOffset);
     bool beforeWindow(uint32_t offset) const {
-        return basePage_ != 0 && offset < offsets_[0];
+        const uint32_t first = firstCachedPage();
+        return first != 0 && offset < offsets_[first % kCacheCap];
     }
 
     uint16_t stepIndex(const core::IReadStream& stream, const TextPaginator& paginator,
@@ -61,14 +62,16 @@ public:
     bool persist();
 
 private:
+    uint32_t firstCachedPage() const {
+        return header_.indexedPages > kCacheCap ? header_.indexedPages - kCacheCap : 0u;
+    }
     static uint32_t computeHeaderCrc(const Header& h);
     bool tryLoadFromVfs();
 
     vfs::MountTable* vfs_ = nullptr;
     char cachePath_[64]{};
     Header header_{};
-    uint32_t offsets_[kCacheCap]{};
-    uint32_t basePage_ = 0u;
+    uint32_t offsets_[kCacheCap]{};  // Logical page p lives at p % kCacheCap.
     bool dirty_ = false;
     bool loadedFromCache_ = false;
 };

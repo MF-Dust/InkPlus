@@ -126,6 +126,11 @@ public:
         kSdEnabled,
         kSdMaxFreq,
         kWifiNetwork,
+        kWifiStatus,
+        kWifiConnect,
+        kWifiAutoConnect,
+        kWifiForget,
+        kWifiTransfer,
         kBatteryCal,
         kClearCache,
         kHardwareInfo,
@@ -146,7 +151,7 @@ public:
                 core::Rect viewport, core::Rect damage) override;
 
 private:
-    static constexpr uint8_t kGroupCount = 5u;
+    static constexpr uint8_t kGroupCount = 6u;
     static constexpr uint16_t kDlgLanguage = 400u;
     static constexpr uint16_t kDlgFontSize = 401u;
     static constexpr uint16_t kDlgStandby = 402u;
@@ -177,6 +182,8 @@ private:
     static constexpr uint16_t kDlgOrientation = 426u;
     static constexpr uint16_t kDlgStartupScreen = 427u;
     static constexpr uint16_t kDlgWifiNetwork = 431u;
+    static constexpr uint16_t kDlgWifiAction = 432u;
+    static constexpr uint16_t kDlgWifiForgetConfirm = 433u;
     static constexpr uint16_t kDlgWeatherInterval = 440u;
     static constexpr uint16_t kDlgRegion = 428u;
     static constexpr uint16_t kDlgRtcChip = 429u;
@@ -188,6 +195,7 @@ private:
     void syncList(core::Rect viewport);
     void enterInfoPage(uint8_t page, runtime::ScreenContext& ctx);
     void refreshInfoStats(runtime::ScreenContext& ctx);
+    uint8_t wifiActionSlot_ = 0u;
     uikit::ListItemView infoItem(uint16_t index, char* valBuf, size_t valCap,
                                  char* auxBuf, size_t auxCap) const;
 

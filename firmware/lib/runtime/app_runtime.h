@@ -33,6 +33,8 @@ struct RuntimeHooks {
     void (*onConfigChanged)(void* userData) = nullptr;
     void (*onRequestTimeSync)(void* userData, bool manual) = nullptr;
     void (*onRequestWeatherSync)(void* userData, bool manual) = nullptr;
+    void (*onConnectWifi)(void* userData) = nullptr;
+    void (*onDisconnectWifi)(void* userData) = nullptr;
 };
 
 // Unified zero-heap ScreenStack + Event/Command runtime shared identically by embedded & native_sim (ADR-0004).

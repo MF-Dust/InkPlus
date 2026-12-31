@@ -8,6 +8,7 @@
 #include <ESP8266WiFi.h>
 #include <WiFiClient.h>
 #include <cstddef>
+#include <cstdio>
 
 namespace net::a7 {
 
@@ -119,9 +120,20 @@ public:
     void persistent(bool) {}
     void mode(WiFiMode_t mode) { mode_ = mode; }
     WiFiMode_t getMode() const { return mode_; }
-    void begin(const char*, const char*) { mode_ = WIFI_STA; }
-    void disconnect(bool) { mode_ = WIFI_OFF; }
+    void begin(const char* ssid, const char*) {
+        mode_ = WIFI_STA;
+        if (ssid && ssid[0]) {
+            std::snprintf(staSsid_, sizeof(staSsid_), "%s", ssid);
+        } else {
+            staSsid_[0] = '\0';
+        }
+    }
+    void disconnect(bool) {
+        mode_ = WIFI_OFF;
+        staSsid_[0] = '\0';
+    }
     int status() const { return mode_ == WIFI_STA ? WL_CONNECTED : WL_DISCONNECTED; }
+    const char* staSsid() const { return staSsid_; }
     bool softAP(const char*, const char*, int, int, int) { return true; }
     IPAddress localIP() const { return IPAddress(127, 0, 0, 1); }
     IPAddress softAPIP() const { return localIP(); }
@@ -134,6 +146,7 @@ public:
 
 private:
     WiFiMode_t mode_ = WIFI_OFF;
+    char staSsid_[33]{};
 };
 
 }  // namespace net::a7

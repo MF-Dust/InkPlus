@@ -46,6 +46,10 @@ struct AppState {
     uint8_t indoorConsecutiveFailures = 0u;
     bool sdMounted = false;
     bool transferActive = false;
+    bool wifiConnected = false;
+    bool wifiConnecting = false;
+    int8_t wifiRssi = 0;
+    char wifiIp[16]{};
     bool autoTurnActive = false;
     char pendingBookPath[128]{};
     services::WeatherSnapshot weather{};
