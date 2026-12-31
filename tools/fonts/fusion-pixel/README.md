@@ -8,7 +8,7 @@ InkSlip 使用未经修改的简体中文等宽 TTF，来自 [Fusion Pixel Font 
 
 | 输出 | 字符来源与用途 |
 | --- | --- |
-| Emergency Font | 可打印 ASCII 和 [界面文案](../../../locales/)，编入固件。没有卡或系统字库时仍可使用菜单和恢复提示 |
+| Emergency Font（ROM 内嵌） | 默认包含 `standard` 字符集（GB2312 + 补充字符 + ASCII + 界面文案，9,048 字形，约 145 KB PROGMEM、0 B 静态 RAM）。无需 MicroSD 或 LittleFS 资源镜像即可开箱完整阅读；传 `--emergency-charset minimal` 可退回旧的仅 UI 精简模式（约 10 KB） |
 | External Font，`standard` | 生成器默认选项，覆盖 GB2312、[补充字符](../../full_font_extra.txt)和界面字符中的可用字形。适合空间紧张的设备 |
 | External Font，`full` | 从源字体的映射中选取可用字形，排除预组合韩文音节和控制字符等。标准 LittleFS 安装镜像使用此选项 |
 
@@ -20,7 +20,7 @@ python tools/gen_builtin_fonts.py --rfnt-only --rfnt-charset standard --rfnt-out
 python tools/gen_builtin_fonts.py --rfnt-only --rfnt-charset full --rfnt-out tools/fonts/fusion12.rfnt
 ```
 
-[生成器](../../gen_builtin_fonts.py)会报告字形数、跳过数和体积。以本版资源为例，应急字库 433 个字形，生成器估算 8,528 B。标准外置文件 8,834 个字形、295,237 B，完整外置文件 26,753 个字形、890,347 B。文案或字体变化后以重新生成的结果为准。通常构建会按需更新应急字库，`python tools/device.py images` 会独立生成完整资源。
+[生成器](../../gen_builtin_fonts.py)会报告字形数、补字数、跳过数和体积。默认通过 `--fallback-font auto` 自动探测本机开源简体中文字体（优先更纱黑体 SC，其次思源黑体 SC）在 `mono` 模式下补齐 `fusion-pixel` 缺失的 `GB2312`、`full_font_extra.txt` 及必需 UI 字形；传 `--fallback-font <路径>` 可指定字体，传 `--fallback-font none` 可禁用补字。以本版资源为例，无补字时标准外置文件 8,834 个字形、295,237 B，完整外置文件 26,753 个字形、890,347 B；启用更纱黑体 SC 补字后可覆盖全部 `GB2312` 与扩展字表。通常构建会按需更新应急字库，`python tools/device.py images` 会独立生成完整资源。
 
 ## 选择和恢复
 

@@ -22,7 +22,7 @@ TARGET_PROFILES: Dict[str, Dict[str, object]] = {
         "prefix": "xtensa-lx106-elf-",
         "flash_limit": 1044464,      # 1,044,464 B usable sketch slot (4m2m)
         "ram_limit": 81920,          # 80 KB DRAM
-        "max_flash_bytes": 678900,   # <= 65% of 1,044,464 B (leaves ~365 KB for M3/M4)
+        "max_flash_bytes": 825000,   # <= 79.0% of 1,044,464 B (includes ~145 KB ROM standard CJK font, ADR-0040)
         "max_ram_bytes": 53248,      # <= 65% of 81,920 B (leaves >= 28 KB for 4 KB stack + Wi-Fi/HTTP heap)
         "rodata_in_dram": True,      # On ESP8266 non-PROGMEM .rodata occupies DRAM
     },
@@ -31,7 +31,7 @@ TARGET_PROFILES: Dict[str, Dict[str, object]] = {
         "prefix": "xtensa-esp32-elf-",
         "flash_limit": 1507328,      # 4 MB dual-OTA app slot
         "ram_limit": 327680,         # 320 KB DRAM
-        "max_flash_bytes": 1055130,  # <= 70% of 1,507,328 B
+        "max_flash_bytes": 1205000,  # <= 79.9% of 1,507,328 B (includes ~145 KB ROM standard CJK font, ADR-0040)
         "max_ram_bytes": 114688,     # <= 35% of 327,680 B
         "rodata_in_dram": False,
     },
@@ -40,8 +40,8 @@ TARGET_PROFILES: Dict[str, Dict[str, object]] = {
         "prefix": "riscv32-esp-elf-",
         "flash_limit": 1507328,
         "ram_limit": 327680,
-        "max_flash_bytes": 1055130,  # <= 70%
-        "max_ram_bytes": 114688,     # <= 35%
+        "max_flash_bytes": 1205000,  # <= 79.9% (includes ~145 KB ROM standard CJK font, ADR-0040)
+        "max_ram_bytes": 114688,     # <= 35% of 327,680 B
         "rodata_in_dram": False,
     },
     "esp32s3": {
@@ -49,7 +49,7 @@ TARGET_PROFILES: Dict[str, Dict[str, object]] = {
         "prefix": "xtensa-esp32s3-elf-",
         "flash_limit": 1507328,
         "ram_limit": 327680,
-        "max_flash_bytes": 1055130,  # <= 70%
+        "max_flash_bytes": 1205000,  # <= 79.9% (includes ~145 KB ROM standard CJK font, ADR-0040)
         "max_ram_bytes": 114688,     # <= 35%
         "rodata_in_dram": False,
     },

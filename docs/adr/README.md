@@ -45,3 +45,4 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0037 | 模拟 | [A7 LX106 的本机模拟网络](0037-a7-sim-network.md) | 仅在传书期间开放回环端口，复用固件配对、HTTP 路由和 LittleFS |
 | 0038 | 文件 | [最近图片](0038-recent-image.md) | 文件根入口、私有路径记录与离线恢复 |
 | 0039 | 网络 | [设备端选择 Wi-Fi 与按需同步](0039-selected-wifi-sync.md) | 时钟、天气与 RSS 使用当前选定的网络 |
+| 0040 | 字库 | [将 12px 标准 CJK 字库直接嵌入固件 ROM](0040-rom-embedded-standard-cjk-font.md) | 修订 0002，11×11 位流内嵌 9,048 字（~145 KB PROGMEM、0 B 静态 RAM），补齐 214 缺字 |

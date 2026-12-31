@@ -35,7 +35,82 @@ MONO_PREFERRED_STEMS = (
     "boutiquebitmap",
     "zpix",
     "ark-pixel",
+    "sarasa",
 )
+
+DEFAULT_FALLBACK_FONTS = (
+    pathlib.Path("/usr/share/fonts/sarasa-ui-sc/SarasaGothicSC-Regular.ttf"),
+    pathlib.Path("/usr/share/fonts/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf"),
+    pathlib.Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+)
+
+
+def find_default_fallback_font() -> pathlib.Path | None:
+    """Locate a locally installed SC fallback font without bundling multi-MB TTFs."""
+    for candidate in DEFAULT_FALLBACK_FONTS:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def resolve_fallback_font(spec: str | pathlib.Path | None) -> pathlib.Path | None:
+    if spec is None:
+        return find_default_fallback_font()
+    if isinstance(spec, pathlib.Path):
+        return spec if spec.is_file() else None
+    raw = spec.strip()
+    if not raw or raw.lower() == "none":
+        return None
+    if raw.lower() == "auto":
+        return find_default_fallback_font()
+    p = pathlib.Path(raw)
+    if not p.is_file():
+        raise FileNotFoundError(f"Fallback font not found: {p}")
+    return p
+
+
+def clamp_bitmap_box(
+    cp: int,
+    gw: int,
+    gh: int,
+    off_x: int,
+    off_y: int,
+    adv: int,
+    box_px: int,
+    packed: bytes,
+) -> tuple[int, int, int, int, int, bytes]:
+    """Crop a 1-bit MSB-first glyph bitmap to fit within box_px x box_px."""
+    if gw <= 0 or gh <= 0:
+        target_adv = (box_px // 2) if cp < 0x80 else box_px
+        return 0, 0, target_adv, 0, 0, b""
+    target_adv = adv
+    if box_px == 12 and target_adv not in (6, 12):
+        target_adv = 6 if (cp < 0x80 or gw <= 6) else 12
+    else:
+        target_adv = max(1, min(box_px, target_adv))
+
+    src_rb = (gw + 7) // 8
+    sx0 = max(0, (gw - box_px) // 2) if gw > box_px else 0
+    new_gw = min(gw, box_px)
+    sy0 = max(0, (gh - box_px) // 2) if gh > box_px else 0
+    new_gh = min(gh, box_px)
+
+    if new_gw != gw or new_gh != gh:
+        dst_rb = (new_gw + 7) // 8
+        out = bytearray(dst_rb * new_gh)
+        for y in range(new_gh):
+            sbase = (sy0 + y) * src_rb
+            dbase = y * dst_rb
+            for x in range(new_gw):
+                sx = sx0 + x
+                if packed[sbase + (sx >> 3)] & (0x80 >> (sx & 7)):
+                    out[dbase + (x >> 3)] |= (0x80 >> (x & 7))
+        packed = bytes(out)
+        off_y += sy0
+
+    off_x = max(0, min(max(0, target_adv - new_gw), off_x))
+    off_y = max(0, min(box_px - new_gh, off_y))
+    return new_gw, new_gh, target_adv, off_x, off_y, packed
 
 
 def resolve_mode(raw_mode: str, font_path: pathlib.Path | None) -> str:
@@ -321,22 +396,34 @@ def bitmap_lines(name: str, data: bytes) -> list[str]:
     return lines + ["};", ""]
 
 
-def generate_emergency_font(repo_root: pathlib.Path, force: bool = False) -> int:
-    """Generate the ~14 KB embedded Emergency Font (`firmware/lib/gfx/emergency_font_data.inc`)."""
+def generate_emergency_font(
+    repo_root: pathlib.Path,
+    force: bool = False,
+    fallback_font: str | pathlib.Path | None = "auto",
+    charset: str = "standard",
+) -> int:
+    """Generate the embedded 12px ROM font (`firmware/lib/gfx/emergency_font_data.inc`)."""
     font_path = repo_root / "tools/fonts/fusion-pixel/fusion-pixel-12px-monospaced-zh_hans.ttf"
     if not font_path.is_file():
         raise FileNotFoundError(f"Required Fusion Pixel font missing: {font_path}")
 
     locales = sorted((repo_root / "locales").glob("*.json"))
+    extra_path = repo_root / "tools/full_font_extra.txt"
     out_path = repo_root / "firmware/lib/gfx/emergency_font_data.inc"
+    fb_path = resolve_fallback_font(fallback_font)
 
-    digest = hashlib.sha256(b"inkslip-v2-emergency-font")
-    for path in (pathlib.Path(__file__), font_path, *locales):
-        digest.update(path.read_bytes())
+    digest = hashlib.sha256(f"inkslip-v2-rom-font:{charset}".encode("ascii"))
+    for path in (pathlib.Path(__file__), font_path, extra_path, *locales):
+        if path.is_file():
+            digest.update(path.read_bytes())
+    if fb_path is not None and fb_path.is_file():
+        digest.update(str(fb_path).encode("utf-8"))
+        st = fb_path.stat()
+        digest.update(f"{st.st_size}:{st.st_mtime_ns}".encode("ascii"))
     stamp = digest.hexdigest()[:32]
 
     if not force and read_existing_stamp(out_path) == stamp:
-        print("[FONT] Emergency Font 12px up to date")
+        print(f"[FONT] Embedded ROM Font 12px ({charset}) up to date")
         return 0
 
     from PIL import Image, ImageDraw, ImageFont
@@ -344,17 +431,31 @@ def generate_emergency_font(repo_root: pathlib.Path, force: bool = False) -> int
     font = ImageFont.truetype(str(font_path), size=12)
     shift = compute_vertical_shift(font, 12, "mono")
     required = set(collect_ui_chars([], locales))
+    target_cps = set(required)
+    if charset == "standard":
+        target_cps.update(collect_gb2312_chars())
+        target_cps.update(collect_extra_chars(extra_path))
     missing = render_glyph(font, None, "\uFFFE", "mono", 128, shift, Image, ImageDraw)
+
+    fb_font = ImageFont.truetype(str(fb_path), size=12) if fb_path is not None else None
+    fb_shift = compute_vertical_shift(fb_font, 12, "mono") if fb_font is not None else 0
+    fb_missing = (
+        render_glyph(fb_font, None, "\uFFFE", "mono", 128, fb_shift, Image, ImageDraw)
+        if fb_font is not None
+        else None
+    )
 
     entries = []
     variable = bytearray()
     blocks: dict[int, list[int]] = {}
     fixed = bytearray()
     fixed_count = 0
+    fb_used = 0
+    skipped = 0
     pending = bits = 0
     glyph_hash = hashlib.sha256()
 
-    for cp in sorted(required):
+    for cp in sorted(target_cps):
         ch = chr(cp)
         w, h, advance, x, y, bitmap = render_glyph(font, None, ch, "mono", 128, shift, Image, ImageDraw)
         if (
@@ -363,7 +464,20 @@ def generate_emergency_font(repo_root: pathlib.Path, force: bool = False) -> int
             or h > 12
             or (not ch.isspace() and (not any(bitmap) or (w, h, bitmap) == (missing[0], missing[1], missing[5])))
         ):
-            raise ValueError(f"Fusion Pixel is missing required Emergency Font UI glyph U+{cp:04X}")
+            filled = False
+            if fb_font is not None and fb_missing is not None:
+                fw, fh, fadv, fx, fy, fbm = render_glyph(
+                    fb_font, None, ch, "mono", 128, fb_shift, Image, ImageDraw
+                )
+                if ch.isspace() or (any(fbm) and (fw, fh, fbm) != (fb_missing[0], fb_missing[1], fb_missing[5])):
+                    w, h, advance, x, y, bitmap = clamp_bitmap_box(cp, fw, fh, fx, fy, fadv, 12, fbm)
+                    fb_used += 1
+                    filled = True
+            if not filled:
+                if cp in required:
+                    raise ValueError(f"Primary and fallback fonts missing required UI glyph U+{cp:04X}")
+                skipped += 1
+                continue
         w, bitmap = bake_left_bearing(w, h, x, advance, 12, bitmap)
         glyph_hash.update(struct.pack("<IBBBb", cp, w, h, advance, y))
         glyph_hash.update(bitmap)
@@ -417,12 +531,17 @@ def generate_emergency_font(repo_root: pathlib.Path, force: bool = False) -> int
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     size = len(fixed) + len(variable) + 8 * len(blocks) + 12 * len(entries)
-    print(f"[FONT] Emergency Font 12px: {count} glyphs ({fixed_count} packed), {size} B Flash")
+    extra_msg = f", fallback {fb_used}" if fb_used else ""
+    skip_msg = f", skipped {skipped}" if skipped else ""
+    print(f"[FONT] Embedded ROM Font 12px ({charset}): {count} glyphs ({fixed_count} packed{extra_msg}{skip_msg}), {size} B Flash")
     return 0
 
 
 def generate_system_rfnt(
-    repo_root: pathlib.Path, out_path: pathlib.Path, charset: str = "standard"
+    repo_root: pathlib.Path,
+    out_path: pathlib.Path,
+    charset: str = "standard",
+    fallback_font: str | pathlib.Path | None = "auto",
 ) -> int:
     """Generate the standalone 12px CJK .rfnt v1 asset for /usr/fonts/fusion12.rfnt."""
     font_path = repo_root / "tools/fonts/fusion-pixel/fusion-pixel-12px-monospaced-zh_hans.ttf"
@@ -437,6 +556,9 @@ def generate_system_rfnt(
     shift = compute_vertical_shift(font, 12, "mono")
     required = set(collect_ui_chars([], locales))
     cps = set(required)
+    # Always include GB2312 + General Standard Han extras even in full mode so fallback fills gaps.
+    cps.update(collect_gb2312_chars())
+    cps.update(collect_extra_chars(repo_root / "tools/full_font_extra.txt"))
     if charset == "full":
         # Full Fusion Pixel CJK/BMP/non-BMP Han minus precomposed Hangul syllables, C1 controls,
         # BOM/noncharacters, and U+FFFD (FontRenderer draws a crisp hollow '□' for U+FFFD).
@@ -448,15 +570,21 @@ def generate_system_rfnt(
             and not (0x7F <= cp <= 0x9F)
             and cp not in (0xFEFF, 0xFFFD, 0xFFFE, 0xFFFF)
         )
-    else:
-        # Standard charset: GB2312 + General Standard Chinese Characters + typography + UI chars.
-        cps.update(collect_gb2312_chars())
-        cps.update(collect_extra_chars(repo_root / "tools/full_font_extra.txt"))
+
+    fb_path = resolve_fallback_font(fallback_font)
+    fb_font = ImageFont.truetype(str(fb_path), size=12) if fb_path is not None else None
+    fb_shift = compute_vertical_shift(fb_font, 12, "mono") if fb_font is not None else 0
+    fb_missing = (
+        render_glyph(fb_font, None, "\uFFFE", "mono", 128, fb_shift, Image, ImageDraw)
+        if fb_font is not None
+        else None
+    )
 
     missing = render_glyph(font, None, "\uFFFE", "mono", 128, shift, Image, ImageDraw)
     raw_entries = []
     bitmaps = bytearray()
     skipped = 0
+    fb_used = 0
 
     for cp in sorted(cps):
         ch = chr(cp)
@@ -467,10 +595,20 @@ def generate_system_rfnt(
             or h > 12
             or (not ch.isspace() and (not any(packed) or (w, h, packed) == (missing[0], missing[1], missing[5])))
         ):
-            if cp in required:
-                raise ValueError(f"Fusion Pixel is missing required glyph U+{cp:04X}")
-            skipped += 1
-            continue
+            filled = False
+            if fb_font is not None and fb_missing is not None:
+                fw, fh, fadv, fx, fy, fbm = render_glyph(
+                    fb_font, None, ch, "mono", 128, fb_shift, Image, ImageDraw
+                )
+                if ch.isspace() or (any(fbm) and (fw, fh, fbm) != (fb_missing[0], fb_missing[1], fb_missing[5])):
+                    w, h, adv, off_x, off_y, packed = clamp_bitmap_box(cp, fw, fh, fx, fy, fadv, 12, fbm)
+                    fb_used += 1
+                    filled = True
+            if not filled:
+                if cp in required:
+                    raise ValueError(f"Fusion Pixel is missing required glyph U+{cp:04X}")
+                skipped += 1
+                continue
         w, packed = bake_left_bearing(w, h, off_x, adv, 12, packed)
         rel_off = len(bitmaps)
         bitmaps.extend(packed)
@@ -499,9 +637,10 @@ def generate_system_rfnt(
         f.write(bitmaps)
 
     total_kb = out_path.stat().st_size / 1024.0
+    fb_label = f"fallback {fb_used}" + (f" via {fb_path.name}" if fb_path and fb_used else "")
     print(
         f"[FONT] System External Font {out_path.name}: "
-        f"{len(raw_entries)} glyphs (skipped {skipped}), {total_kb:.1f} KB"
+        f"{len(raw_entries)} glyphs ({fb_label}, skipped {skipped}), {total_kb:.1f} KB"
     )
     return 0
 
@@ -530,20 +669,41 @@ def main() -> int:
         action="store_true",
         help="Skip Emergency Font generation and only generate --rfnt-out",
     )
+    parser.add_argument(
+        "--emergency-charset",
+        choices=("standard", "minimal"),
+        default="standard",
+        help="Charset embedded in ROM emergency_font_data.inc: 'standard' (9,048 glyphs, ~145 KB) or 'minimal' (UI only, ~10 KB)",
+    )
+    parser.add_argument(
+        "--fallback-font",
+        default="auto",
+        help="SC fallback TTF/TTC for missing glyphs ('auto' probes Sarasa/Noto, 'none' disables)",
+    )
     args = parser.parse_args()
     repo_root = pathlib.Path(__file__).resolve().parent.parent
 
     if not args.rfnt_only:
-        rc = generate_emergency_font(repo_root, force=args.force)
+        rc = generate_emergency_font(
+            repo_root,
+            force=args.force,
+            fallback_font=args.fallback_font,
+            charset=args.emergency_charset,
+        )
         if rc != 0:
             return rc
 
     if args.rfnt_out is not None:
         out_path = args.rfnt_out if args.rfnt_out.is_absolute() else (repo_root / args.rfnt_out)
-        return generate_system_rfnt(repo_root, out_path, charset=args.rfnt_charset)
+        return generate_system_rfnt(
+            repo_root, out_path, charset=args.rfnt_charset, fallback_font=args.fallback_font
+        )
     elif args.rfnt_only:
         return generate_system_rfnt(
-            repo_root, repo_root / "tools/fonts/fusion12.rfnt", charset=args.rfnt_charset
+            repo_root,
+            repo_root / "tools/fonts/fusion12.rfnt",
+            charset=args.rfnt_charset,
+            fallback_font=args.fallback_font,
         )
     return 0
 

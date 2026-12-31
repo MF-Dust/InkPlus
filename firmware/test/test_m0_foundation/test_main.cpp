@@ -175,9 +175,9 @@ void test_emergency_font_budget_and_glyphs() {
     gfx::EmergencyFont font;
     TEST_ASSERT_EQUAL_UINT8(12u, font.pixelSize());
     TEST_ASSERT_EQUAL_UINT8(14u, font.lineHeight());
-    TEST_ASSERT_GREATER_THAN_UINT32(0u, gfx::EmergencyFont::glyphCount());
-    // ADR-0002: Emergency Font stays compact (~14 KB target; enforce strict 16 KB ceiling).
-    TEST_ASSERT_LESS_THAN_UINT32(16384u, gfx::EmergencyFont::storageBytes());
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(9000u, gfx::EmergencyFont::glyphCount());
+    // ADR-0040: Embedded standard CJK ROM font stays strictly under 160 KB PROGMEM (0 B RAM).
+    TEST_ASSERT_LESS_THAN_UINT32(163840u, gfx::EmergencyFont::storageBytes());
 
     uint8_t scratch[32] = {};
     gfx::GlyphMetrics gm{};
@@ -215,9 +215,27 @@ void test_emergency_font_budget_and_glyphs() {
     TEST_ASSERT_TRUE(font.measureAdvance(0x00B0u, degAdv));
     TEST_ASSERT_EQUAL_UINT8(6u, degAdv);
 
-    // Non-UI rare character should not be embedded in Emergency Font.
+    // Common CJK reading glyphs and Sarasa SC fallback glyphs must be embedded directly in ROM.
+    const uint32_t romExtra[] = {0x58A8u, 0x7B3Au, 0x2713u, 0x2717u, 0x20ACu, 0x3447u};  // 墨 笺 ✓ ✗ € 㑇
+    for (uint32_t cp : romExtra) {
+        uint8_t adv = 0;
+        TEST_ASSERT_TRUE(font.measureAdvance(cp, adv));
+        TEST_ASSERT_TRUE(font.loadGlyph(cp, gm, scratch, sizeof(scratch)));
+        TEST_ASSERT_NOT_NULL(gm.bitmap);
+        bool hasInk = false;
+        const size_t bytes = static_cast<size_t>((gm.width + 7u) / 8u) * gm.height;
+        for (size_t i = 0; i < bytes; ++i) {
+            if (gm.bitmap[i] != 0u) {
+                hasInk = true;
+                break;
+            }
+        }
+        TEST_ASSERT_TRUE(hasInk);
+    }
+
+    // Private-use codepoint must not be embedded in ROM font.
     uint8_t missingAdv = 0;
-    TEST_ASSERT_FALSE(font.measureAdvance(0x9FA0u, missingAdv));
+    TEST_ASSERT_FALSE(font.measureAdvance(0xE000u, missingAdv));
 }
 
 int main() {

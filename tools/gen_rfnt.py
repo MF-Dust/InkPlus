@@ -32,10 +32,12 @@ from gen_builtin_fonts import (  # noqa: E402
     AA_OVERSAMPLE,
     bake_left_bearing,
     build_gamma_lut,
+    clamp_bitmap_box,
     collect_extra_chars,
     collect_gb2312_chars,
     compute_vertical_shift,
     render_glyph,
+    resolve_fallback_font,
     resolve_mode,
 )
 
@@ -78,6 +80,7 @@ def generate_single_rfnt(
     Image,
     ImageDraw,
     ImageFont,
+    fallback_path: pathlib.Path | None = None,
 ) -> tuple[dict[int, tuple[int, int, int, int, bytes]], int, int]:
     """Generate one .rfnt v1 file and return (glyph_map_for_preview, glyph_count, skipped)."""
     font = ImageFont.truetype(str(font_path), size=px_size, index=face_index)
@@ -91,7 +94,7 @@ def generate_single_rfnt(
     )
     gamma_lut = build_gamma_lut(gamma) if mode == "aa" else None
 
-    # Probe .notdef so missing characters are omitted (letting Firmware fall back cleanly).
+    # Probe .notdef so missing characters are omitted (or filled from fallback_path).
     notdef_sig = None
     try:
         nd = render_glyph(font, font_aa, "\uFFFE", mode, threshold, v_shift, Image, ImageDraw, gamma_lut)
@@ -100,26 +103,51 @@ def generate_single_rfnt(
     except Exception:
         notdef_sig = None
 
+    fb_font = ImageFont.truetype(str(fallback_path), size=px_size) if fallback_path is not None else None
+    fb_shift = compute_vertical_shift(fb_font, px_size, "mono") if fb_font is not None else 0
+    fb_notdef = None
+    if fb_font is not None:
+        try:
+            fnd = render_glyph(fb_font, None, "\uFFFE", "mono", 128, fb_shift, Image, ImageDraw)
+            if fnd[0] > 0 and fnd[1] > 0 and fnd[5]:
+                fb_notdef = (fnd[0], fnd[1], fnd[5])
+        except Exception:
+            fb_notdef = None
+
     preview_cps = {ord(ch) for line in PREVIEW_LINES for ch in line}
     preview_map: dict[int, tuple[int, int, int, int, bytes]] = {}
 
     raw_entries = []
     bitmaps = bytearray()
     skipped = 0
+    fb_used = 0
 
     for cp in sorted_cps:
         ch = chr(cp)
         gw, gh, adv, off_x, off_y, packed = render_glyph(
             font, font_aa, ch, mode, threshold, v_shift, Image, ImageDraw, gamma_lut
         )
-        if (
+        is_missing = (
             notdef_sig is not None
             and cp >= 0x80
             and cp not in (0x25A1, 0x3000)
             and (gw, gh, packed) == notdef_sig
-        ):
-            skipped += 1
-            continue
+        )
+        if is_missing:
+            filled = False
+            if fb_font is not None:
+                fw, fh, fadv, fx, fy, fbm = render_glyph(
+                    fb_font, None, ch, "mono", 128, fb_shift, Image, ImageDraw
+                )
+                if ch.isspace() or (any(fbm) and (fb_notdef is None or (fw, fh, fbm) != fb_notdef)):
+                    gw, gh, adv, off_x, off_y, packed = clamp_bitmap_box(
+                        cp, fw, fh, fx, fy, fadv, px_size, fbm
+                    )
+                    fb_used += 1
+                    filled = True
+            if not filled:
+                skipped += 1
+                continue
 
         gw, packed = bake_left_bearing(gw, gh, off_x, adv, px_size, packed)
         rel_off = len(bitmaps)
@@ -150,8 +178,9 @@ def generate_single_rfnt(
             f.write(struct.pack("<IIBBBb", cp, base_offset + rel_off, gw, gh, adv, off_y))
         f.write(bitmaps)
 
+    fb_info = f", {fb_used} fallback" if fb_used else ""
     print(
-        f"Wrote {out_path} ({len(raw_entries)} glyphs, {skipped} missing skipped, "
+        f"Wrote {out_path} ({len(raw_entries)} glyphs{fb_info}, {skipped} missing skipped, "
         f"size={px_size}px, mode={mode}, v_shift={v_shift}, {out_path.stat().st_size} bytes)"
     )
     return preview_map, len(raw_entries), skipped
@@ -245,6 +274,7 @@ def main() -> int:
     )
     parser.add_argument("--from-text", nargs="*", default=[], help="Generate subset covering these UTF-8 text files")
     parser.add_argument("--out", required=True, help="Output .rfnt file path (or family prefix with --sizes)")
+    parser.add_argument("--fallback-font", default="", help="Optional fallback TTF/TTC for missing glyphs (path or 'auto')")
     parser.add_argument("--preview", default="", help="Optional path to save a 1-bit specimen PNG preview")
     args = parser.parse_args()
 
@@ -282,6 +312,7 @@ def main() -> int:
     else:
         jobs = [(args.size, base_out)]
 
+    fb_path = resolve_fallback_font(args.fallback_font) if args.fallback_font.strip() else None
     preview_sections = []
     for px_size, out_path in jobs:
         pmap, _cnt, _skip = generate_single_rfnt(
@@ -297,6 +328,7 @@ def main() -> int:
             Image=Image,
             ImageDraw=ImageDraw,
             ImageFont=ImageFont,
+            fallback_path=fb_path,
         )
         if args.preview:
             preview_sections.append((out_path.name, px_size, pmap))
