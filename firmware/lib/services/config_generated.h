@@ -72,6 +72,7 @@ enum class WeatherProvider : uint8_t {
     kSeniverse = 0u,
     kAmap = 1u,
     kCustomHttp = 2u,
+    kXiaomi = 3u,
 };
 
 enum class LocaleId : uint8_t {

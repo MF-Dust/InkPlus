@@ -1,5 +1,8 @@
+#include <new>
+#include "net/network_transport.h"
 #include "net/transfer_server_internal.h"
 #include "net/weather_sync.h"
+#include "weather_provider.h"
 
 namespace net {
 
@@ -285,6 +288,120 @@ void TransferServer::handleWeatherSync() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
     requestWeatherSync(true);
     sendOk();
+}
+
+void TransferServer::handleWeatherCities() {
+    if (!authorize(services::AuthLevel::kToken, false)) return;
+    if (!selectedSta()) {
+        sendErrorRaw("offline", 409u);
+        return;
+    }
+    String q = server_.arg(String(F("q")));
+    q.trim();
+    if (q.length() > 48u) {
+        sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
+        return;
+    }
+    char path[192]{};
+    if (q.length() == 0u) {
+        INKSLIP_PGM_STRNCPY(path, INKSLIP_PSTR("/wtr-v3/location/city/hots?locale=zh_cn"), sizeof(path) - 1u);
+    } else {
+        char encoded[144]{};
+        if (!services::urlEncodePercent(q.c_str(), encoded, sizeof(encoded))) {
+            sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
+            return;
+        }
+        INKSLIP_SNPRINTF_P(path, sizeof(path),
+                           INKSLIP_PSTR("/wtr-v3/location/city/search?name=%s&locale=zh_cn"),
+                           encoded);
+    }
+    auto* filter = new (std::nothrow) services::XiaomiCityFilter();
+    if (!filter) {
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    filter->reset();
+    TcpClient client;
+    client.setTimeout(3000u);
+    const char* host = "weatherapi.market.xiaomi.com";
+    bool ok = false;
+    if (client.connect(host, 80u)) {
+        client.print(F("GET "));
+        client.print(path);
+        client.print(F(" HTTP/1.0\r\nHost: weatherapi.market.xiaomi.com\r\n"
+                       "User-Agent: InkSlip/2\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"));
+        const uint32_t deadline = millis() + 6500u;
+        bool inBody = false;
+        bool statusLineDone = false;
+        bool statusOk = false;
+        char statusLine[48]{};
+        size_t statusLen = 0u;
+        char tail[4]{};
+        bool streamError = false;
+        while (static_cast<int32_t>(millis() - deadline) < 0) {
+            if (client.available() <= 0) {
+                if (!client.connected()) break;
+                delay(2);
+                yield();
+                continue;
+            }
+            int budget = 256;
+            while (budget-- > 0 && client.available() > 0) {
+                const int ch = client.read();
+                if (ch < 0) break;
+                const char c = static_cast<char>(ch);
+                if (!inBody) {
+                    if (!statusLineDone) {
+                        if (c == '\n') {
+                            statusLineDone = true;
+                            statusOk = (INKSLIP_PGM_STRSTR(statusLine, INKSLIP_PSTR(" 200")) != nullptr);
+                        } else if (c != '\r' && statusLen + 1u < sizeof(statusLine)) {
+                            statusLine[statusLen++] = c;
+                            statusLine[statusLen] = '\0';
+                        }
+                    }
+                    tail[0] = tail[1]; tail[1] = tail[2]; tail[2] = tail[3]; tail[3] = c;
+                    if (tail[0] == '\r' && tail[1] == '\n' && tail[2] == '\r' && tail[3] == '\n') {
+                        if (!statusOk) {
+                            streamError = true;
+                            break;
+                        }
+                        inBody = true;
+                    }
+                } else {
+                    if (!filter->feed(c)) {
+                        streamError = true;
+                        break;
+                    }
+                }
+            }
+            if (streamError || (inBody && filter->full())) break;
+        }
+        ok = inBody && !streamError;
+        client.stop();
+    }
+    if (!ok) {
+        delete filter;
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    JsonWriter w;
+    beginJson(200u, w);
+    w.arrayStart();
+    for (uint8_t i = 0u; i < filter->count(); ++i) {
+        const auto& c = filter->at(i);
+        w.objectStart();
+        w.key("name");
+        w.str(c.name);
+        w.key("affiliation");
+        w.str(c.affiliation);
+        w.key("locationKey");
+        w.str(c.locationKey);
+        w.objectEnd();
+    }
+    w.arrayEnd();
+    endJson(w);
+    delete filter;
 }
 
 void TransferServer::handleRss(bool write) {

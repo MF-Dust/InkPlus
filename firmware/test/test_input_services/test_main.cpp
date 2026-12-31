@@ -774,6 +774,132 @@ void test_weather_provider_requests_parsers_and_backoff() {
     TEST_ASSERT_TRUE(std::strstr(outBuf.data, "\"syncState\":\"ok\"") != nullptr);
 }
 
+static void test_xiaomi_weather_streaming_filter_and_large_payload() {
+    services::HttpRequestSpec req{};
+    services::WeatherSyncError err = services::WeatherSyncError::kNone;
+    // Xiaomi does not require an API key; supports bare city ID and "id|CityName".
+    TEST_ASSERT_EQUAL_UINT8(1u, services::weatherProviderStepCount(services::WeatherProvider::kXiaomi));
+    TEST_ASSERT_TRUE(services::buildWeatherRequest(
+        services::WeatherProvider::kXiaomi, "101010100|北京", "", 0u, req, err));
+    TEST_ASSERT_EQUAL_STRING("weatherapi.market.xiaomi.com", req.host);
+    TEST_ASSERT_EQUAL_UINT16(80u, req.port);
+    TEST_ASSERT_TRUE(std::strstr(req.path, "locationKey=weathercn%3A101010100") != nullptr);
+    TEST_ASSERT_TRUE(std::strstr(req.path, "appKey=weather20151024") != nullptr);
+    TEST_ASSERT_TRUE(services::buildWeatherRequest(
+        services::WeatherProvider::kXiaomi, "weathercn:101020100", "", 0u, req, err));
+    TEST_ASSERT_TRUE(std::strstr(req.path, "locationKey=weathercn:101020100") != nullptr);
+
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kClear),
+                            static_cast<uint8_t>(services::mapXiaomiCode(0)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kFog),
+                            static_cast<uint8_t>(services::mapXiaomiCode(53)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kRain),
+                            static_cast<uint8_t>(services::mapXiaomiCode(301)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kSnow),
+                            static_cast<uint8_t>(services::mapXiaomiCode(302)));
+    TEST_ASSERT_EQUAL_UINT8(2u, services::beaufortFromKmhTenths(100));
+    TEST_ASSERT_EQUAL_UINT8(0u, services::beaufortFromKmhTenths(5));
+    TEST_ASSERT_EQUAL_UINT8(12u, services::beaufortFromKmhTenths(1300));
+
+    // Build a >16 KB realistic payload with huge ignored branches (alerts, forecastHourly, preHour, aqi).
+    static char payload[20480];
+    size_t pos = 0u;
+    auto append = [&](const char* s) {
+        const size_t n = std::strlen(s);
+        TEST_ASSERT_TRUE(pos + n + 1u < sizeof(payload));
+        std::memcpy(payload + pos, s, n);
+        pos += n;
+        payload[pos] = '\0';
+    };
+    append("{\"typhoon\":[],\"current\":{\"feelsLike\":{\"unit\":\"℃\",\"value\":\"-7\"},"
+           "\"humidity\":{\"unit\":\"%\",\"value\":\"19\"},\"pressure\":{\"unit\":\"hPa\",\"value\":\"1032\"},"
+           "\"temperature\":{\"unit\":\"℃\",\"value\":\"-8\"},\"uvIndex\":\"0\","
+           "\"visibility\":{\"unit\":\"km\",\"value\":\"\"},\"weather\":\"0\","
+           "\"wind\":{\"direction\":{\"unit\":\"°\",\"value\":\"333.0\"},\"speed\":{\"unit\":\"km/h\",\"value\":\"10.0\"}}},"
+           "\"forecastDaily\":{\"aqi\":{\"status\":0,\"value\":[20,29,40,39,24]},\"moonPhase\":null,"
+           "\"precipitationProbability\":{\"status\":0,\"value\":[\"10\",\"25\",\"80\",\"0\",\"0\"]},"
+           "\"sunRiseSet\":{\"status\":0,\"value\":[{\"from\":\"2026-12-31T07:36:00+08:00\",\"to\":\"2026-12-31T16:59:00+08:00\"}]},"
+           "\"temperature\":{\"status\":0,\"unit\":\"℃\",\"value\":[{\"from\":\"-3\",\"to\":\"-12\"},{\"from\":\"0\",\"to\":\"-11\"},{\"from\":\"3\",\"to\":\"-7\"},{\"from\":\"4\",\"to\":\"-5\"}]},"
+           "\"weather\":{\"status\":0,\"value\":[{\"from\":\"0\",\"to\":\"0\"},{\"from\":\"1\",\"to\":\"2\"},{\"from\":\"7\",\"to\":\"8\"},{\"from\":\"2\",\"to\":\"2\"}]}},"
+           "\"alerts\":[");
+    for (int i = 0; i < 40; ++i) {
+        if (i) append(",");
+        append("{\"detail\":\"escaped \\\"quote\\\" \\u4e2d\\u6587 warning filler payload with long description text to exceed 16KB on ESP8266\",\"title\":\"大风蓝色预警\",\"type\":\"风\"}");
+    }
+    append("],\"forecastHourly\":{\"items\":[");
+    for (int i = 0; i < 90; ++i) {
+        if (i) append(",");
+        append("{\"temperature\":{\"value\":\"-5\"},\"weather\":\"1\",\"wind\":{\"speed\":\"12.5\"},\"desc\":\"ignored hourly entry padding payload\"}");
+    }
+    append("]},\"preHour\":{\"text\":\"ignored\"},\"updateTime\":1798715045}");
+    TEST_ASSERT_GREATER_THAN_UINT32(16384u, static_cast<uint32_t>(pos));
+
+    // Stream in awkward 17-byte chunks to ensure boundary safety.
+    services::XiaomiWeatherFilter filter;
+    filter.reset("101010100|北京");
+    for (size_t off = 0u; off < pos; off += 17u) {
+        const size_t n = (pos - off < 17u) ? (pos - off) : 17u;
+        TEST_ASSERT_TRUE(filter.feed(payload + off, n));
+    }
+    services::WeatherSnapshot snap = services::WeatherSnapshot::empty();
+    TEST_ASSERT_TRUE(filter.finish(snap));
+    TEST_ASSERT_TRUE(services::finalizeSyncedWeather(snap, 1798715045ULL));
+    TEST_ASSERT_EQUAL_STRING("北京", snap.city);
+    TEST_ASSERT_EQUAL_INT16(-80, snap.tempTenths);
+    TEST_ASSERT_EQUAL_UINT8(19u, snap.humidityPct);
+    TEST_ASSERT_EQUAL_UINT8(2u, snap.windScale);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kClear), snap.condCode);
+    TEST_ASSERT_EQUAL_STRING("晴", snap.condition);
+    TEST_ASSERT_EQUAL_UINT8(3u, snap.forecastCount);
+    TEST_ASSERT_EQUAL_INT8(-12, snap.days[0].lowC);
+    TEST_ASSERT_EQUAL_INT8(-3, snap.days[0].highC);
+    TEST_ASSERT_EQUAL_UINT8(10u, snap.dayPopPct[0]);
+    TEST_ASSERT_EQUAL_INT8(-11, snap.days[1].lowC);
+    TEST_ASSERT_EQUAL_INT8(0, snap.days[1].highC);
+    TEST_ASSERT_EQUAL_UINT8(25u, snap.dayPopPct[1]);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kCloudy), snap.dayCondCodes[1]);
+    TEST_ASSERT_EQUAL_INT8(-7, snap.days[2].lowC);
+    TEST_ASSERT_EQUAL_INT8(3, snap.days[2].highC);
+    TEST_ASSERT_EQUAL_UINT8(80u, snap.dayPopPct[2]);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::WeatherCondCode::kDrizzle), snap.dayCondCodes[2]);
+    TEST_ASSERT_EQUAL_INT16(-120, snap.minTenths);
+    TEST_ASSERT_EQUAL_INT16(-30, snap.maxTenths);
+
+    // Truncated stream must fail finish().
+    filter.reset("101010100");
+    TEST_ASSERT_TRUE(filter.feed(payload, 500u));
+    services::WeatherSnapshot bad = services::WeatherSnapshot::empty();
+    TEST_ASSERT_FALSE(filter.finish(bad));
+
+    // Oversized stream (>64 KB) must fail fast inside feed().
+    filter.reset("101010100");
+    TEST_ASSERT_TRUE(filter.feed("{\"x\":\"", 6u));
+    bool overflowed = false;
+    for (size_t i = 0u; i < services::XiaomiWeatherFilter::kMaxStreamBytes; ++i) {
+        if (!filter.feed('a')) {
+            overflowed = true;
+            break;
+        }
+    }
+    TEST_ASSERT_TRUE(overflowed);
+
+    // Xiaomi city search streaming filter (keeps up to kMaxCities = 6).
+    const char* citiesJson =
+        "[{\"affiliation\":\"河南, 中国\",\"key\":\"weathercn:101180101\",\"latitude\":\"34.758\","
+        "\"locationKey\":\"weathercn:101180101\",\"longitude\":\"113.641\",\"name\":\"郑州市\",\"status\":0},"
+        "{\"affiliation\":\"郑州市, 河南, 中国\",\"key\":\"weathercn:101180110\",\"name\":\"二七区\","
+        "\"locationKey\":\"weathercn:101180110\",\"status\":0}]";
+    services::XiaomiCityFilter cf;
+    cf.reset();
+    TEST_ASSERT_TRUE(cf.feed(citiesJson, std::strlen(citiesJson)));
+    TEST_ASSERT_EQUAL_UINT8(2u, cf.count());
+    TEST_ASSERT_EQUAL_STRING("郑州市", cf.at(0).name);
+    TEST_ASSERT_EQUAL_STRING("河南, 中国", cf.at(0).affiliation);
+    TEST_ASSERT_EQUAL_STRING("weathercn:101180101", cf.at(0).locationKey);
+    TEST_ASSERT_EQUAL_STRING("二七区", cf.at(1).name);
+    TEST_ASSERT_EQUAL_STRING("weathercn:101180110", cf.at(1).locationKey);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_input_state_machine_and_keymaps);
@@ -785,6 +911,7 @@ int main() {
     RUN_TEST(test_wifi_history_legacy_config_migration_and_policy);
     RUN_TEST(test_weather_and_memo_slip_dual_copy_stores);
     RUN_TEST(test_weather_provider_requests_parsers_and_backoff);
+    RUN_TEST(test_xiaomi_weather_streaming_filter_and_large_payload);
     RUN_TEST(test_lunar_telemetry_and_power_policy);
     RUN_TEST(test_resource_package_validation_space_and_atomic_recovery);
     RUN_TEST(test_i18n_catalog_lookup_and_locale_helpers);

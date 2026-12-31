@@ -16,7 +16,7 @@ export type QuickHoldAction = "sleep" | "transfer" | "full_clean";
 export type RtcChip = "bl8025t" | "rx8025t";
 export type RightKeyPin = "auto" | "gpio3" | "gpio5";
 export type SdMaxFrequency = "4mhz" | "1mhz" | "400khz";
-export type WeatherProvider = "seniverse" | "amap" | "custom_http";
+export type WeatherProvider = "seniverse" | "amap" | "custom_http" | "xiaomi";
 export type LocaleId = "zh-CN" | "en";
 export type FileManagerMode = "directory" | "simple";
 export type StartupScreen = "launcher" | "reader" | "last";
@@ -209,7 +209,7 @@ export const CONFIG_FIELD_SPECS: readonly ConfigFieldSpec[] = [
   { id: "autoTimeSyncEnabled", type: "bool", access: "public", group: "network", defaultValue: false },
   { id: "ntpServer", type: "text", access: "public", group: "network", defaultValue: "", maxLength: 47 },
   { id: "weatherSyncEnabled", type: "bool", access: "public", group: "network", defaultValue: false },
-  { id: "weatherProvider", type: "choice", access: "public", group: "network", defaultValue: "seniverse", choices: ["seniverse", "amap", "custom_http"] },
+  { id: "weatherProvider", type: "choice", access: "public", group: "network", defaultValue: "seniverse", choices: ["seniverse", "amap", "custom_http", "xiaomi"] },
   { id: "weatherLocation", type: "text", access: "public", group: "network", defaultValue: "", maxLength: 95 },
   { id: "weatherApiKey", type: "text", access: "write_only", group: "network", defaultValue: "", maxLength: 47 },
   { id: "weatherSyncMinutes", type: "u16", access: "public", group: "network", defaultValue: 60, min: 30, max: 360, allowedValues: [30, 60, 180, 360] },
@@ -273,6 +273,7 @@ export const API_ENDPOINTS = {
   weatherGet: { id: "weatherGet", method: "GET", path: "/api/weather", auth: "token", requiresCsrfHeader: false },
   weatherPut: { id: "weatherPut", method: "PUT", path: "/api/weather", auth: "token", requiresCsrfHeader: true },
   weatherSync: { id: "weatherSync", method: "POST", path: "/api/weather/sync", auth: "token", requiresCsrfHeader: true },
+  weatherCities: { id: "weatherCities", method: "GET", path: "/api/weather/cities", auth: "token", requiresCsrfHeader: false },
   memoGet: { id: "memoGet", method: "GET", path: "/api/standby/memo", auth: "token", requiresCsrfHeader: false },
   memoPut: { id: "memoPut", method: "PUT", path: "/api/standby/memo", auth: "token", requiresCsrfHeader: true },
   wallpaperPut: { id: "wallpaperPut", method: "PUT", path: "/api/standby/wallpaper", auth: "token", requiresCsrfHeader: true },

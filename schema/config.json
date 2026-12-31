@@ -402,7 +402,8 @@
       "choices": [
         { "name": "seniverse", "cppName": "kSeniverse", "value": 0 },
         { "name": "amap", "cppName": "kAmap", "value": 1 },
-        { "name": "custom_http", "cppName": "kCustomHttp", "value": 2 }
+        { "name": "custom_http", "cppName": "kCustomHttp", "value": 2 },
+        { "name": "xiaomi", "cppName": "kXiaomi", "value": 3 }
       ],
       "description": "Pure-HTTP outdoor weather provider."
     },

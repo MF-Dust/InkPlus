@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 
@@ -11,12 +12,68 @@ const port = 8080;
 const queueLimit = 8;
 const bufferSize = 4096;
 const writeQueueLimit = 64 * 1024;
+const maxUpstreamBytes = 65536;
+const upstreamTimeoutMs = 6000;
 const sample = fs.readFileSync(path.join(directory, 'sample.rss'));
 // Physical offsets from a7_sim's eagle.flash.4m2m.ld layout.
 const filesystemStart = 0x200000;
 const filesystemEnd = 0x3fa000;
 
-// Only local fixtures are reachable. Never forward device credentials to a host network.
+function errorResponse(status = '502 Bad Gateway') {
+  return Buffer.from(`HTTP/1.0 ${status}\r\nContent-Length: 0\r\n\r\n`);
+}
+
+function canForwardXiaomi(reqText) {
+  const line = reqText.match(/^GET (\S+) HTTP\/1\.[01]\r?\n/i);
+  const host = reqText.match(/^Host: ([^\r\n]+)/im)?.[1]?.trim().toLowerCase();
+  if (!line || host !== 'weatherapi.market.xiaomi.com') return null;
+  const reqPath = line[1];
+  if (reqPath.startsWith('/wtr-v3/weather/all?') || reqPath.startsWith('/wtr-v3/location/city/')) {
+    return reqPath;
+  }
+  return null;
+}
+
+// Forward only read-only Xiaomi Weather GET requests so the simulator matches real hardware.
+// Never forward cookies, auth headers, or device credentials.
+function forwardXiaomiRequest(reqPath, onDone) {
+  const req = http.get({
+    hostname: 'weatherapi.market.xiaomi.com',
+    port: 80,
+    path: reqPath,
+    headers: {
+      'User-Agent': 'InkSlip/2',
+      'Accept-Encoding': 'identity',
+      Connection: 'close',
+    },
+    timeout: upstreamTimeoutMs,
+  }, res => {
+    const chunks = [];
+    let total = 0;
+    res.on('data', chunk => {
+      total += chunk.length;
+      if (total > maxUpstreamBytes) {
+        res.destroy(new Error('response_too_large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    res.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const status = `${res.statusCode || 502} ${res.statusMessage || 'OK'}`;
+      const head = Buffer.from(`HTTP/1.0 ${status}\r\nContent-Length: ${body.length}\r\n\r\n`);
+      onDone(Buffer.concat([head, body]));
+    });
+    res.on('error', () => onDone(errorResponse()));
+  });
+  req.on('timeout', () => {
+    req.destroy();
+    onDone(errorResponse('504 Gateway Timeout'));
+  });
+  req.on('error', () => onDone(errorResponse()));
+}
+
+// Local fixtures for offline relay/weather tests.
 function simulateResponse(request) {
   const host = request.match(/^Host: (.+)$/im)?.[1];
   let status = '200 OK';
@@ -44,6 +101,8 @@ class Channel {
     this.offset = 0;
     this.output = Buffer.alloc(bufferSize);
     this.used = 0;
+    this.pending = false;
+    this.closed = false;
   }
 
   available() {
@@ -57,6 +116,7 @@ class Channel {
   read(register) {
     switch (register) {
       case 0: // connected
+        if (this.pending) return 1;
         if (this.available()) return 1;
         if (this.socket) return Number(this.socket.readable);
         return Number(this.input.length === 0 && this.used < this.output.length);
@@ -70,7 +130,7 @@ class Channel {
 
   writable() {
     const space = this.output.length - this.used;
-    if (!this.socket) return this.input.length === 0 ? space : 0;
+    if (!this.socket) return (this.input.length === 0 && !this.pending) ? space : 0;
     if (!this.socket.writable) return 0;
     return Math.max(0, Math.min(space, writeQueueLimit - this.socket.writableLength - this.used));
   }
@@ -89,11 +149,25 @@ class Channel {
       if (this.used === 1) setImmediate(() => this.flush());
       if (this.used === this.output.length) this.flush();
     } else if (byte === 10 && this.used >= 4 && this.output.readUInt32BE(this.used - 4) === 0x0d0a0d0a) {
-      this.input = simulateResponse(this.output.toString('ascii', 0, this.used));
+      const reqText = this.output.toString('ascii', 0, this.used);
+      const xiaomiPath = canForwardXiaomi(reqText);
+      if (xiaomiPath) {
+        this.pending = true;
+        forwardXiaomiRequest(xiaomiPath, response => {
+          if (this.closed) return;
+          this.input = response;
+          this.offset = 0;
+          this.pending = false;
+        });
+      } else {
+        this.input = simulateResponse(reqText);
+      }
     }
   }
 
   close() {
+    this.closed = true;
+    this.pending = false;
     this.flush();
     this.socket?.end();
   }

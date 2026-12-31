@@ -372,7 +372,7 @@ const char* weatherSyncErrorTag(WeatherSyncError error) {
 }
 
 uint8_t weatherProviderStepCount(WeatherProvider provider) {
-    return provider == WeatherProvider::kCustomHttp ? 1u : 2u;
+    return (provider == WeatherProvider::kCustomHttp || provider == WeatherProvider::kXiaomi) ? 1u : 2u;
 }
 
 uint32_t weatherSyncRetryDelayMs(uint16_t intervalMinutes, uint8_t consecutiveFailures) {
@@ -479,6 +479,39 @@ bool buildWeatherRequest(WeatherProvider provider, const char* location, const c
         return true;
     }
 
+    if (provider == WeatherProvider::kXiaomi) {
+        // Optional "locationKey|CityName" or "101010100|北京" syntax.
+        char keyBuf[64]{};
+        size_t keyLen = 0u;
+        const char* p = location;
+        while (*p && *p != '|' && keyLen + 1u < sizeof(keyBuf)) keyBuf[keyLen++] = *p++;
+        keyBuf[keyLen] = '\0';
+        if (keyLen == 0u) {
+            err = WeatherSyncError::kMissingConfig;
+            return false;
+        }
+        INKSLIP_PGM_STRNCPY(out.host, INKSLIP_PSTR("weatherapi.market.xiaomi.com"), sizeof(out.host) - 1u);
+        out.port = 80u;
+        size_t pos = 0u;
+        if (!appendPgm(out.path, sizeof(out.path), pos,
+                       INKSLIP_PSTR("/wtr-v3/weather/all?latitude=0&longitude=0&locationKey="))) {
+            err = WeatherSyncError::kMissingConfig;
+            return false;
+        }
+        const bool hasPrefix = std::strchr(keyBuf, ':') != nullptr;
+        if (!hasPrefix && !appendPgm(out.path, sizeof(out.path), pos, INKSLIP_PSTR("weathercn%3A"))) {
+            err = WeatherSyncError::kMissingConfig;
+            return false;
+        }
+        if (!appendEncoded(out.path, sizeof(out.path), pos, keyBuf) ||
+            !appendPgm(out.path, sizeof(out.path), pos,
+                       INKSLIP_PSTR("&days=3&appKey=weather20151024&sign=zUFJoAR2ZVrDy1vF3D07&isGlobal=false&locale=zh_cn"))) {
+            err = WeatherSyncError::kMissingConfig;
+            return false;
+        }
+        return true;
+    }
+
     if (!apiKey || apiKey[0] == '\0') {
         err = WeatherSyncError::kMissingConfig;
         return false;
@@ -537,6 +570,686 @@ WeatherCondCode mapSeniverseCode(int code) {
     if (code >= 26 && code <= 31) return WeatherCondCode::kFog;
     if (code >= 32 && code <= 36) return WeatherCondCode::kWindy;
     return WeatherCondCode::kCustom;
+}
+
+namespace {
+
+// Compact PROGMEM table aligned with ClassIsland's Assets/XiaomiWeather/xiaomi_weather_status.json.
+// Avoids GCC emitting a 303-entry dense CSWTCH table in ESP8266 DRAM for sparse codes 301/302.
+struct XiaomiCodeEntry {
+    uint16_t code;
+    uint8_t cond;
+    char text[20];
+};
+
+constexpr XiaomiCodeEntry kXiaomiCodes[] INKSLIP_PROGMEM = {
+    {0, static_cast<uint8_t>(WeatherCondCode::kClear), "晴"},
+    {1, static_cast<uint8_t>(WeatherCondCode::kCloudy), "多云"},
+    {2, static_cast<uint8_t>(WeatherCondCode::kOvercast), "阴"},
+    {3, static_cast<uint8_t>(WeatherCondCode::kShowers), "阵雨"},
+    {4, static_cast<uint8_t>(WeatherCondCode::kStorm), "雷阵雨"},
+    {5, static_cast<uint8_t>(WeatherCondCode::kStorm), "雷雨伴冰雹"},
+    {6, static_cast<uint8_t>(WeatherCondCode::kSnowShowers), "雨夹雪"},
+    {7, static_cast<uint8_t>(WeatherCondCode::kDrizzle), "小雨"},
+    {8, static_cast<uint8_t>(WeatherCondCode::kRain), "中雨"},
+    {9, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "大雨"},
+    {10, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "暴雨"},
+    {11, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "大暴雨"},
+    {12, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "特大暴雨"},
+    {13, static_cast<uint8_t>(WeatherCondCode::kSnowShowers), "阵雪"},
+    {14, static_cast<uint8_t>(WeatherCondCode::kSnow), "小雪"},
+    {15, static_cast<uint8_t>(WeatherCondCode::kSnow), "中雪"},
+    {16, static_cast<uint8_t>(WeatherCondCode::kSnow), "大雪"},
+    {17, static_cast<uint8_t>(WeatherCondCode::kSnow), "暴雪"},
+    {18, static_cast<uint8_t>(WeatherCondCode::kFog), "雾"},
+    {19, static_cast<uint8_t>(WeatherCondCode::kRain), "冻雨"},
+    {20, static_cast<uint8_t>(WeatherCondCode::kFog), "沙尘暴"},
+    {21, static_cast<uint8_t>(WeatherCondCode::kRain), "小到中雨"},
+    {22, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "中到大雨"},
+    {23, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "大到暴雨"},
+    {24, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "暴雨到大暴雨"},
+    {25, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "特大暴雨"},
+    {26, static_cast<uint8_t>(WeatherCondCode::kSnow), "小到中雪"},
+    {27, static_cast<uint8_t>(WeatherCondCode::kSnow), "中到大雪"},
+    {28, static_cast<uint8_t>(WeatherCondCode::kSnow), "大到暴雪"},
+    {29, static_cast<uint8_t>(WeatherCondCode::kFog), "浮尘"},
+    {30, static_cast<uint8_t>(WeatherCondCode::kFog), "扬沙"},
+    {31, static_cast<uint8_t>(WeatherCondCode::kFog), "强沙尘暴"},
+    {32, static_cast<uint8_t>(WeatherCondCode::kWindy), "飑"},
+    {33, static_cast<uint8_t>(WeatherCondCode::kStorm), "龙卷风"},
+    {34, static_cast<uint8_t>(WeatherCondCode::kSnowShowers), "高吹雪"},
+    {35, static_cast<uint8_t>(WeatherCondCode::kFog), "轻雾"},
+    {53, static_cast<uint8_t>(WeatherCondCode::kFog), "霾"},
+    {301, static_cast<uint8_t>(WeatherCondCode::kRain), "雨"},
+    {302, static_cast<uint8_t>(WeatherCondCode::kSnow), "雪"},
+};
+
+bool lookupXiaomiCode(int code, XiaomiCodeEntry& out) {
+    if (code < 0 || code > 0xFFFF) return false;
+    for (size_t i = 0u; i < sizeof(kXiaomiCodes) / sizeof(kXiaomiCodes[0]); ++i) {
+        XiaomiCodeEntry entry{};
+        INKSLIP_PGM_MEMCPY(&entry, &kXiaomiCodes[i], sizeof(entry));
+        if (entry.code == static_cast<uint16_t>(code)) {
+            out = entry;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+WeatherCondCode mapXiaomiCode(int code) {
+    XiaomiCodeEntry entry{};
+    if (lookupXiaomiCode(code, entry)) {
+        return static_cast<WeatherCondCode>(entry.cond);
+    }
+    return WeatherCondCode::kCustom;
+}
+
+const char* xiaomiConditionText(int code, char* out, size_t cap) {
+    if (!out || cap == 0u) return "";
+    XiaomiCodeEntry entry{};
+    if (lookupXiaomiCode(code, entry)) {
+        copyTruncUtf8(out, cap, entry.text);
+        return out;
+    }
+    INKSLIP_PGM_STRNCPY(out, INKSLIP_PSTR("未知"), cap - 1u);
+    out[cap - 1u] = '\0';
+    return out;
+}
+
+uint8_t beaufortFromKmhTenths(int kmhTenths) {
+    if (kmhTenths < 10) return 0u;
+    if (kmhTenths < 60) return 1u;
+    if (kmhTenths < 120) return 2u;
+    if (kmhTenths < 200) return 3u;
+    if (kmhTenths < 290) return 4u;
+    if (kmhTenths < 390) return 5u;
+    if (kmhTenths < 500) return 6u;
+    if (kmhTenths < 620) return 7u;
+    if (kmhTenths < 750) return 8u;
+    if (kmhTenths < 890) return 9u;
+    if (kmhTenths < 1030) return 10u;
+    if (kmhTenths < 1180) return 11u;
+    return 12u;
+}
+
+// --- Zero-heap Xiaomi Weather streaming JSON filter ---
+void XiaomiWeatherFilter::reset(const char* location) {
+    *this = XiaomiWeatherFilter{};
+    if (location) {
+        const char* bar = std::strchr(location, '|');
+        if (bar && bar[1] != '\0') {
+            copyTruncUtf8(city_, sizeof(city_), bar + 1);
+        }
+    }
+}
+
+XiaomiWeatherFilter::Node XiaomiWeatherFilter::childNodeForKey(Node parent, const char* key) const {
+    switch (parent) {
+        case Node::kRoot:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("current")) == 0) return Node::kCurrent;
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("forecastDaily")) == 0) return Node::kDaily;
+            return Node::kIgnore;
+        case Node::kCurrent:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("temperature")) == 0) return Node::kCurTemp;
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("humidity")) == 0) return Node::kCurHumi;
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("wind")) == 0) return Node::kCurWind;
+            return Node::kIgnore;
+        case Node::kCurWind:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("speed")) == 0) return Node::kCurWindSpeed;
+            return Node::kIgnore;
+        case Node::kDaily:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("temperature")) == 0) return Node::kDailyTemp;
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("weather")) == 0) return Node::kDailyWeather;
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("precipitationProbability")) == 0) return Node::kDailyPop;
+            return Node::kIgnore;
+        case Node::kDailyTemp:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("value")) == 0) return Node::kDailyTempArr;
+            return Node::kIgnore;
+        case Node::kDailyWeather:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("value")) == 0) return Node::kDailyWeatherArr;
+            return Node::kIgnore;
+        case Node::kDailyPop:
+            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("value")) == 0) return Node::kDailyPopArr;
+            return Node::kIgnore;
+        default:
+            return Node::kIgnore;
+    }
+}
+
+bool XiaomiWeatherFilter::isTrackedLeaf() const {
+    if (depth_ == 0u) return false;
+    const Node parent = nodes_[depth_ - 1u];
+    switch (parent) {
+        case Node::kCurrent:
+            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("weather")) == 0;
+        case Node::kCurTemp:
+        case Node::kCurHumi:
+        case Node::kCurWindSpeed:
+            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0;
+        case Node::kDailyTempItem:
+            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0 ||
+                   INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("to")) == 0;
+        case Node::kDailyWeatherItem:
+            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0;
+        case Node::kDailyPopArr:
+            return arrIdx_[2] < 3u;
+        default:
+            return false;
+    }
+}
+
+void XiaomiWeatherFilter::applyLeaf(const char* text) {
+    if (depth_ == 0u || !text || text[0] == '\0') return;
+    const Node parent = nodes_[depth_ - 1u];
+    int v = 0;
+    int16_t t = 0;
+    switch (parent) {
+        case Node::kCurrent:
+            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("weather")) == 0 &&
+                parseIntRange(text, 0, 999, v)) {
+                curWeatherCode_ = static_cast<int16_t>(v);
+                hasCurWeather_ = true;
+            }
+            break;
+        case Node::kCurTemp:
+            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0 &&
+                WeatherStore::parseTenths(text, t)) {
+                curTempTenths_ = t;
+                hasCurTemp_ = true;
+            }
+            break;
+        case Node::kCurHumi:
+            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0 &&
+                parseIntRange(text, 0, 100, v)) {
+                curHumiPct_ = static_cast<uint8_t>(v);
+            }
+            break;
+        case Node::kCurWindSpeed:
+            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0) {
+                int16_t kmh10 = 0;
+                if (WeatherStore::parseTenths(text, kmh10) && kmh10 >= 0) {
+                    curWindScale_ = beaufortFromKmhTenths(kmh10);
+                }
+            }
+            break;
+        case Node::kDailyTempItem: {
+            const uint8_t idx = arrIdx_[0];
+            if (idx < 3u && WeatherStore::parseTenths(text, t)) {
+                if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0) dayFromTemp_[idx] = t;
+                else if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("to")) == 0) dayToTemp_[idx] = t;
+            }
+            break;
+        }
+        case Node::kDailyWeatherItem: {
+            const uint8_t idx = arrIdx_[1];
+            if (idx < 3u && INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0 &&
+                parseIntRange(text, 0, 999, v)) {
+                dayFromCode_[idx] = static_cast<int16_t>(v);
+            }
+            break;
+        }
+        case Node::kDailyPopArr: {
+            const uint8_t idx = arrIdx_[2];
+            if (idx < 3u && parseIntRange(text, 0, 100, v)) {
+                dayPop_[idx] = static_cast<int8_t>(v);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+bool XiaomiWeatherFilter::beginContainer(bool isArray) {
+    if (depth_ >= kMaxDepth) return false;
+    Node next = Node::kIgnore;
+    if (depth_ == 0u) {
+        if (isArray) return false;
+        next = Node::kRoot;
+    } else {
+        const Node parent = nodes_[depth_ - 1u];
+        if (isArray) {
+            if (parent == Node::kDailyTemp || parent == Node::kDailyWeather || parent == Node::kDailyPop) {
+                next = childNodeForKey(parent, key_);
+                if (next == Node::kDailyTempArr) arrIdx_[0] = 0u;
+                else if (next == Node::kDailyWeatherArr) arrIdx_[1] = 0u;
+                else if (next == Node::kDailyPopArr) arrIdx_[2] = 0u;
+            }
+        } else {
+            if (parent == Node::kDailyTempArr && arrIdx_[0] < 3u) next = Node::kDailyTempItem;
+            else if (parent == Node::kDailyWeatherArr && arrIdx_[1] < 3u) next = Node::kDailyWeatherItem;
+            else next = childNodeForKey(parent, key_);
+        }
+    }
+    nodes_[depth_] = next;
+    const uint8_t byteIdx = static_cast<uint8_t>(depth_ >> 3u);
+    const uint8_t bit = static_cast<uint8_t>(1u << (depth_ & 7u));
+    if (isArray) arrDepthMask_[byteIdx] |= bit;
+    else arrDepthMask_[byteIdx] &= static_cast<uint8_t>(~bit);
+    ++depth_;
+    key_[0] = '\0';
+    keyLen_ = 0u;
+    expectingKey_ = !isArray;
+    state_ = State::kValueStart;
+    return true;
+}
+
+bool XiaomiWeatherFilter::advanceArrayItem() {
+    if (depth_ == 0u) return false;
+    const Node cur = nodes_[depth_ - 1u];
+    if (cur == Node::kDailyTempArr && arrIdx_[0] < 255u) ++arrIdx_[0];
+    else if (cur == Node::kDailyWeatherArr && arrIdx_[1] < 255u) ++arrIdx_[1];
+    else if (cur == Node::kDailyPopArr && arrIdx_[2] < 255u) ++arrIdx_[2];
+    return true;
+}
+
+bool XiaomiWeatherFilter::endContainer(bool isArray) {
+    if (depth_ == 0u) return false;
+    const uint8_t top = static_cast<uint8_t>(depth_ - 1u);
+    const bool topIsArray = (arrDepthMask_[top >> 3u] & (1u << (top & 7u))) != 0u;
+    if (topIsArray != isArray) return false;
+    --depth_;
+    key_[0] = '\0';
+    keyLen_ = 0u;
+    expectingKey_ = false;
+    state_ = State::kAfterValue;
+    return true;
+}
+
+bool XiaomiWeatherFilter::closeValue() {
+    state_ = State::kAfterValue;
+    return true;
+}
+
+bool XiaomiWeatherFilter::feed(const char* data, size_t len) {
+    if (!data && len) return false;
+    for (size_t i = 0u; i < len; ++i) {
+        if (!feed(data[i])) return false;
+    }
+    return true;
+}
+
+bool XiaomiWeatherFilter::feed(char ch) {
+    if (failed_) return false;
+    if (bytesRead_ >= kMaxStreamBytes) {
+        failed_ = true;
+        return false;
+    }
+    ++bytesRead_;
+    const unsigned char u = static_cast<unsigned char>(ch);
+    const auto isWs = [](unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    };
+
+    if (state_ == State::kInScalar) {
+        if (isWs(u) || u == ',' || u == '}' || u == ']') {
+            val_[valLen_] = '\0';
+            if (isTrackedLeaf()) applyLeaf(val_);
+            valLen_ = 0u;
+            (void)closeValue();
+            if (isWs(u)) return true;
+            // Fall through to handle delimiter in kAfterValue.
+        } else {
+            if (isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) {
+                val_[valLen_++] = ch;
+            }
+            return true;
+        }
+    }
+
+    if (state_ == State::kInKey || state_ == State::kInString) {
+        if (u == '\0' || u < 0x20u) {
+            failed_ = true;
+            return false;
+        }
+        if (unicodeSkip_ > 0u) {
+            --unicodeSkip_;
+            return true;
+        }
+        if (inEscape_) {
+            inEscape_ = false;
+            if (ch == 'u') {
+                unicodeSkip_ = 4u;
+            } else if (state_ == State::kInString && isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) {
+                val_[valLen_++] = ch;
+            }
+            return true;
+        }
+        if (ch == '\\') {
+            inEscape_ = true;
+            return true;
+        }
+        if (ch == '"') {
+            if (state_ == State::kInKey) {
+                key_[keyLen_] = '\0';
+                state_ = State::kAfterKey;
+            } else {
+                val_[valLen_] = '\0';
+                if (isTrackedLeaf()) applyLeaf(val_);
+                valLen_ = 0u;
+                state_ = State::kAfterValue;
+            }
+            return true;
+        }
+        if (state_ == State::kInKey) {
+            // Only collect keys for tracked parent objects.
+            const Node parent = depth_ > 0u ? nodes_[depth_ - 1u] : Node::kIgnore;
+            if (parent != Node::kIgnore && keyLen_ + 1u < sizeof(key_)) {
+                key_[keyLen_++] = ch;
+            }
+        } else if (isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) {
+            val_[valLen_++] = ch;
+        }
+        return true;
+    }
+
+    if (isWs(u)) return true;
+
+    if (state_ == State::kAfterKey) {
+        if (ch != ':') {
+            failed_ = true;
+            return false;
+        }
+        expectingKey_ = false;
+        state_ = State::kValueStart;
+        return true;
+    }
+
+    if (state_ == State::kAfterValue) {
+        if (depth_ == 0u) {
+            failed_ = true;
+            return false;
+        }
+        const uint8_t top = static_cast<uint8_t>(depth_ - 1u);
+        const bool topIsArray = (arrDepthMask_[top >> 3u] & (1u << (top & 7u))) != 0u;
+        if (ch == ',') {
+            if (topIsArray) {
+                (void)advanceArrayItem();
+                expectingKey_ = false;
+                state_ = State::kValueStart;
+            } else {
+                keyLen_ = 0u;
+                key_[0] = '\0';
+                expectingKey_ = true;
+                state_ = State::kValueStart;
+            }
+            return true;
+        }
+        if (ch == '}' || ch == ']') {
+            if (!endContainer(ch == ']')) {
+                failed_ = true;
+                return false;
+            }
+            return true;
+        }
+        failed_ = true;
+        return false;
+    }
+
+    // State::kValueStart
+    if (ch == '{' || ch == '[') {
+        if (!beginContainer(ch == '[')) {
+            failed_ = true;
+            return false;
+        }
+        return true;
+    }
+    if (ch == '}' || ch == ']') {
+        if (!endContainer(ch == ']')) {
+            failed_ = true;
+            return false;
+        }
+        return true;
+    }
+    if (ch == '"') {
+        if (expectingKey_) {
+            state_ = State::kInKey;
+        } else {
+            valLen_ = 0u;
+            val_[0] = '\0';
+            state_ = State::kInString;
+        }
+        return true;
+    }
+    if (ch == '-' || (ch >= '0' && ch <= '9') || ch == 't' || ch == 'f' || ch == 'n') {
+        valLen_ = 0u;
+        if (isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) val_[valLen_++] = ch;
+        state_ = State::kInScalar;
+        return true;
+    }
+    failed_ = true;
+    return false;
+}
+
+bool XiaomiWeatherFilter::finish(WeatherSnapshot& inout) {
+    if (failed_ || depth_ != 0u || state_ != State::kAfterValue) return false;
+    if (!hasCurTemp_ || !hasCurWeather_) return false;
+
+    if (city_[0] != '\0') copyTruncUtf8(inout.city, sizeof(inout.city), city_);
+    inout.tempTenths = curTempTenths_;
+    inout.humidityPct = curHumiPct_;
+    inout.windScale = curWindScale_;
+    inout.condCode = static_cast<uint8_t>(mapXiaomiCode(curWeatherCode_));
+    xiaomiConditionText(curWeatherCode_, inout.condition, sizeof(inout.condition));
+
+    uint8_t count = 0u;
+    for (uint8_t i = 0u; i < 3u; ++i) {
+        if (dayFromTemp_[i] == WeatherSnapshot::kTempUnset ||
+            dayToTemp_[i] == WeatherSnapshot::kTempUnset) {
+            break;
+        }
+        int8_t lo = static_cast<int8_t>(WeatherStore::roundTenths(dayToTemp_[i]));
+        int8_t hi = static_cast<int8_t>(WeatherStore::roundTenths(dayFromTemp_[i]));
+        if (lo > hi) {
+            const int8_t tmp = lo;
+            lo = hi;
+            hi = tmp;
+        }
+        WeatherForecastDay day{};
+        day.lowC = lo;
+        day.highC = hi;
+        const int dc = dayFromCode_[i] >= 0 ? dayFromCode_[i] : curWeatherCode_;
+        xiaomiConditionText(dc, day.cond, sizeof(day.cond));
+        inout.days[count] = day;
+        inout.dayCondCodes[count] = static_cast<uint8_t>(mapXiaomiCode(dc));
+        inout.dayPopPct[count] =
+            dayPop_[i] >= 0 ? static_cast<uint8_t>(dayPop_[i]) : WeatherSnapshot::kMetricUnknown;
+        inout.dayLabelSlots[count] = static_cast<uint8_t>(
+            count == 0u ? WeatherDaySlot::kToday
+                        : (count == 1u ? WeatherDaySlot::kTomorrow
+                                       : WeatherDaySlot::kDay3));
+        if (count == 0u) {
+            inout.minTenths = static_cast<int16_t>(lo * 10);
+            inout.maxTenths = static_cast<int16_t>(hi * 10);
+        }
+        ++count;
+    }
+    if (count == 0u) return false;
+    inout.forecastCount = count;
+    return true;
+}
+
+// --- Zero-heap Xiaomi Weather city search / hots streaming parser ---
+void XiaomiCityFilter::reset() {
+    *this = XiaomiCityFilter{};
+}
+
+bool XiaomiCityFilter::feed(const char* data, size_t len) {
+    if (!data && len) return false;
+    for (size_t i = 0u; i < len; ++i) {
+        if (!feed(data[i])) return false;
+    }
+    return true;
+}
+
+bool XiaomiCityFilter::feed(char ch) {
+    if (failed_ || bytesRead_ >= kMaxStreamBytes) {
+        failed_ = true;
+        return false;
+    }
+    ++bytesRead_;
+    const unsigned char u = static_cast<unsigned char>(ch);
+    const auto isWs = [](unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    };
+
+    if (state_ == State::kInScalar) {
+        if (isWs(u) || u == ',' || u == '}' || u == ']') {
+            valLen_ = 0u;
+            state_ = State::kAfterValue;
+            if (isWs(u)) return true;
+        } else {
+            return true;
+        }
+    }
+
+    if (state_ == State::kInKey || state_ == State::kInString) {
+        if (u == '\0' || u < 0x20u) {
+            failed_ = true;
+            return false;
+        }
+        if (unicodeSkip_ > 0u) {
+            --unicodeSkip_;
+            return true;
+        }
+        if (inEscape_) {
+            inEscape_ = false;
+            if (ch == 'u') unicodeSkip_ = 4u;
+            else if (state_ == State::kInString && depth_ == 2u && count_ < kMaxCities &&
+                     valLen_ + 1u < sizeof(val_)) {
+                val_[valLen_++] = ch;
+            }
+            return true;
+        }
+        if (ch == '\\') {
+            inEscape_ = true;
+            return true;
+        }
+        if (ch == '"') {
+            if (state_ == State::kInKey) {
+                key_[keyLen_] = '\0';
+                state_ = State::kAfterKey;
+            } else {
+                val_[valLen_] = '\0';
+                if (depth_ == 2u && count_ < kMaxCities) {
+                    if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("name")) == 0) {
+                        copyTruncUtf8(cur_.name, sizeof(cur_.name), val_);
+                    } else if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("affiliation")) == 0) {
+                        copyTruncUtf8(cur_.affiliation, sizeof(cur_.affiliation), val_);
+                    } else if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("locationKey")) == 0) {
+                        copyTruncUtf8(cur_.locationKey, sizeof(cur_.locationKey), val_);
+                    }
+                }
+                valLen_ = 0u;
+                state_ = State::kAfterValue;
+            }
+            return true;
+        }
+        if (state_ == State::kInKey) {
+            if (depth_ == 2u && keyLen_ + 1u < sizeof(key_)) key_[keyLen_++] = ch;
+        } else if (depth_ == 2u && count_ < kMaxCities && valLen_ + 1u < sizeof(val_)) {
+            val_[valLen_++] = ch;
+        }
+        return true;
+    }
+
+    if (isWs(u)) return true;
+
+    if (state_ == State::kAfterKey) {
+        if (ch != ':') {
+            failed_ = true;
+            return false;
+        }
+        expectingKey_ = false;
+        state_ = State::kValueStart;
+        return true;
+    }
+
+    if (state_ == State::kAfterValue) {
+        if (depth_ == 0u) {
+            failed_ = true;
+            return false;
+        }
+        const bool topIsArray = (arrDepthMask_ & (1u << (depth_ - 1u))) != 0u;
+        if (ch == ',') {
+            key_[0] = '\0';
+            keyLen_ = 0u;
+            expectingKey_ = !topIsArray;
+            state_ = State::kValueStart;
+            return true;
+        }
+        if (ch == '}' || ch == ']') {
+            const bool isArray = (ch == ']');
+            if (topIsArray != isArray) {
+                failed_ = true;
+                return false;
+            }
+            if (!isArray && depth_ == 2u && count_ < kMaxCities &&
+                cur_.name[0] != '\0' && cur_.locationKey[0] != '\0') {
+                cities_[count_++] = cur_;
+            }
+            --depth_;
+            key_[0] = '\0';
+            keyLen_ = 0u;
+            expectingKey_ = false;
+            state_ = State::kAfterValue;
+            return true;
+        }
+        failed_ = true;
+        return false;
+    }
+
+    // kValueStart
+    if (ch == '{' || ch == '[') {
+        const bool isArray = (ch == '[');
+        if (depth_ >= 8u || (depth_ == 0u && !isArray)) {
+            failed_ = true;
+            return false;
+        }
+        if (isArray) arrDepthMask_ |= static_cast<uint8_t>(1u << depth_);
+        else arrDepthMask_ &= static_cast<uint8_t>(~(1u << depth_));
+        ++depth_;
+        if (!isArray && depth_ == 2u) cur_ = XiaomiCity{};
+        key_[0] = '\0';
+        keyLen_ = 0u;
+        expectingKey_ = !isArray;
+        state_ = State::kValueStart;
+        return true;
+    }
+    if (ch == '}' || ch == ']') {
+        if (depth_ == 0u) {
+            failed_ = true;
+            return false;
+        }
+        const bool topIsArray = (arrDepthMask_ & (1u << (depth_ - 1u))) != 0u;
+        const bool isArray = (ch == ']');
+        if (topIsArray != isArray) {
+            failed_ = true;
+            return false;
+        }
+        --depth_;
+        expectingKey_ = false;
+        state_ = State::kAfterValue;
+        return true;
+    }
+    if (ch == '"') {
+        if (expectingKey_) state_ = State::kInKey;
+        else {
+            valLen_ = 0u;
+            val_[0] = '\0';
+            state_ = State::kInString;
+        }
+        return true;
+    }
+    if (ch == '-' || (ch >= '0' && ch <= '9') || ch == 't' || ch == 'f' || ch == 'n') {
+        state_ = State::kInScalar;
+        return true;
+    }
+    failed_ = true;
+    return false;
 }
 
 WeatherCondCode mapChineseWeatherText(const char* text) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
+  ApiError,
   deleteWallpaper,
   getConfig,
   getMemo,
@@ -8,7 +9,9 @@ import {
   putMemo,
   putWallpaper,
   putWeather,
+  searchWeatherCities,
   syncWeather,
+  type XiaomiCityResult,
 } from '../api';
 import { CloudSun, Image, RefreshCw, Save, Trash2, Upload, ICON_SIZE } from '../components/Icons';
 import { Button, FileButton } from '../components/ui/Button';
@@ -89,6 +92,9 @@ export function StandbyPanel({
   const [location, setLocation] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [syncMinutes, setSyncMinutes] = useState('60');
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<XiaomiCityResult[]>([]);
+  const [citySearched, setCitySearched] = useState(false);
 
   // Manual weather push override (condCode 1..12 matches firmware WeatherCondCode)
   const [city, setCity] = useState('');
@@ -243,6 +249,25 @@ export function StandbyPanel({
     });
   }
 
+  async function handleCitySearch() {
+    setBusyAction(t.weather.citySearchingBtn);
+    setCitySearched(false);
+    try {
+      const list = await searchWeatherCities(cityQuery);
+      setCityResults(Array.isArray(list) ? list : []);
+      setCitySearched(true);
+    } catch (err) {
+      setCityResults([]);
+      if (err instanceof ApiError && err.status === 409) {
+        onToast(t.weather.citySearchOffline, 'err');
+      } else {
+        onToast(t.weather.citySearchFail, 'err');
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function saveWeatherConfig(ev: Event) {
     ev.preventDefault();
     setBusyAction(t.weather.savingSyncCfgBtn);
@@ -359,6 +384,7 @@ export function StandbyPanel({
   const providerOptions = [
     { value: 'seniverse', label: t.weather.providerSeniverse },
     { value: 'amap', label: t.weather.providerAmap },
+    { value: 'xiaomi', label: t.weather.providerXiaomi },
     { value: 'custom_http', label: t.weather.providerCustom },
   ];
 
@@ -372,13 +398,17 @@ export function StandbyPanel({
       ? t.weather.lblLocationUrl
       : provider === 'amap'
         ? t.weather.lblLocationAdcode
-        : t.weather.lblLocationCity;
+        : provider === 'xiaomi'
+          ? t.weather.lblLocationXiaomi
+          : t.weather.lblLocationCity;
   const locationPlaceholder =
     provider === 'custom_http'
       ? t.weather.phLocationUrl
       : provider === 'amap'
         ? t.weather.phLocationAdcode
-        : t.weather.phLocationCity;
+        : provider === 'xiaomi'
+          ? t.weather.phLocationXiaomi
+          : t.weather.phLocationCity;
 
   return (
     <Card>
@@ -527,6 +557,45 @@ export function StandbyPanel({
                 options={intervalOptions}
                 onChange={setSyncMinutes}
               />
+              {provider === 'xiaomi' && (
+                <div class="field-full">
+                  <div class="row" style="gap: 8px; align-items: flex-end;">
+                    <div style="flex: 1;">
+                      <TextField
+                        full
+                        label={t.weather.lblCitySearch}
+                        value={cityQuery}
+                        placeholder={t.weather.phCitySearch}
+                        onInput={setCityQuery}
+                      />
+                    </div>
+                    <Button variant="secondary" type="button" disabled={busy} onClick={() => void handleCitySearch()}>
+                      {busyAction === t.weather.citySearchingBtn ? busyAction : t.weather.citySearchBtn}
+                    </Button>
+                  </div>
+                  {cityResults.length > 0 && (
+                    <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
+                      {cityResults.map((c) => {
+                        const shortId = c.locationKey.replace(/^weathercn:/, '');
+                        const value = `${shortId}|${c.name}`;
+                        return (
+                          <Button
+                            key={c.locationKey}
+                            variant={location === value ? 'primary' : 'secondary'}
+                            type="button"
+                            onClick={() => setLocation(value)}
+                          >
+                            {c.name}{c.affiliation ? ` (${c.affiliation})` : ''}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {citySearched && cityResults.length === 0 && (
+                    <p class="note" style="margin-top: 6px;">{t.weather.citySearchEmpty}</p>
+                  )}
+                </div>
+              )}
               <TextField
                 full
                 label={locationLabel}
@@ -534,7 +603,7 @@ export function StandbyPanel({
                 placeholder={locationPlaceholder}
                 onInput={setLocation}
               />
-              {provider !== 'custom_http' && (
+              {provider !== 'custom_http' && provider !== 'xiaomi' && (
                 <TextField
                   full
                   label={t.weather.lblApiKey}

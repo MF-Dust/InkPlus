@@ -53,6 +53,7 @@ inline constexpr char kPathRssPut[] INKSLIP_PROGMEM = "/api/rss";  // PUT
 inline constexpr char kPathWeatherGet[] INKSLIP_PROGMEM = "/api/weather";  // GET
 inline constexpr char kPathWeatherPut[] INKSLIP_PROGMEM = "/api/weather";  // PUT
 inline constexpr char kPathWeatherSync[] INKSLIP_PROGMEM = "/api/weather/sync";  // POST
+inline constexpr char kPathWeatherCities[] INKSLIP_PROGMEM = "/api/weather/cities";  // GET
 inline constexpr char kPathMemoGet[] INKSLIP_PROGMEM = "/api/standby/memo";  // GET
 inline constexpr char kPathMemoPut[] INKSLIP_PROGMEM = "/api/standby/memo";  // PUT
 inline constexpr char kPathWallpaperPut[] INKSLIP_PROGMEM = "/api/standby/wallpaper";  // PUT
@@ -62,7 +63,7 @@ inline constexpr char kPathWifiNetworks[] INKSLIP_PROGMEM = "/api/wifi/networks"
 inline constexpr char kPathWifiSetActive[] INKSLIP_PROGMEM = "/api/wifi/active";  // PUT
 inline constexpr char kPathWifiForget[] INKSLIP_PROGMEM = "/api/wifi/networks";  // DELETE
 inline constexpr char kPathOtaUpload[] INKSLIP_PROGMEM = "/api/ota";  // POST
-inline constexpr size_t kApiEndpointCount = 34u;
+inline constexpr size_t kApiEndpointCount = 35u;
 
 // Error codes (JSON error field) and HTTP status; strings live in PROGMEM on ESP8266
 // and must be copied out (INKSLIP_PGM_STRNCPY) before use.

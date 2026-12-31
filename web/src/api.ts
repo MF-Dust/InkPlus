@@ -305,6 +305,15 @@ async function mockJson<T>(
       };
       return { ok: true } as T;
     }
+    case 'weatherCities': {
+      const q = (options?.query?.q ?? '').trim();
+      const all = [
+        { name: '郑州市', affiliation: '河南, 中国', locationKey: 'weathercn:101180101' },
+        { name: '北京', affiliation: '北京, 中国', locationKey: 'weathercn:101010100' },
+        { name: '上海', affiliation: '上海, 中国', locationKey: 'weathercn:101020100' },
+      ];
+      return (q ? all.filter((c) => c.name.includes(q) || c.affiliation.includes(q)) : all) as T;
+    }
     case 'wifiScan':
       return { networks: [
         { ssid: 'InkSlip-Lab', rssi: -42, channel: 6, encrypted: true },
@@ -587,6 +596,18 @@ export function getWeather(): Promise<WeatherStatusResponse> {
 
 export function putWeather(payload: WeatherPayload): Promise<OkResponse> {
   return requestJson<OkResponse>(API_ENDPOINTS.weatherPut, { body: payload });
+}
+
+export interface XiaomiCityResult {
+  name: string;
+  affiliation: string;
+  locationKey: string;
+}
+
+export function searchWeatherCities(query: string): Promise<XiaomiCityResult[]> {
+  return requestJson<XiaomiCityResult[]>(API_ENDPOINTS.weatherCities, {
+    query: { q: query.trim() },
+  });
 }
 
 export function syncWeather(): Promise<OkResponse> {

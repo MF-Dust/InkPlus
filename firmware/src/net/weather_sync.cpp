@@ -65,6 +65,7 @@ enum class Phase : uint8_t {
 struct SyncSession {
     TcpClient client;
     services::WeatherSnapshot staged = services::WeatherSnapshot::empty();
+    services::XiaomiWeatherFilter xiaomi{};
     char body[kMaxHttpBodyBytes + 1u]{};
     size_t bodyLen = 0u;
     char hdrTail[4]{};
@@ -182,6 +183,9 @@ void prepareWeather(runtime::AppRuntime& rt, uint32_t nowMs) {
     s->staged.humidityPct = 0xFFu;
     s->stepCount = services::weatherProviderStepCount(provider);
     s->manual = gSync.manualPending;
+    if (provider == services::WeatherProvider::kXiaomi) {
+        s->xiaomi.reset(cfg.weatherLocation);
+    }
     gSync.session = s;
     auto& ws = rt.mutableState().weatherSync;
     ws.state = services::WeatherSyncState::kSyncing;
@@ -241,6 +245,8 @@ bool parseCompletedStep(runtime::AppRuntime& rt, uint32_t nowMs) {
     } else if (provider == services::WeatherProvider::kAmap) {
         ok = (s->step == 0u) ? services::parseAmapLive(s->body, s->staged)
                              : services::parseAmapForecast(s->body, s->staged);
+    } else if (provider == services::WeatherProvider::kXiaomi) {
+        ok = s->xiaomi.finish(s->staged);
     } else if (provider == services::WeatherProvider::kCustomHttp) {
         const uint64_t utcSec = rt.state().timeValid ? rt.state().utcSeconds : 0ULL;
         ok = services::parseCustomHttpWeather(s->body, utcSec, s->staged);
@@ -432,10 +438,21 @@ void tickWeatherSync(runtime::AppRuntime& rt, uint32_t nowMs) {
     }
 
     if (gSync.phase == Phase::kReadBody) {
+        const auto provider = static_cast<services::WeatherProvider>(rt.config().weatherProvider);
         int budget = 512;
         while (budget-- > 0 && s->client.available() > 0) {
             const int ch = s->client.read();
             if (ch < 0) break;
+            if (provider == services::WeatherProvider::kXiaomi) {
+                if (!s->xiaomi.feed(static_cast<char>(ch))) {
+                    const auto err = s->xiaomi.bytesRead() >= services::XiaomiWeatherFilter::kMaxStreamBytes
+                                         ? services::WeatherSyncError::kResponseTooLarge
+                                         : services::WeatherSyncError::kParseFailed;
+                    finishFailure(rt, err, nowMs);
+                    return;
+                }
+                continue;
+            }
             if (s->bodyLen >= kMaxHttpBodyBytes) {
                 finishFailure(rt, services::WeatherSyncError::kResponseTooLarge, nowMs);
                 return;

@@ -73,6 +73,7 @@ static const ConfigChoice kChoices_weatherProvider[] INKSLIP_PROGMEM = {
     {"seniverse", 0u},
     {"amap", 1u},
     {"custom_http", 2u},
+    {"xiaomi", 3u},
 };
 
 static const ConfigChoice kChoices_locale[] INKSLIP_PROGMEM = {
@@ -134,7 +135,7 @@ static const ConfigFieldMeta kFieldMeta[] INKSLIP_PROGMEM = {
     {"autoTimeSyncEnabled", ConfigAccess::kPublic, ConfigType::kBool, 0u, static_cast<uint16_t>(offsetof(Config, autoTimeSyncEnabled)), 0, 1u, nullptr, nullptr, 0u},
     {"ntpServer", ConfigAccess::kPublic, ConfigType::kText, 0u, static_cast<uint16_t>(offsetof(Config, ntpServer)), 0, 48u, nullptr, nullptr, 0u},
     {"weatherSyncEnabled", ConfigAccess::kPublic, ConfigType::kBool, 0u, static_cast<uint16_t>(offsetof(Config, weatherSyncEnabled)), 0, 1u, nullptr, nullptr, 0u},
-    {"weatherProvider", ConfigAccess::kPublic, ConfigType::kChoice, 0u, static_cast<uint16_t>(offsetof(Config, weatherProvider)), 0, 3u, kChoices_weatherProvider, nullptr, 0u},
+    {"weatherProvider", ConfigAccess::kPublic, ConfigType::kChoice, 0u, static_cast<uint16_t>(offsetof(Config, weatherProvider)), 0, 4u, kChoices_weatherProvider, nullptr, 0u},
     {"weatherLocation", ConfigAccess::kPublic, ConfigType::kText, 0u, static_cast<uint16_t>(offsetof(Config, weatherLocation)), 0, 96u, nullptr, nullptr, 0u},
     {"weatherApiKey", ConfigAccess::kWriteOnly, ConfigType::kText, 0u, static_cast<uint16_t>(offsetof(Config, weatherApiKey)), 0, 48u, nullptr, nullptr, 0u},
     {"weatherSyncMinutes", ConfigAccess::kPublic, ConfigType::kU16, 0u, static_cast<uint16_t>(offsetof(Config, weatherSyncMinutes)), 30, 360u, nullptr, kAllowed_weatherSyncMinutes, 4u},

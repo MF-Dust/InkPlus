@@ -157,14 +157,24 @@ export interface Messages {
     readonly lblProvider: string;
     readonly providerSeniverse: string;
     readonly providerAmap: string;
+    readonly providerXiaomi: string;
     readonly providerCustom: string;
     readonly lblSyncInterval: string;
     readonly intervalMin: (min:number) => string;
     readonly lblLocationUrl: string;
     readonly lblLocationAdcode: string;
+    readonly lblLocationXiaomi: string;
     readonly lblLocationCity: string;
     readonly phLocationUrl: string;
     readonly phLocationAdcode: string;
+    readonly phLocationXiaomi: string;
+    readonly lblCitySearch: string;
+    readonly phCitySearch: string;
+    readonly citySearchBtn: string;
+    readonly citySearchingBtn: string;
+    readonly citySearchEmpty: string;
+    readonly citySearchOffline: string;
+    readonly citySearchFail: string;
     readonly phLocationCity: string;
     readonly lblApiKey: string;
     readonly phApiKey: string;
@@ -677,13 +687,23 @@ const _STR_PATHS: readonly (readonly [string, string])[] = [
   ["weather", "lblProvider"],
   ["weather", "providerSeniverse"],
   ["weather", "providerAmap"],
+  ["weather", "providerXiaomi"],
   ["weather", "providerCustom"],
   ["weather", "lblSyncInterval"],
   ["weather", "lblLocationUrl"],
   ["weather", "lblLocationAdcode"],
+  ["weather", "lblLocationXiaomi"],
   ["weather", "lblLocationCity"],
   ["weather", "phLocationUrl"],
   ["weather", "phLocationAdcode"],
+  ["weather", "phLocationXiaomi"],
+  ["weather", "lblCitySearch"],
+  ["weather", "phCitySearch"],
+  ["weather", "citySearchBtn"],
+  ["weather", "citySearchingBtn"],
+  ["weather", "citySearchEmpty"],
+  ["weather", "citySearchOffline"],
+  ["weather", "citySearchFail"],
   ["weather", "phLocationCity"],
   ["weather", "lblApiKey"],
   ["weather", "phApiKey"],
@@ -1176,13 +1196,23 @@ export const I18N: Record<LocaleCode, Messages> = {
       "天气数据源",
       "心知天气 Seniverse (HTTP)",
       "高德天气 AMap (HTTP)",
+      "小米天气 Xiaomi (HTTP 免密钥)",
       "自定义 HTTP JSON 接口",
       "自动同步间隔",
       "HTTP JSON 地址",
       "城市行政区划代码 (adcode)",
+      "小米城市 ID（可选 |城市名）",
       "城市拼音或英文标识",
       "例如 192.168.1.10/weather.json",
       "例如 110000（北京）",
+      "例如 101010100|北京 或 weathercn:101010100",
+      "搜索小米城市",
+      "输入城市名（如 郑州，留空查看热门）",
+      "搜索",
+      "搜索中...",
+      "未找到匹配城市",
+      "请先在设备上连接 Wi-Fi（STA 模式）后再搜索",
+      "城市搜索失败，请稍后重试",
       "例如 beijing 或 shanghai",
       "天气 API 密钥（只写）",
       "留空则保留设备已保存的密钥",
@@ -1706,13 +1736,23 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Weather Provider",
       "Seniverse (HTTP)",
       "AMap Weather (HTTP)",
+      "Xiaomi Weather (HTTP, no key)",
       "Custom HTTP JSON endpoint",
       "Auto Sync Interval",
       "HTTP JSON URL",
       "City adcode",
+      "Xiaomi city ID (optional |City)",
       "Location identifier",
       "e.g. 192.168.1.10/weather.json",
       "e.g. 110000 (Beijing)",
+      "e.g. 101010100|Beijing or weathercn:101010100",
+      "Search Xiaomi cities",
+      "City name (blank for popular cities)",
+      "Search",
+      "Searching...",
+      "No matching cities found",
+      "Connect the device to Wi-Fi (STA mode) to search cities",
+      "City search failed",
       "e.g. beijing or shanghai",
       "Weather API Key (write-only)",
       "Leave blank to keep the saved key",

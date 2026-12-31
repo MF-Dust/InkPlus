@@ -64,6 +64,7 @@ bool TransferServer::begin(uint32_t nowMs) {
         else self().sendError(api::kErrMethodNotAllowed, api::kErrMethodNotAllowedStatus);
     });
     route(PGM_C(api::kPathWeatherSync), HTTP_POST, []() { self().handleWeatherSync(); });
+    route(PGM_C(api::kPathWeatherCities), HTTP_GET, []() { self().handleWeatherCities(); });
     route(PGM_C(api::kPathRssGet), HTTP_GET, []() { self().handleRss(false); });
     route(PGM_C(api::kPathRssPut), HTTP_PUT, []() { self().handleRss(true); });
     route(PGM_C(api::kPathMemoGet), HTTP_GET, []() { self().handleMemoGet(); });

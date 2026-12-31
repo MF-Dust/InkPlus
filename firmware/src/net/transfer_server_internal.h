@@ -142,6 +142,7 @@ private:
     void handleWeatherGet();
     void handleWeatherPut();
     void handleWeatherSync();
+    void handleWeatherCities();
     void handleMemoGet();
     void handleMemoPut();
     void handleOtaChunk();

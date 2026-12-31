@@ -380,6 +380,15 @@
       "description": "Trigger an immediate outdoor weather synchronization using the configured provider."
     },
     {
+      "id": "weatherCities",
+      "method": "GET",
+      "path": "/api/weather/cities",
+      "auth": "token",
+      "requiresCsrfHeader": false,
+      "query": ["q"],
+      "description": "Search Xiaomi Weather cities (or list hot cities when q is empty) over the active STA connection."
+    },
+    {
       "id": "memoGet",
       "method": "GET",
       "path": "/api/standby/memo",
