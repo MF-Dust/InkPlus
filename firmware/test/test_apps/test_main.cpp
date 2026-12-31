@@ -1553,110 +1553,79 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     };
     constexpr bool large = H >= 200;
     const int16_t top = compositor::SystemBar::heightFor(canvas.bounds());
-    const int16_t bottom = H - (large ? 32 : 18);
-    const int16_t mid = (top + bottom) / 2;
+    const int16_t margin = compositor::SystemBar::marginXFor(canvas.bounds());
+    const int16_t lineH = minimal ? (large ? 22 : 16) : (large ? 22 : 14);
+    const int16_t lineGap = large ? 10 : 2;
+    const int16_t bottomPad = large ? 20 : 4;
+    const int16_t footerH = minimal ? (large ? 58 : 24) : static_cast<int16_t>(lineH * 2 + lineGap + bottomPad);
+    const int16_t faceBottom = H - footerH;
+    const int16_t l1y = minimal ? static_cast<int16_t>(faceBottom + (footerH - lineH) / 2) : faceBottom;
+    const int16_t l2y = static_cast<int16_t>(l1y + lineH + lineGap);
+    const int16_t mid = (top + faceBottom) / 2;
     using Size = gfx::DisplayNumeralSize;
-    auto checkTime = [&](const char* hh, const char* mm, const char* horizontal) {
+    auto checkTime = [&](const char* horizontal) {
         full.clear();
-        const auto size = large ? Size::kLarge200 : (minimal ? Size::kLarge150 : Size::kLarge);
+        const auto size = large ? Size::kLarge200 : Size::kLarge150;
         const int16_t height = gfx::displayNumeralsHeight(size);
-        auto draw = [&](const char* text, int16_t y) {
-            const int16_t x = static_cast<int16_t>((W - gfx::measureDisplayNumerals(text, size)) / 2);
-            gfx::drawDisplayNumerals(full, x, y, text, size);
-        };
-        if (minimal) {
-            draw(horizontal, mid - height / 2);
-            checkBox(0, top, W, bottom - top);
+        const int16_t x = static_cast<int16_t>((W - gfx::measureDisplayNumerals(horizontal, size)) / 2);
+        gfx::drawDisplayNumerals(full, x, mid - height / 2, horizontal, size);
+        checkBox(0, top, W, faceBottom - top);
+    };
+    auto checkFooterLine = [&](int16_t lineY, const char* expected) {
+        full.clear();
+        font.setTargetPixelSize(large ? 16 : 12);
+        const int16_t y = static_cast<int16_t>(lineY + (lineH - font.pixelSize()) / 2);
+        const int16_t areaW = static_cast<int16_t>(W - 2 * margin);
+        if (font.measureText(expected) <= static_cast<uint16_t>(areaW)) {
+            font.drawTextCentered(full, margin, y, areaW, expected, true);
         } else {
-            draw(hh, mid - height - (large ? 6 : 1));
-            draw(mm, mid + (large ? 6 : 1));
-            if (large) {
-                const int16_t cx = static_cast<int16_t>(W / 2);
-                const int16_t dotY = static_cast<int16_t>(mid - 1);
-                full.fillRect(static_cast<int16_t>(cx - 5), dotY, 2, 2, true);
-                full.fillRect(static_cast<int16_t>(cx + 3), dotY, 2, 2, true);
-            }
-            const int width = large ? 140 : 70;
-            checkBox((W - width) / 2, top, width, bottom - top);
+            font.drawTextEllipsis(full, margin, y, static_cast<uint16_t>(areaW), expected, true);
         }
+        checkBox(margin, lineY, areaW, lineH);
+        font.setTargetPixelSize(12);
     };
     render();
     TEST_ASSERT_EQUAL_STRING("时钟", rt.topScreen()->barTitle());
-    checkTime("--", "--", "--:--");
+    checkTime("--:--");
     st.utcSeconds += 60u;
     TEST_ASSERT_TRUE(render() == core::RefreshMode::kNone);
     st.utcSeconds -= 60u;
     st.timeValid = true;
     TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
     TEST_ASSERT_EQUAL_STRING("时钟 - UTC+08:00  PM", rt.topScreen()->barTitle());
-    checkTime("11", "58", "11:58");
+    checkTime("11:58");
 
     const bool showIndoor = !minimal && (caps & core::kCapTempHumi);
     rt.recordIndoorReading(true, -0.25f, 48.5f);
     TEST_ASSERT_TRUE(render() == (showIndoor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
     if (showIndoor) {
-        const int16_t iconY = large ? 79 : 28;
-        const int16_t cx = large ? 63 : 51;
-        full.clear();
-        full.drawBitmap1BppProgmem(cx - 8, iconY, gfx::icons::kThermometer16, 16, 16);
-        full.drawBitmap1BppProgmem(W - cx - 8, iconY, gfx::icons::kDroplet16, 16, 16);
-        checkBox(0, iconY, cx * 2 - 12, 16);
-        checkBox(W - cx * 2 + 12, iconY, cx * 2 - 12, 16);
-        const int16_t valueY = iconY + 16 + (large ? 14 : 5);
-        font.setTargetPixelSize(large ? 16 : 12);
-        auto reading = [&](int center, const char* value, const char* unit) {
-            const int width = gfx::measureDisplayNumerals(value, Size::kMedium) + 2 + font.measureText(unit);
-            const int left = center - width / 2;
-            const int digits = gfx::drawDisplayNumerals(full, left, valueY, value, Size::kMedium);
-            font.drawText(full, left + digits + 2, valueY + 20 - font.pixelSize(), unit, true);
-            checkBox(left, valueY, width, 20);
-        };
-        reading(cx, "-0.3", "°C");
-        reading(W - cx, "49", "%");
-        font.setTargetPixelSize(12);
+        checkFooterLine(l2y, "确认切换天气  室内 -0.3°C 49%");
     }
     rt.recordIndoorReading(true, -40.0f, 100.0f);
     render();
     for (int i = 0; i < 3; ++i) rt.recordIndoorReading(false, 0, 0);
     TEST_ASSERT_TRUE(render() == (showIndoor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
+    if (showIndoor) {
+        checkFooterLine(l2y, "确认切换天气  室内 --");
+    }
 
     st.utcSeconds += 60u;
     rt.tick(++now);
     const auto minuteDamage = rt.compositor().pendingDamage();
-    TEST_ASSERT_TRUE(minuteDamage.y >= top && minuteDamage.bottom() <= bottom);
-    if (!minimal) TEST_ASSERT_LESS_THAN_INT(W / 2, minuteDamage.w);
-    const auto digitSize = large ? Size::kLarge200 : (minimal ? Size::kLarge150 : Size::kLarge);
+    TEST_ASSERT_TRUE(minuteDamage.y >= top && minuteDamage.bottom() <= faceBottom);
+    const auto digitSize = large ? Size::kLarge200 : Size::kLarge150;
     TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals("0", digitSize), minuteDamage.w);
     TEST_ASSERT_EQUAL_INT(gfx::displayNumeralsHeight(digitSize), minuteDamage.h);
     TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
-    checkTime("11", "59", "11:59");
+    checkTime("11:59");
     st.utcSeconds += 60u;
     render();
     TEST_ASSERT_EQUAL_STRING("时钟 - UTC+08:00  AM", rt.topScreen()->barTitle());
-    checkTime("12", "00", "12:00");
+    checkTime("12:00");
+    checkFooterLine(l1y, "2026-02-17  周二  春节");
     if (!minimal) {
-        // Date and weekday must follow local midnight, even without sensor hardware.
-        const int16_t side = large ? 106 : 90;
-        const int16_t margin = large ? 10 : 6;
-        const int16_t row = showIndoor ? top + (bottom - top) * 2 / 3 : top;
-        font.setTargetPixelSize(large ? 16 : 12);
-        const int16_t y = row + (bottom - row - font.pixelSize()) / 2;
-        full.clear();
-        font.drawTextCentered(full, margin, y, side, "周二", true);
-        font.drawTextCentered(full, W - margin - side, y, side, "2026-02-17", true);
-        checkBox(margin, y, side, font.pixelSize());
-        checkBox(W - margin - side, y, side, font.pixelSize());
-        font.setTargetPixelSize(12);
+        checkFooterLine(l2y, showIndoor ? "确认切换天气  室内 --" : "确认切换天气");
     }
-    auto checkFooter = [&](const char* expected) {
-        full.clear();
-        font.setTargetPixelSize(large ? 16 : 12);
-        const int16_t y = bottom + (H - bottom - font.pixelSize()) / 2;
-        font.drawTextCentered(full, 0, y, W, expected, true);
-        checkBox(0, bottom + 1, W, H - bottom - 1);
-        font.setTargetPixelSize(12);
-    };
-    checkFooter(minimal ? "2026-02-17  周二  春节" : "春节  确认切换天气");
 
     st.weather.tempTenths = -12;
     std::snprintf(st.weather.condition, sizeof(st.weather.condition), "Snow");
@@ -1664,10 +1633,14 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     ++st.weatherGen;
     const auto weatherMode = minimal ? core::RefreshMode::kNone : core::RefreshMode::kPartialRect;
     TEST_ASSERT_TRUE(render() == weatherMode);
-    if (!minimal) checkFooter("春节  室外  -1.2°C  Snow");
+    if (!minimal) {
+        checkFooterLine(l2y, showIndoor ? "室外 -1.2°C Snow  室内 --" : "室外 -1.2°C Snow");
+    }
     ++st.utcSeconds;  // The cache can expire between minute ticks.
     TEST_ASSERT_TRUE(render() == weatherMode);
-    if (!minimal) checkFooter("春节  已过期  -1.2°C  Snow");
+    if (!minimal) {
+        checkFooterLine(l2y, showIndoor ? "已过期 -1.2°C Snow  室内 --" : "已过期 -1.2°C Snow");
+    }
 
     uikit::ConfirmDialog dialog(1, "Clock", "Test");
     rt.compositor().setOverlay(&dialog);
@@ -1691,8 +1664,11 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     confirm();
     TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kClock);
     TEST_ASSERT_EQUAL_STRING("Clock - UTC+08:00", rt.topScreen()->barTitle());
-    checkTime("00", "00", "00:00");
-    checkFooter(minimal ? "2026-02-17  Tue" : "Stale  -1.2°C  Snow");
+    checkTime("00:00");
+    checkFooterLine(l1y, "2026-02-17  Tue");
+    if (!minimal) {
+        checkFooterLine(l2y, showIndoor ? "Stale -1.2°C Snow  Indoor --" : "Stale -1.2°C Snow");
+    }
 
     // Every digit, including tens carry, coalesced updates, and a full hour rollover.
     rt.config().clockFullCleanMinutes = 120;
@@ -1714,7 +1690,7 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
             TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
         }
     }
-    checkTime("01", "00", "01:00");
+    checkTime("01:00");
 }
 
 void test_clock_layouts_and_partial_redraw() {
@@ -1802,10 +1778,18 @@ void checkWeatherLayout(core::BoardCaps caps) {
     const int16_t px = large ? 16 : 12;
     const int16_t margin = compositor::SystemBar::marginXFor(vp);
     const int16_t top = compositor::SystemBar::heightFor(vp);
-    const int16_t lower = large ? 178 : 74;
-    const int16_t band = lower - (large ? 34 : 18);
-    const int16_t bandY = band + (lower - band - px) / 2;
-    const int16_t split = W - margin - (large ? 116 : 68);
+    const int16_t bodyH = H - top;
+    const int16_t leftW = large ? 140 : 100;
+    const int16_t divGap = large ? 5 : 3;
+    const int16_t divX = margin + leftW + divGap;
+    const int16_t rightX = divX + 1 + divGap;
+    const int16_t rightW = W - margin - rightX;
+    const int16_t statusH = large ? 28 : 16;
+    const int16_t statusPad = large ? 2 : 2;
+    const int16_t statusY = top + bodyH - statusH - statusPad;
+    const int16_t indoorH = sensor ? (large ? 56 : 20) : 0;
+    const int16_t forecastH = bodyH - indoorH;
+    const int16_t indoorY = top + forecastH;
     rt.start(vp, now);
     rt.commands().push(core::Command::pushApp(core::AppId::kWeather));
     rt.processCommands();
@@ -1837,34 +1821,53 @@ void checkWeatherLayout(core::BoardCaps caps) {
         TEST_ASSERT_GREATER_THAN_UINT16(0u, width);
         checkBox(x, y, width, px);
     };
-    auto checkBand = [&](const char* text, const char* tag = nullptr, bool outlined = false) {
-        const int tw = font.measureText(text);
-        const int bw = tag ? font.measureText(tag) + 8 : 0;
-        const int x = (W - tw - bw - (tw && tag ? px : 0)) / 2;
-        if (tw) checkText(text, x, bandY);
-        if (tag) {
-            const int tx = x + tw + (tw ? px : 0);
+    auto checkStatus = [&](const char* text, bool isBadge = false, bool outlined = false, int areaW = -1) {
+        const int wBox = areaW > 0 ? areaW : leftW;
+        const int y = statusY + (statusH - px) / 2;
+        if (isBadge) {
+            const int bw = font.measureText(text) + 8;
+            const int tx = margin + (wBox - bw) / 2;
             full.clear();
             if (outlined) {
-                full.drawRect(tx, bandY - 1, bw, px + 2, true);
-                font.drawText(full, tx + 4, bandY, tag, true);
+                full.drawRect(tx, y - 1, bw, px + 2, true);
+                font.drawText(full, tx + 4, y, text, true);
             } else {
-                full.fillRect(tx, bandY - 1, bw, px + 2, true);
-                font.drawText(full, tx + 4, bandY, tag, false);
+                full.fillRect(tx, y - 1, bw, px + 2, true);
+                font.drawText(full, tx + 4, y, text, false);
             }
-            checkBox(tx, bandY - 1, bw, px + 2);
+            checkBox(tx, y - 1, bw, px + 2);
+            return;
+        }
+        const int tw = font.measureText(text);
+        if (tw <= wBox) {
+            checkText(text, margin + (wBox - tw) / 2, y);
+        } else {
+            full.clear();
+            font.drawTextEllipsis(full, margin, y, static_cast<uint16_t>(wBox), text, true);
+            checkBox(margin, y, wBox, px);
         }
     };
-    auto checkDigits = [&](const char* digits) {
-        const auto size = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium;
+    auto checkDigits = [&](const char* digits, bool hasIcon = true) {
+        const char* degOnly = "\xC2\xB0";
+        auto size = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium150;
+        const char* unit = degOnly;
+        uint16_t unitW = font.measureText(unit);
+        if (gfx::measureDisplayNumerals(digits, size) + 1u + unitW > static_cast<uint16_t>(leftW - 2)) {
+            size = large ? gfx::DisplayNumeralSize::kMedium150 : gfx::DisplayNumeralSize::kMedium;
+            unit = uikit::kUnitCelsius;
+            unitW = font.measureText(unit);
+        }
         const int width = gfx::measureDisplayNumerals(digits, size);
-        const int height = large ? 40 : 20;
-        const int x = (W - width - 2 - font.measureText("°C") - (large ? 58 : 29)) / 2;
-        const int y = (top + band - height) / 2;
+        const int height = gfx::displayNumeralsHeight(size);
+        const int iconSize = hasIcon ? (large ? 48 : 24) : 0;
+        const int iconY = top + (large ? 18 : 3);
+        const int y = hasIcon ? (iconY + iconSize + (large ? 16 : 3))
+                              : (top + (statusY - top - height) / 3);
+        const int x = margin + (leftW - (width + 1 + unitW)) / 2;
         full.clear();
         gfx::drawDisplayNumerals(full, x, y, digits, size);
         checkBox(x, y, width, height);
-        checkText("°C", x + width + 2, y);
+        checkText(unit, x + width + 1, y);
     };
     auto action = [&](core::Action a) {
         rt.dispatchEvent(core::Event::makeAction(a, ++now));
@@ -1878,45 +1881,57 @@ void checkWeatherLayout(core::BoardCaps caps) {
     TEST_ASSERT_EQUAL_STRING("天气 - 上海", title);
     font.setTargetPixelSize(px);
     checkDigits("22.5");
-    checkBand("更新 21:15");
-    const int end = sensor ? split - margin : W - margin;
+    checkStatus("更新 21:15");
+    // Verify aligned droplet icon + right-aligned POP % and hi° columns across all 3 rows.
+    const int rightRail = rightX + rightW;
+    const int popColW = font.measureText("100%");
+    const int tempColW = font.measureText("-30\xC2\xB0");
+    const int rightColW = tempColW > popColW ? tempColW : popColW;
+    const int popIconX = rightRail - rightColW - 14;
     for (int i = 0; i < 3; ++i) {
-        const int y = lower + (2 * i + 1) * (H - lower) / 6 - px / 2;
-        const char* range = i == 0 ? "16/23°C" : (i == 1 ? "17/24°C" : "18/25°C");
-        const char* pop = i == 0 ? "雨 20%" : (i == 1 ? "雨 0%" : "雨 100%");
-        const int x = end - font.measureText(range);
-        checkText(range, x, y);
-        checkText(pop, x - (large ? 8 : 4) - font.measureText(pop), y);
+        const int y0 = top + i * forecastH / 3;
+        const int y1 = top + (i + 1) * forecastH / 3;
+        const int rowH = y1 - y0;
+        const int l1Mid = y0 + (large ? (rowH * 30 / 100) : (rowH * 31 / 100));
+        const int l1Y = l1Mid - px / 2;
+        const char* pop = i == 0 ? "20%" : (i == 1 ? "0%" : "100%");
+        checkText(pop, rightRail - font.measureText(pop), l1Y);
+        full.clear();
+        full.drawBitmap1BppProgmem(popIconX, l1Mid - 8, gfx::icons::kDroplet16, 16, 16);
+        checkBox(popIconX + 3, l1Mid - 7, 10, 13);
+
+        const int l2Mid = y0 + (large ? (rowH * 72 / 100) : (rowH * 75 / 100));
+        const int l2Y = l2Mid - px / 2;
+        const char* hi = i == 0 ? "23\xC2\xB0" : (i == 1 ? "24\xC2\xB0" : "25\xC2\xB0");
+        checkText(hi, rightRail - font.measureText(hi), l2Y);
     }
 
     rt.recordIndoorReading(true, 24.1f, 48.0f);
     TEST_ASSERT_TRUE(render() == (sensor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
     if (sensor) {
-        TEST_ASSERT_TRUE(panel.lastDirty.x >= split - 7 && panel.lastDirty.y >= lower - 7);
-        TEST_ASSERT_TRUE(panel.lastDirty.w < W / 2 && panel.lastDirty.h < H / 2);
+        TEST_ASSERT_TRUE(panel.lastDirty.x >= rightX - 7 && panel.lastDirty.y >= indoorY - 7);
+        TEST_ASSERT_TRUE(panel.lastDirty.w < W && panel.lastDirty.h < H / 2);
     }
     rt.recordIndoorReading(true, -0.25f, 48.5f);
     render();
     if (sensor) {
-        const int step = (H - lower) / (large ? 4 : 3);
-        const int y = lower + (step - px) / 2;
-        auto reading = [&](int row, int lines, const char* text) {
-            const int rowH = (H - lower) / lines;
-            const int x = split + (W - margin - split - 17 - font.measureText(text)) / 2 + 17;
-            checkText(text, x, lower + row * rowH + (rowH - px) / 2);
-        };
-        checkText("室内", split + (W - margin - split - font.measureText("室内")) / 2, y);
-        reading(1, large ? 4 : 3, "-0.3°C");
-        reading(2, large ? 4 : 3, "49%");
+        const int stripH = large ? indoorH / 2 : indoorH;
+        const int midY = indoorY + 1 + (stripH - 1) / 2;
+        const int ty = midY - px / 2;
+        checkText("室内", rightX, ty);
+        const char* humi = "49%";
+        const int humiX = rightRail - font.measureText(humi);
+        checkText(humi, humiX, ty);
         if (large) {
-            const char* range = "-0.3/24.1°C";
-            const int x = split + 2 + (W - margin - split - 2 - font.measureText(range)) / 2;
-            checkText(range, x, y + 3 * step);
+            const char* range = "-0.3 / 24.1°C";
+            const int rx = rightX + (rightW - font.measureText(range)) / 2;
+            const int ry = indoorY + stripH + (indoorH - stripH - px) / 2;
+            checkText(range, rx, ry);
         }
         for (int i = 0; i < 3; ++i) rt.recordIndoorReading(false, 0, 0);
         render();
-        reading(1, 3, "--");
-        reading(2, 3, "--");
+        const int invalidTy = indoorY + 1 + (indoorH - 1) / 2 - px / 2;
+        checkText("--", rightRail - font.measureText("--"), invalidTy);
         rt.recordIndoorReading(true, -40.0f, 100.0f);
         render();
     }
@@ -1927,26 +1942,26 @@ void checkWeatherLayout(core::BoardCaps caps) {
     TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kWeather);
     st.weatherSync.state = services::WeatherSyncState::kSyncing;
     render();
-    checkBand("更新 21:15", "同步中");
+    checkStatus("同步中", true);
     st.weatherSync.state = services::WeatherSyncState::kError;
     st.utcSeconds = w.updatedUtcSec + 21599u;
     render();
-    checkBand("更新 21:15", "error", true);
+    checkStatus("error", true, true);
     ++st.utcSeconds;
     render();
-    checkBand("更新 21:15", "已过期");
+    checkStatus("已过期", true);
     checkDigits("22.5");
     st.weatherSync.state = services::WeatherSyncState::kSyncing;
     render();
-    checkBand("更新 21:15", "同步中");
+    checkStatus("同步中", true);
     st.weatherSync.state = services::WeatherSyncState::kOk;
     st.timeValid = false;
     render();
-    checkBand("更新 --:--");
+    checkStatus("更新 --:--");
     st.utcSeconds = w.updatedUtcSec + 60;
     st.timeValid = true;
     render();
-    checkBand("更新 21:15");
+    checkStatus("更新 21:15");
 
     uikit::ConfirmDialog dialog(1, "Weather", "Test");
     rt.compositor().setOverlay(&dialog);
@@ -1964,7 +1979,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
     cfg.clock12HourEnabled = true;
     action(core::Action::kConfirm);
     TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kWeather);
-    checkBand("Upd 09:15 PM");
+    checkStatus("Upd 09:15 PM");
     w.tempTenths = -600;
     w.windScale = w.humidityPct = services::WeatherSnapshot::kMetricUnknown;
     w.dayPopPct[0] = services::WeatherSnapshot::kMetricUnknown;
@@ -1976,10 +1991,9 @@ void checkWeatherLayout(core::BoardCaps caps) {
     ++st.weatherGen;
     render();
     checkDigits("-60.0");
-    checkBand("Upd --:--");
-    full.clear();
-    checkBox(W - margin - (large ? 80 : 54), top, large ? 80 : 54, band - top);
-    checkText("12/21", margin, lower + (H - lower) / 2 - px / 2);
+    checkStatus("Upd --:--");
+    const int rowMid1 = top + (large ? (forecastH * 30 / 100) : (forecastH * 31 / 100));
+    checkText("12/21", rightX, rowMid1 - px / 2);
 
     w.condCode = 0;
     std::snprintf(w.condition, sizeof(w.condition), "Light rain");
@@ -1987,10 +2001,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
     w.tempTenths = -5;
     ++st.weatherGen;
     render();
-    const auto curSize = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium;
-    const int side = (W - 2 * margin - gfx::measureDisplayNumerals("-0.5", curSize) - 2 - font.measureText("°C")) / 2;
-    const int left = margin + (side - (large ? 10 : 5) - font.measureText("Light rain")) / 2;
-    checkText("Light rain", left, (top + band - px) / 2);
+    checkDigits("-0.5", false);
 
     w.forecastCount = 0;
     ++st.weatherGen;
@@ -2000,10 +2011,10 @@ void checkWeatherLayout(core::BoardCaps caps) {
     render();
     rt.topScreen()->formatBarTitle(title, sizeof(title));
     TEST_ASSERT_EQUAL_STRING("Weather", title);
-    if (sensor) checkBand("Press Next to sync weather");
+    checkStatus("Press Next to sync weather", false, false, sensor ? leftW : (W - 2 * margin));
     st.weatherSync.state = services::WeatherSyncState::kSyncing;
     render();
-    if (sensor) checkBand("", "Syncing");
+    checkStatus("Syncing", true, false, sensor ? leftW : (W - 2 * margin));
 
     // A new snapshot replaces the empty prompt and restores the forecast and sensor split.
     cfg.locale = 0;
@@ -2013,7 +2024,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
     st.utcSeconds = w.updatedUtcSec + 7u * 3600u;
     ++st.weatherGen;
     render();
-    checkBand("更新 21:15", "已过期");
+    checkStatus("已过期", true);
 
     // Compare with a fresh runtime at the same state, including its own SystemBar.
     runtime::AppRuntime fresh;

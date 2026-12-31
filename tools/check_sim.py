@@ -190,13 +190,13 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     plain_pixels = plain_path.read_bytes().split(b"\n", 2)[2]
     stride = (w + 7) // 8
     assert stacked[:top * stride] == plain_pixels[:top * stride], "Clock SystemBar changed with layout"
-    # The default clock has two continuous vertical dividers. Horizontal time has none.
+    # Minimal Zen clock (Scheme D) has no vertical dividers in either default or minimal mode.
     bottom = h - (32 if h >= 200 else 18)
     inset = 16 if h >= 200 else 4
-    for pixels, expected in ((stacked, 2), (plain_pixels, 0)):
+    for pixels in (stacked, plain_pixels):
         columns = sum(all(pixels[y * stride + x // 8] & (128 >> (x % 8))
                           for y in range(top + inset, bottom - inset)) for x in range(w))
-        assert columns == expected, f"Unexpected clock dividers in {viewport}: {columns} != {expected}"
+        assert columns == 0, f"Unexpected clock dividers in {viewport}: {columns} != 0"
 
     weather = (out_dir / f"weather_{viewport}.pbm").read_bytes()
     back_to_weather = out_dir / f"weather_return_{viewport}.pbm"
@@ -207,18 +207,24 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     def ink(x: int, y: int) -> bool:
         return bool(raster[y * stride + x // 8] & (128 >> (x % 8)))
 
-    # The snapshot time sits between two rules. The sensor column has its own divider.
+    # Swiss Grid weather (Scheme B): vertical split between current card & right forecast panel,
+    # 3 non-blank forecast rows, and horizontal divider above the indoor strip.
     large = h >= 200
     margin = 10 if large else 6
-    band, lower = (144, 178) if large else (56, 74)
-    split = w - margin - (116 if large else 68)
-    rules = [y for y in range(top, h) if all(ink(x, y) for x in range(margin, w - margin))]
-    assert rules == [band, lower - 1], f"Weather status rules in {viewport}: {rules}"
-    assert all(ink(split, y) for y in range(lower + 3, h - 3)), "Missing indoor divider"
-    assert not any(ink(x, lower) for x in range(margin, w - margin)), "Forecast touches status rule"
+    left_w = 140 if large else 100
+    div_gap = 5 if large else 3
+    div_x = margin + left_w + div_gap
+    div_inset = 8 if large else 3
+    assert all(ink(div_x, y) for y in range(top + div_inset, h - div_inset)), f"Missing weather vertical divider in {viewport}"
+    right_x = div_x + 1 + div_gap
+    indoor_h = 56 if large else 20
+    indoor_y = h - indoor_h
+    assert all(ink(x, indoor_y) for x in range(right_x, w - margin)), f"Missing weather indoor divider in {viewport}"
+    forecast_h = indoor_y - top
     for i in range(3):
-        y = lower + (2 * i + 1) * (h - lower) // 6
-        assert any(ink(x, y) for x in range(margin, split - margin)), f"Blank forecast row {i}"
+        y0 = top + i * forecast_h // 3
+        y1 = top + (i + 1) * forecast_h // 3
+        assert any(ink(x, y) for y in range(y0 + 1, y1 - 1) for x in range(right_x, w - margin)), f"Blank forecast row {i}"
 
     # 5. Settings subpages: Hardware Info and Software Info replace old Device Info dialog
     settings_root = run_sim(exe, viewport, "app:settings", out_dir / f"settings_root_{viewport}.pbm")
