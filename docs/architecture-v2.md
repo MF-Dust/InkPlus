@@ -51,7 +51,9 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | 普通 Overlay | 保持下层 Screen 与工作区存活 | 关闭后结果交回原世代接收者 |
 | TransferMode | 保存后挂起并释放工作区 | `TransferScreen` 独占工作区，退出后恢复原界面 |
 
-`WorkArena` 由 `ReaderWorkspace`、`FilesWorkspace`（48 项）、`RssWorkspace`、`WifiWorkspace`（设置中的一页网络记录与保存校验所需配置）和 `TransferWorkspace`（2,048 B I/O 缓冲、16 项、RSS 订阅与配置暂存）**互斥共享**。释放前须停止借用任务并析构旧对象，再经 placement new 构造新对象。`ArenaHandle<T>` 按模式与世代防悬垂。设置关闭选择器后在保存完成、取消或挂起时释放工作区。
+`WorkArena` 由 `ReaderWorkspace`、`FilesWorkspace`（48 项）、`RssWorkspace`、`WifiWorkspace`（一页网络记录与待保存的选择）和 `TransferWorkspace`（2,048 B I/O 缓冲、16 项、RSS 订阅、配置、天气和 MemoSlip 暂存）**互斥共享**。释放前须停止借用任务并析构旧对象，再经 placement new 构造新对象。`ArenaHandle<T>` 按模式与世代防悬垂。设置关闭选择器后在保存完成、取消或挂起时释放工作区。
+
+传书请求串行执行。Wi-Fi 扫描在对齐的 I/O 缓冲中临时构造结果，发完列表后析构。MemoSlip 直接读写一份带校验和的记录，待机显示复用同一套主备校验。已由解析器生成校验和的天气快照按引用复核并保存，成功后再发布到 `AppState`。配置回读用生成的字段解析器逐行校验，省去第二份 `Config`，保留版本、校验和与备份检查。
 
 `RssScreen` 从两种文件根列表进入，独占一代 WorkArena。源列表和文章列表共用 ListView。每次只读取当前文章的一个 1,792 B 窗口，TextPaginator 排版与合成器重绘消费同一段文字。阅读字库使用 8 槽缓存并沿用 Emergency Font 回退。回翻环形表保留最近 256 页的起点。打开普通浮层保留窗口，挂起时取消更新并释放工作区，恢复时回源列表重读订阅。RSS 不修改 BookState、PageIndex、续读和阅读统计（[ADR-0036](adr/0036-rss-reading.md)）。
 

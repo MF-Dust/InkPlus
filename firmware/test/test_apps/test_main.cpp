@@ -1247,6 +1247,23 @@ void test_reader_turns_during_panel_busy_match_individual_turns() {
     TEST_ASSERT_EQUAL_UINT32(saved, reader->currentOffset());
     TEST_ASSERT_EQUAL_MEMORY(batched.bytes, fb.bytes, sizeof(fb.bytes));
 
+    // Turn 15 cannot save. The error covers the same page until dismissed,
+    // and the next five turns must retry once storage is writable again.
+    TEST_ASSERT_TRUE(vfs.setReadOnly("/", true));
+    for (A a : {A::kNext, A::kPrev, A::kNext, A::kPrev}) turn(a);
+    TEST_ASSERT_EQUAL_UINT32(15, rt.readingRun().pagesTurned());
+    TEST_ASSERT_TRUE(reader->hasPendingUnsavedProgress());
+    TEST_ASSERT_TRUE(std::memcmp(batched.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
+    rt.compositor().dismissToast();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(batched.bytes, fb.bytes, sizeof(fb.bytes));
+    TEST_ASSERT_TRUE(vfs.setReadOnly("/", false));
+    for (A a : {A::kNext, A::kPrev, A::kNext, A::kPrev, A::kNext}) turn(a);
+    TEST_ASSERT_FALSE(reader->hasPendingUnsavedProgress());
+    TEST_ASSERT_EQUAL_UINT32(reader->currentOffset(), rt.config().lastBookOffset);
+    turn(A::kPrev);
+    TEST_ASSERT_EQUAL_UINT32(saved, reader->currentOffset());
+
     // A failed intermediate read must not advance across the missing page.
     panel.busy = true;
     turn(A::kNext);

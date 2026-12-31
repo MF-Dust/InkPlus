@@ -495,7 +495,16 @@ void AppRuntime::syncSystemBar() {
     compositor_.updateSystemBar(bar);
 }
 
-void AppRuntime::handleQuickHold() {
+// Keep the temporary Command off the event stack during page turns and autosaves.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void AppRuntime::queueShortcut(core::Action action) {
+    if (action == core::Action::kHome) {
+        if (state_.transferActive) commands_.push(core::Command::simple(core::CommandType::kExitTransfer));
+        commands_.push(core::Command::simple(core::CommandType::kGoHome));
+        return;
+    }
     switch (static_cast<services::QuickHoldAction>(config_.quickHoldAction)) {
         case services::QuickHoldAction::kSleep:
             commands_.push(core::Command::sleep(core::SleepReason::kManual));
@@ -565,18 +574,8 @@ void AppRuntime::dispatchEvent(const core::Event& ev) {
         }
 
         // Global shortcuts when no modal overlay is active.
-        if (ev.data.action == core::Action::kQuickHold) {
-            handleQuickHold();
-            processCommands();
-            return;
-        }
-        if (ev.data.action == core::Action::kHome) {
-            if (state_.transferActive) {
-                commands_.push(core::Command::simple(core::CommandType::kExitTransfer));
-                commands_.push(core::Command::simple(core::CommandType::kGoHome));
-            } else {
-                commands_.push(core::Command::simple(core::CommandType::kGoHome));
-            }
+        if (ev.data.action == core::Action::kQuickHold || ev.data.action == core::Action::kHome) {
+            queueShortcut(ev.data.action);
             processCommands();
             return;
         }
@@ -595,7 +594,7 @@ static bool saveWifiChoice(vfs::MountTable& fs, services::Config& cfg, WifiWorks
     if (index >= ws.history.page.count) return false;
     ws.staged = cfg;
     ws.history.page.entries[index].apply(ws.staged);
-    if (!services::ConfigStore::save(fs, ws.staged, ws.checked)) return false;
+    if (!services::ConfigStore::save(fs, ws.staged)) return false;
     cfg = ws.staged;
     return true;
 }
@@ -730,7 +729,7 @@ void AppRuntime::processCommands() {
                         ws->staged = config_;
                         ws->staged.wifiSsid[0] = '\0';
                         ws->staged.wifiPassword[0] = '\0';
-                        if (services::ConfigStore::save(*vfs_, ws->staged, ws->checked)) {
+                        if (services::ConfigStore::save(*vfs_, ws->staged)) {
                             config_ = ws->staged;
                             clearedActive = true;
                             ok = ws->history.erase(*vfs_, slot);

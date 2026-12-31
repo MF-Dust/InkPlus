@@ -221,6 +221,10 @@ bool removeChildInDir(MountTable& vfs, const char* dir, const char* name) {
 }
 }  // namespace
 
+// Keep the path and three-entry batch off the stack of unrelated commands under LTO.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 size_t MountTable::clearDirectoryFiles(const char* dirVfsPath) {
     char norm[kMaxPathLen];
     if (!normalizePath(dirVfsPath, norm, sizeof(norm))) return 0u;

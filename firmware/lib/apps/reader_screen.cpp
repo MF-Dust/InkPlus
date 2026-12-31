@@ -245,7 +245,7 @@ void ReaderScreen::turnTo(runtime::ScreenContext& ctx, uint32_t offset, uint32_t
     ctx.readingRun.onPageTurn(ctx.state.nowMs, 1u);
     if (++unsavedTurns_ >= 5u && !persistProgress(ctx)) {
         unsavedTurns_ = 0u;
-        ctx.commands.push(core::Command::toast(tr(activeLang(&ctx.config), StrId::kErrorSaveFailed)));
+        ctx.compositor.showToast(tr(activeLang(&ctx.config), StrId::kErrorSaveFailed), ctx.state.nowMs);
     }
     ctx.compositor.invalidateFull(false);
 }

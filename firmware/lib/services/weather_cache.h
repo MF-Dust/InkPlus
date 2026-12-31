@@ -100,6 +100,8 @@ public:
     static bool validate(const WeatherSnapshot& snap);
     static bool load(const core::IRecordStore& store, WeatherSnapshot& out);
     static bool save(core::IRecordStore& store, WeatherSnapshot snap);
+    // Network parsers already stamp the checksum. Recheck before writing, without a stack copy.
+    static bool saveValidated(core::IRecordStore& store, const WeatherSnapshot& snap);
 
     static int roundTenths(int16_t tenths) {
         return (tenths >= 0) ? ((tenths + 5) / 10) : ((tenths - 5) / 10);

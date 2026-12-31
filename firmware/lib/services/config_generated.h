@@ -178,6 +178,10 @@ size_t findConfigField(const char* id);
 size_t findLegacyConfigField(const char* id);
 void configInitDefaults(Config& cfg, bool preserveUserState = false);
 bool configFormatField(const Config& cfg, size_t index, char* out, size_t capacity);
-bool configParseField(Config& cfg, size_t index, const char* value);
+// A null output validates the same schema rules without storing another Config.
+bool configParseField(Config* out, size_t index, const char* value);
+inline bool configParseField(Config& cfg, size_t index, const char* value) {
+    return configParseField(&cfg, index, value);
+}
 
 }  // namespace services

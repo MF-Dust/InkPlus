@@ -356,10 +356,10 @@ bool configFormatField(const Config& cfg, size_t index, char* out, size_t capaci
     return false;
 }
 
-bool configParseField(Config& cfg, size_t index, const char* value) {
+bool configParseField(Config* out, size_t index, const char* value) {
     if (!value || index >= kConfigFieldCount) return false;
     const ConfigFieldMeta meta = configFieldAt(index);
-    auto* base = reinterpret_cast<uint8_t*>(&cfg) + meta.offset;
+    auto* base = out ? reinterpret_cast<uint8_t*>(out) + meta.offset : nullptr;
     switch (meta.type) {
         case ConfigType::kText: {
             const size_t len = std::strlen(value);
@@ -367,8 +367,10 @@ bool configParseField(Config& cfg, size_t index, const char* value) {
             for (size_t i = 0; i < len; ++i) {
                 if (value[i] == '\r' || value[i] == '\n') return false;
             }
-            std::memset(base, 0, meta.maxValue);
-            if (len > 0u) std::memcpy(base, value, len);
+            if (base) {
+                std::memset(base, 0, meta.maxValue);
+                if (len > 0u) std::memcpy(base, value, len);
+            }
             return true;
         }
         case ConfigType::kChoice: {
@@ -376,7 +378,7 @@ bool configParseField(Config& cfg, size_t index, const char* value) {
                 ConfigChoice ch{};
                 INKSLIP_PGM_MEMCPY(&ch, &meta.choices[i], sizeof(ch));
                 if (std::strcmp(value, ch.name) == 0) {
-                    *base = ch.value;
+                    if (base) *base = ch.value;
                     return true;
                 }
             }
@@ -391,7 +393,7 @@ bool configParseField(Config& cfg, size_t index, const char* value) {
             } else {
                 return false;
             }
-            std::memcpy(base, &v, sizeof(v));
+            if (base) std::memcpy(base, &v, sizeof(v));
             return true;
         }
         case ConfigType::kU8: {
@@ -399,7 +401,7 @@ bool configParseField(Config& cfg, size_t index, const char* value) {
             if (!parseUnsignedInt(value, parsed)) return false;
             if (static_cast<int32_t>(parsed) < meta.minValue || parsed > meta.maxValue) return false;
             if (!checkAllowed(meta, parsed)) return false;
-            *base = static_cast<uint8_t>(parsed);
+            if (base) *base = static_cast<uint8_t>(parsed);
             return true;
         }
         case ConfigType::kU16: {
@@ -408,7 +410,7 @@ bool configParseField(Config& cfg, size_t index, const char* value) {
             if (static_cast<int32_t>(parsed) < meta.minValue || parsed > meta.maxValue) return false;
             if (!checkAllowed(meta, parsed)) return false;
             const uint16_t v = static_cast<uint16_t>(parsed);
-            std::memcpy(base, &v, sizeof(v));
+            if (base) std::memcpy(base, &v, sizeof(v));
             return true;
         }
         case ConfigType::kI16: {
@@ -416,14 +418,14 @@ bool configParseField(Config& cfg, size_t index, const char* value) {
             if (!parseSignedInt(value, parsed)) return false;
             if (parsed < meta.minValue || parsed > static_cast<int32_t>(meta.maxValue)) return false;
             const int16_t v = static_cast<int16_t>(parsed);
-            std::memcpy(base, &v, sizeof(v));
+            if (base) std::memcpy(base, &v, sizeof(v));
             return true;
         }
         case ConfigType::kU32: {
             uint32_t parsed = 0;
             if (!parseUnsignedInt(value, parsed)) return false;
             if (parsed < static_cast<uint32_t>(meta.minValue) || parsed > meta.maxValue) return false;
-            std::memcpy(base, &parsed, sizeof(parsed));
+            if (base) std::memcpy(base, &parsed, sizeof(parsed));
             return true;
         }
     }

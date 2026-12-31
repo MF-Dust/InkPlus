@@ -260,7 +260,8 @@ void TransferServer::handleWeatherGet() {
 
 void TransferServer::handleWeatherPut() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
-    if (!rt_.vfs()) {
+    auto* ws = rt_.arena().transfer();
+    if (!ws || !rt_.vfs()) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
@@ -269,13 +270,13 @@ void TransferServer::handleWeatherPut() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    services::WeatherSnapshot snap;
+    auto& snap = ws->stagedWeather;
     if (!services::parseWeatherJson(body.c_str(), rt_.state().utcSeconds, snap)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
     vfs::VfsRecordStore store(*rt_.vfs(), vfs::kWeatherStatePath);
-    if (!services::WeatherStore::save(store, snap)) {
+    if (!services::WeatherStore::saveValidated(store, snap)) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
@@ -439,25 +440,26 @@ void TransferServer::handleRss(bool write) {
 
 void TransferServer::handleMemoGet() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
-    if (!rt_.vfs()) {
+    auto* ws = rt_.arena().transfer();
+    if (!ws || !rt_.vfs()) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
-    services::MemoSlip slip;
     vfs::VfsRecordStore store(*rt_.vfs(), vfs::kMemoSlipStatePath);
-    if (!services::MemoSlipStore::load(store, slip)) {
+    if (!services::MemoSlipStore::loadRecord(store, ws->memoRecord)) {
         sendError(api::kErrNotFound, api::kErrNotFoundStatus);
         return;
     }
     JsonWriter w;
     beginJson(200, w);
-    (void)services::writeMemoSlipJson(slip, w);
+    (void)services::writeMemoSlipJson(ws->memoRecord.slip, w);
     endJson(w);
 }
 
 void TransferServer::handleMemoPut() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
-    if (!rt_.vfs()) {
+    auto* ws = rt_.arena().transfer();
+    if (!ws || !rt_.vfs()) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
@@ -466,13 +468,12 @@ void TransferServer::handleMemoPut() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    services::MemoSlip slip;
-    if (!services::parseMemoSlipJson(body.c_str(), slip)) {
+    if (!services::parseMemoSlipJson(body.c_str(), ws->memoRecord.slip)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
     vfs::VfsRecordStore store(*rt_.vfs(), vfs::kMemoSlipStatePath);
-    if (!services::MemoSlipStore::save(store, slip)) {
+    if (!services::MemoSlipStore::saveRecord(store, ws->memoRecord)) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }

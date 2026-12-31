@@ -81,10 +81,7 @@ bool loadSingleFile(const vfs::MountTable& vfs, const char* path, Config* out, u
         const char* val = eq + 1;
         size_t idx = findConfigField(key);
         if (idx >= configFieldCount()) idx = findLegacyConfigField(key);
-        if (out && idx < configFieldCount()) {
-            if (!configParseField(*out, idx, val)) return false;
-        }
-        return true;
+        return idx >= configFieldCount() || configParseField(out, idx, val);
     };
 
     uint32_t offset = 0;
@@ -180,11 +177,6 @@ bool ConfigStore::load(const vfs::MountTable& vfs, Config& out) {
 }
 
 bool ConfigStore::save(vfs::MountTable& vfs, const Config& cfg) {
-    Config checked;
-    return save(vfs, cfg, checked);
-}
-
-bool ConfigStore::save(vfs::MountTable& vfs, const Config& cfg, Config& checked) {
     uint32_t crc = 0;
     if (!writeTempConfig(vfs, vfs::kConfigTmpPath, cfg, crc)) {
         return false;
@@ -193,8 +185,8 @@ bool ConfigStore::save(vfs::MountTable& vfs, const Config& cfg, Config& checked)
     // Check the closed file before touching either durable copy. Never rotate
     // a corrupt primary over the last valid backup. LittleFS rename replaces atomically.
     uint32_t stored = 0;
-    if (!loadSingleFile(vfs, vfs::kConfigTmpPath, &checked, &stored) || stored != crc ||
-        (loadSingleFile(vfs, vfs::kConfigPath, &checked) &&
+    if (!loadSingleFile(vfs, vfs::kConfigTmpPath, nullptr, &stored) || stored != crc ||
+        (loadSingleFile(vfs, vfs::kConfigPath, nullptr) &&
          !vfs.rename(vfs::kConfigPath, vfs::kConfigBackupPath))) {
         vfs.remove(vfs::kConfigTmpPath);
         return false;

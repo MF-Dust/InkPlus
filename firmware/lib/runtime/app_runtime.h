@@ -139,7 +139,7 @@ private:
     void finishTransferExit();
     void syncScreenChrome(bool fullClean, bool invalidateScreen = true);
     void syncSystemBar();
-    void handleQuickHold();
+    void queueShortcut(core::Action action);
     bool enterTransferMode();
     void syncSdState();
     void setSdReadOnly(bool readOnly);

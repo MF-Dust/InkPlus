@@ -54,6 +54,24 @@ void test_config_bss_and_defaults() {
     TEST_ASSERT_FALSE(gStaticConfig.showSystemFilesEnabled);
 }
 
+void test_config_readback_validates_every_field_without_a_destination() {
+    services::Config cfg{};
+    services::configInitDefaults(cfg);
+    char value[160];
+    const char* samples[] = {"", "true", "0", "-1", "101", "4294967295", "4294967296", "bad\nline"};
+    for (size_t i = 0; i < services::configFieldCount(); ++i) {
+        TEST_ASSERT_TRUE(services::configFormatField(cfg, i, value, sizeof(value)));
+        TEST_ASSERT_TRUE(services::configParseField(nullptr, i, value));
+        for (const char* sample : samples) {
+            auto copy = cfg;
+            const bool accepted = services::configParseField(copy, i, sample);
+            TEST_ASSERT_EQUAL(accepted, services::configParseField(nullptr, i, sample));
+        }
+    }
+    TEST_ASSERT_FALSE(services::configParseField(nullptr, services::configFieldCount(), "0"));
+    TEST_ASSERT_FALSE(services::configParseField(nullptr, 0, nullptr));
+}
+
 void test_config_parse_format_and_validation() {
     services::Config cfg{};
     services::configInitDefaults(cfg);
@@ -205,6 +223,7 @@ void test_emergency_font_budget_and_glyphs() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_config_bss_and_defaults);
+    RUN_TEST(test_config_readback_validates_every_field_without_a_destination);
     RUN_TEST(test_config_parse_format_and_validation);
     RUN_TEST(test_api_contract_constants);
     RUN_TEST(test_emergency_font_budget_and_glyphs);

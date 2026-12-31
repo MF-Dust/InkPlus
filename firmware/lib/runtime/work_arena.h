@@ -10,10 +10,12 @@
 #include "chapter_scanner.h"
 #include "document.h"
 #include "interfaces.h"
+#include "memo_slip.h"
 #include "page_index.h"
 #include "status.h"
 #include "stream_rfnt_font.h"
 #include "types.h"
+#include "weather_cache.h"
 #include "wifi_history.h"
 #include "config_generated.h"
 
@@ -50,10 +52,11 @@ struct FilesWorkspace {
 struct TransferWorkspace {
     static constexpr size_t kIoBufBytes = 2048;
     static constexpr size_t kMaxFileEntries = 16;
-    uint8_t ioBuf[kIoBufBytes]{};
+    alignas(uint32_t) uint8_t ioBuf[kIoBufBytes]{};
     services::RssConfig rss{};
     services::Config stagedConfig{};
-    services::Config checkedConfig{};
+    services::MemoSlipStore::Record memoRecord{};
+    services::WeatherSnapshot stagedWeather{};
     services::WifiPage originalWifiPage{};
     core::VfsDirEntry fileEntries[kMaxFileEntries]{};
     reader::BookState bookState{};
@@ -70,15 +73,13 @@ struct TransferWorkspace {
     bool active = false;
 };
 
-// Only the visible page and ConfigStore scratch space live in the picker.
+// Only the visible page and the staged selection live in the picker.
 struct WifiWorkspace {
     services::WifiHistory history;
     services::Config staged;
-    services::Config checked;
     ~WifiWorkspace() {
         history.page = {};
         staged = {};
-        checked = {};
     }
 };
 

@@ -67,23 +67,9 @@ bool renderMemoSlipStandby(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     services::MemoSlipStore::Record rec{};
     {
         vfs::VfsRecordStore store(vfs, vfs::kMemoSlipStatePath);
-        auto decode = [&](size_t got) {
-            if (got != sizeof(rec) || rec.magic != services::MemoSlip::kMagic ||
-                rec.version != services::MemoSlip::kVersion) {
-                return false;
-            }
-            const uint32_t expected = core::checksum32(
-                reinterpret_cast<const uint8_t*>(&rec), sizeof(rec) - sizeof(rec.checksum));
-            return rec.checksum == expected;
-        };
-        if (!vfs::loadWithBackup(store, reinterpret_cast<uint8_t*>(&rec), sizeof(rec), decode)) {
-            return false;
-        }
+        if (!services::MemoSlipStore::loadRecord(store, rec)) return false;
     }
-    auto& slip = rec.slip;
-    slip.title[sizeof(slip.title) - 1] = '\0';
-    slip.body[sizeof(slip.body) - 1] = '\0';
-    slip.qrPayload[sizeof(slip.qrPayload) - 1] = '\0';
+    const auto& slip = rec.slip;
     if (!slip.hasData()) return false;
 
     const auto lang = services::i18n::langFromConfig(cfg.locale);

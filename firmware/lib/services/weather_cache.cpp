@@ -124,6 +124,10 @@ bool WeatherStore::save(core::IRecordStore& store, WeatherSnapshot snap) {
         }
     }
     snap.checksum = computeChecksum(snap);
+    return saveValidated(store, snap);
+}
+
+bool WeatherStore::saveValidated(core::IRecordStore& store, const WeatherSnapshot& snap) {
     return validate(snap) && store.replace(reinterpret_cast<const uint8_t*>(&snap), sizeof(snap));
 }
 

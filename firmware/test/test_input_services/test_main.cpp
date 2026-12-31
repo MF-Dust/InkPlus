@@ -253,6 +253,16 @@ void test_config_save_preserves_backup_when_primary_has_invalid_fields() {
     good.readingFontSizePx = 20;
     TEST_ASSERT_TRUE(services::ConfigStore::save(vfs, good));
 
+    // A freshly written temporary file can have a matching checksum but invalid contents.
+    auto bad = good;
+    bad.fullCleanIntervalPages = 0;
+    TEST_ASSERT_FALSE(services::ConfigStore::save(vfs, bad));
+    TEST_ASSERT_FALSE(vfs.exists(vfs::kConfigTmpPath));
+    services::Config current{};
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, current));
+    TEST_ASSERT_EQUAL_UINT8(20u, current.readingFontSizePx);
+    TEST_ASSERT_EQUAL_UINT16(good.fullCleanIntervalPages, current.fullCleanIntervalPages);
+
     // The primary has a valid CRC but an invalid schema value. It must not
     // replace the last loadable backup if publishing the next config fails.
     constexpr char kInvalidData[] = "# version=5\nreadingFontSizePx=13\n";
@@ -303,6 +313,19 @@ void test_weather_and_memo_slip_dual_copy_stores() {
     TEST_ASSERT_EQUAL_INT16(235, loadedSnap.tempTenths);
     TEST_ASSERT_EQUAL_STRING("Shanghai", loadedSnap.city);
 
+    // A prepared snapshot must still match its checksum before replacing the current one.
+    auto staged = loadedSnap;
+    staged.tempTenths = -56;
+    TEST_ASSERT_FALSE(services::WeatherStore::saveValidated(weatherRec, staged));
+    TEST_ASSERT_FALSE(vfs.exists("/var/state/weather.bin.bak"));
+    TEST_ASSERT_TRUE(services::WeatherStore::load(weatherRec, loadedSnap));
+    TEST_ASSERT_EQUAL_INT16(235, loadedSnap.tempTenths);
+    staged.checksum = services::WeatherStore::computeChecksum(staged);
+    TEST_ASSERT_TRUE(services::WeatherStore::saveValidated(weatherRec, staged));
+    services::WeatherSnapshot published{};
+    TEST_ASSERT_TRUE(services::WeatherStore::load(weatherRec, published));
+    TEST_ASSERT_EQUAL_MEMORY(&staged, &published, sizeof(staged));
+
     char sumBuf[64];
     char detBuf[96];
     services::WeatherStore::formatSummary(loadedSnap, sumBuf, sizeof(sumBuf), false, nullptr);
@@ -323,6 +346,25 @@ void test_weather_and_memo_slip_dual_copy_stores() {
     TEST_ASSERT_EQUAL_STRING("Desk Note", loadedSlip.title);
     TEST_ASSERT_EQUAL_STRING("Back at 14:30", loadedSlip.body);
     TEST_ASSERT_EQUAL_STRING("https://example.com", loadedSlip.qrPayload);
+
+    // The transfer and standby paths work directly on a v2 record. Reuse it
+    // across requests, including recovery from an invalid primary and backup.
+    services::MemoSlipStore::Record rec{};
+    TEST_ASSERT_TRUE(services::MemoSlipStore::loadRecord(memoRec, rec));
+    TEST_ASSERT_EQUAL_MEMORY(&slip, &rec.slip, sizeof(slip));
+    std::memset(&rec.slip, 'x', sizeof(rec.slip));
+    TEST_ASSERT_TRUE(services::MemoSlipStore::saveRecord(memoRec, rec));
+    TEST_ASSERT_TRUE(services::MemoSlipStore::load(memoRec, loadedSlip));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(slip.title) - 1u, std::strlen(loadedSlip.title));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(slip.body) - 1u, std::strlen(loadedSlip.body));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(slip.qrPayload) - 1u, std::strlen(loadedSlip.qrPayload));
+    rec.checksum ^= 1u;
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kMemoSlipStatePath, reinterpret_cast<const uint8_t*>(&rec), sizeof(rec)));
+    TEST_ASSERT_TRUE(services::MemoSlipStore::loadRecord(memoRec, rec));
+    TEST_ASSERT_EQUAL_MEMORY(&slip, &rec.slip, sizeof(slip));
+    TEST_ASSERT_TRUE(vfs.remove("/var/state/memo.bin.bak"));
+    TEST_ASSERT_FALSE(services::MemoSlipStore::loadRecord(memoRec, rec));
+    TEST_ASSERT_FALSE(rec.slip.hasData());
 }
 
 void test_lunar_telemetry_and_power_policy() {

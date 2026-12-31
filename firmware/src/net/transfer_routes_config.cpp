@@ -245,7 +245,7 @@ void TransferServer::commitWifiConfig() {
     auto& fs = *rt_.vfs();
     // Signal success only after publication. kApplyConfig only reapplies runtime settings.
     if (!rt_.commands().push(core::Command::simple(core::CommandType::kApplyConfig)) ||
-        !services::ConfigStore::save(fs, ws.stagedConfig, ws.checkedConfig)) {
+        !services::ConfigStore::save(fs, ws.stagedConfig)) {
         if (ws.originalWifiPage.magic) {
             history_.page = ws.originalWifiPage;
             history_.save(fs);
@@ -259,8 +259,17 @@ void TransferServer::commitWifiConfig() {
 
 void TransferServer::handleWifiScan() {
     if (!authorize(services::AuthLevel::kToken, false)) return;
-    WifiManager::ScanNetwork networks[WifiManager::kMaxScanNetworks]{};
-    const size_t count = wifi_.scan(networks, WifiManager::kMaxScanNetworks);
+    auto* ws = rt_.arena().transfer();
+    if (!ws) {
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    // Requests are serialized. Borrow the transfer buffer only while streaming this list.
+    struct Results { WifiManager::ScanNetwork entries[WifiManager::kMaxScanNetworks]; };
+    static_assert(sizeof(Results) <= sizeof(ws->ioBuf) && alignof(Results) <= alignof(uint32_t));
+    auto* results = new (ws->ioBuf) Results{};
+    const auto& networks = results->entries;
+    const size_t count = wifi_.scan(results->entries, WifiManager::kMaxScanNetworks);
     JsonWriter w;
     beginJson(200, w);
     w.objectStart();
@@ -281,6 +290,7 @@ void TransferServer::handleWifiScan() {
     w.arrayEnd();
     w.objectEnd();
     endJson(w);
+    results->~Results();
 }
 
 void TransferServer::handleWifiNetworks() {

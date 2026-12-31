@@ -139,7 +139,7 @@ void finishSuccess(runtime::AppRuntime& rt, uint32_t nowMs) {
         return;
     }
     vfs::VfsRecordStore store(*rt.vfs(), vfs::kWeatherStatePath);
-    if (!services::WeatherStore::save(store, gSync.session->staged)) {
+    if (!services::WeatherStore::saveValidated(store, gSync.session->staged)) {
         finishFailure(rt, services::WeatherSyncError::kStorageFailed, nowMs);
         return;
     }
