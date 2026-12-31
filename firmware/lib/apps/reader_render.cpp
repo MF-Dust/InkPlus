@@ -616,7 +616,7 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
     font.setTargetPixelSize(12);
     const int16_t textY = static_cast<int16_t>(barY + 1 + (sbH - 1 - 12) / 2);
     const unsigned pct = progressPercent(ws);
-    const bool wide = (viewport.w >= 200);
+    const bool wide = viewport.w >= viewport.h;
     if (!wide && viewport.w > marginX * 2) {
         const int16_t ruleW = static_cast<int16_t>(viewport.w - marginX * 2);
         const int16_t fillW = static_cast<int16_t>((static_cast<uint32_t>(ruleW) * pct) / 100u);
@@ -637,7 +637,7 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
         leftX = static_cast<int16_t>(leftX + 14);
     }
 
-    // Right cluster: [bar] [pct%] [HH:MM] [battery]
+    // The portrait progress rule keeps the full line width available for text.
     int16_t rightEdge = static_cast<int16_t>(viewport.w - marginX);
     rightEdge = battery_.draw(canvas, font, leftX + 20, rightEdge, textY);
     if (clockText_[0]) {
@@ -657,8 +657,9 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
         rightEdge = static_cast<int16_t>(px - 5);
     }
     if (wide) {
-        const int16_t barW = viewport.w >= 360 ? 56 : 30;
-        const int16_t bx = static_cast<int16_t>(rightEdge - barW);
+        const int16_t barW = viewport.w >= 360 ? 76 : 50;
+        const int16_t centerX = static_cast<int16_t>((viewport.w - barW) / 2);
+        const int16_t bx = rightEdge - barW < centerX ? rightEdge - barW : centerX;
         if (bx > leftX + 48) {
             uikit::drawProgressBar(canvas, {bx, static_cast<int16_t>(barY + 1 + (sbH - 1 - 5) / 2), barW, 5},
                                    pct, 100u, true);
@@ -671,8 +672,8 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
     formatPage(ws, page, sizeof(page));
     if (rightEdge > leftX + 8) {
         leftX += font.drawTextEllipsis(canvas, leftX, textY, rightEdge - leftX, page, true);
-        if (wide && rightEdge > leftX + 18) {
-            canvas.fillRect(static_cast<int16_t>(leftX + 4), static_cast<int16_t>(textY + 5), 2, 2, true);
+        if (wide && rightEdge > leftX + 34) {
+            canvas.drawVLine(leftX + 4, textY + 2, 8, true);
             leftX = static_cast<int16_t>(leftX + 10);
             const int16_t idx = chapterAt(ws.chapters, currentOffset_);
             const gfx::IFontSource* fallback = readerFallbackSource(font);

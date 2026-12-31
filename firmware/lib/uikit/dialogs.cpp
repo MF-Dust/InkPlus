@@ -180,14 +180,18 @@ ModalListLayout prepareModalList(gfx::Canvas& canvas, const gfx::FontRenderer& f
 
 void drawButton(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect r,
                 const char* label, bool focused) {
-    canvas.fillRect(r, focused);
-    canvas.drawRect(r, true);
+    if (focused) {
+        drawFocusBox(canvas, r, 3);
+    } else {
+        canvas.fillRect(r, false);
+        canvas.drawRect(r, true);
+    }
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
     font.drawTextCentered(canvas, static_cast<int16_t>(r.x + 2),
                           static_cast<int16_t>(r.y + (r.h - 12) / 2),
                           static_cast<uint16_t>(r.w > 4 ? r.w - 4 : r.w),
-                          label, !focused);
+                          label, true);
     font.setTargetPixelSize(prevPx);
 }
 

@@ -889,17 +889,15 @@ void test_listview_option_kinds_and_partial_focus_redraw() {
     }
     TEST_ASSERT_TRUE(toggleDiff);
 
-    // 2. Focused row uses low-ghosting frame: 1px white top/bottom clearance, 4px left accent bar,
-    //    1px right border, white interior, and far fewer ink pixels than a solid black fill.
+    // 2. The focused row is identical to its neighbours outside the 3 x 12 leading mark.
     const core::Rect r2 = list.rowRect(2u);
-    TEST_ASSERT_FALSE(cFull.getPixel(r2.x + 10, r2.y));
-    TEST_ASSERT_TRUE(cFull.getPixel(r2.x + 10, static_cast<int16_t>(r2.y + 1)));
-    TEST_ASSERT_FALSE(cFull.getPixel(r2.x + 10, static_cast<int16_t>(r2.bottom() - 1)));
-    TEST_ASSERT_TRUE(cFull.getPixel(r2.x, static_cast<int16_t>(r2.y + 10)));
-    TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.x + 3), static_cast<int16_t>(r2.y + 10)));
-    TEST_ASSERT_FALSE(cFull.getPixel(static_cast<int16_t>(r2.x + 4), static_cast<int16_t>(r2.y + 10)));
-    TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.right() - 1), static_cast<int16_t>(r2.y + 10)));
-    TEST_ASSERT_FALSE(cFull.getPixel(static_cast<int16_t>(r2.right() - 2), static_cast<int16_t>(r2.y + 10)));
+    for (int16_t y = 0; y < r2.h; ++y) {
+        for (int16_t x = 0; x < 6; ++x) {
+            const bool marker = x >= 1 && x <= 3 && y >= 4 && y < 16;
+            TEST_ASSERT_EQUAL(marker, cFull.getPixel(r2.x + x, r2.y + y));
+        }
+        TEST_ASSERT_FALSE(cFull.getPixel(r2.right() - 1, r2.y + y));
+    }
     uint32_t inkPixels = 0u;
     for (int16_t y = r2.y; y < r2.bottom(); ++y) {
         for (int16_t x = r2.x; x < r2.right(); ++x) {
@@ -914,7 +912,10 @@ void test_listview_option_kinds_and_partial_focus_redraw() {
     const auto d = list.moveFocus(1);
     TEST_ASSERT_TRUE(d.changed);
     TEST_ASSERT_FALSE(d.scrolled);
+    TEST_ASSERT_EQUAL_INT16(4, d.damage.w);
+    cPart.setClip(d.damage);
     list.render(cPart, font, d.damage, fetch);
+    cPart.resetClip();
 
     cFull.clear(true);
     list.render(cFull, font, vp, fetch);
@@ -1022,15 +1023,16 @@ void test_ui_helpers_and_picker_active_checkmark() {
     }
     TEST_ASSERT_EQUAL_UINT32(7u, checkInk);
 
-    // drawModeTile low-ghosting focus uses left accent bar + white interior instead of solid fill.
+    // Turning selection on adds precisely a 34 x 2 underline, without moving label or icon.
     canvas.clear(true);
     const core::Rect tile{10, 10, 60, 50};
+    uikit::drawModeTile(canvas, font, tile, gfx::icons::kFolder24, 24u, "Files", false);
+    const auto idle = fb;
     uikit::drawModeTile(canvas, font, tile, gfx::icons::kFolder24, 24u, "Files", true);
-    TEST_ASSERT_TRUE(canvas.getPixel(10, 30));
-    TEST_ASSERT_TRUE(canvas.getPixel(13, 30));
-    TEST_ASSERT_FALSE(canvas.getPixel(14, 30));
-    TEST_ASSERT_TRUE(canvas.getPixel(69, 30));
-    TEST_ASSERT_TRUE(canvas.getPixel(68, 30));
+    auto expected = idle;
+    expected.makeCanvas().fillRect(23, 58, 34, 2, true);
+    TEST_ASSERT_EQUAL_MEMORY(expected.bytes, fb.bytes, sizeof(fb.bytes));
+    TEST_ASSERT_TRUE(std::memcmp(idle.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
 }
 
 int main() {

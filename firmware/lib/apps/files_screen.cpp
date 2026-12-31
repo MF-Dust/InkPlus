@@ -431,7 +431,7 @@ void FilesScreen::syncList(core::Rect viewport) {
     runtime::FilesWorkspace* ws = workspace();
     lastViewport_ = viewport;
     const int16_t top = compositor::SystemBar::heightFor(viewport);
-    const int16_t rowH = uikit::ListView::defaultRowHeightFor(viewport);
+    const int16_t rowH = uikit::ListView::spaciousRowHeightFor(viewport);
     const core::Rect area{0, top, viewport.w, static_cast<int16_t>(viewport.h - top)};
     // The last two rows at either root are navigation entries.
     const bool root = ws && (simpleView_ == kSimpleRoot ||

@@ -80,7 +80,7 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
 core::Rect ReaderScreen::ReaderMenuOverlay::bounds(core::Rect viewport) const {
     if (viewport.empty()) return {};
     const int16_t dockH = viewport.h > viewport.w ? 16 + kItemCount * 22
-                                                 : 13 + (viewport.h >= 200 ? 52 : 42);
+                                                 : 13 + (viewport.h >= 200 ? 32 : 24);
     const int16_t h = dockH + summaryHeight(viewport);
     return h < viewport.h ? core::Rect{viewport.x, static_cast<int16_t>(viewport.bottom() - h), viewport.w, h}
                           : viewport;
@@ -107,7 +107,15 @@ core::Rect ReaderScreen::ReaderMenuOverlay::itemRect(core::Rect viewport, core::
 
 core::Rect ReaderScreen::ReaderMenuOverlay::actionDamage(core::Rect viewport) const {
     const auto box = bounds(viewport);
-    return itemRect(viewport, box, previousFocus_).unite(itemRect(viewport, box, focus_));
+    auto from = itemRect(viewport, box, previousFocus_);
+    auto to = itemRect(viewport, box, focus_);
+    if (viewport.h > viewport.w) {
+        from.w = to.w = 4;
+    } else {
+        from = uikit::tileUnderline(from);
+        to = uikit::tileUnderline(to);
+    }
+    return from.unite(to);
 }
 
 void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
@@ -177,11 +185,7 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
             if (!rr.intersects(damage)) continue;
             const bool sel = (i == focus_);
             constexpr bool ink = true;
-            if (sel) {
-                uikit::drawFocusBox(canvas, rr, 3);
-            } else {
-                canvas.fillRect(rr, false);
-            }
+            if (sel) canvas.fillRect(rr.x + 1, rr.y + 3, 3, rr.h - 6, true);
             canvas.drawBitmap1BppProgmem(static_cast<int16_t>(rr.x + 6),
                                          static_cast<int16_t>(rr.y + (rr.h - 16) / 2),
                                          icons16[i], 16, 16, ink);
@@ -202,19 +206,11 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
         return;
     }
 
-    // Landscape six-tile icon dock with exact-edge pixel distribution.
-    const uint8_t* icons20[kItemCount] = {
-        gfx::icons::kToc20,
-        gfx::icons::kProgress20,
-        gfx::icons::kLayout20,
-        gfx::icons::kBook20,
-        gfx::icons::kMoon20,
-        bookmarked ? gfx::icons::kBookmarkCheck20 : gfx::icons::kBookmark20,
-    };
+    // A short text dock leaves more of the current Book Page visible.
     for (uint8_t i = 0; i < kItemCount; ++i) {
-        const core::Rect trRect = itemRect(viewport, box, i);
-        if (!trRect.intersects(damage)) continue;
-        uikit::drawModeTile(canvas, font, trRect, icons20[i], 20u, labels[i], i == focus_);
+        const auto cell = itemRect(viewport, box, i);
+        if (!cell.intersects(damage)) continue;
+        uikit::drawModeTile(canvas, font, cell, nullptr, 0u, labels[i], i == focus_);
     }
 }
 

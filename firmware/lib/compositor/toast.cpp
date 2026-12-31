@@ -48,7 +48,7 @@ void Toast::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
 
-    // Content-fitted pill centered inside deterministic bounds() so short toasts stay unobtrusive
+    // Content-fitted label centered inside deterministic bounds() so short toasts stay unobtrusive
     // while Compositor partial-vs-full redraw parity stays exact (ADR-0008, ADR-0022).
     const int16_t maxBarW = static_cast<int16_t>(box.w - kMoat * 2);
     const int16_t textW = static_cast<int16_t>(font.measureText(message_));
@@ -64,15 +64,15 @@ void Toast::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     const int16_t moatX = static_cast<int16_t>(box.x + (box.w - moatW) / 2);
     const core::Rect moatBox{moatX, box.y, moatW, box.h};
 
-    // 2px outer white moat + 0px crisp square inverted bar (ADR-0022).
+    // Keep a white moat around the text frame, even over dense book text.
     canvas.fillRect(moatBox, false);
     const core::Rect bar = moatBox.inset(kMoat);
     if (!bar.empty()) {
-        canvas.fillRect(bar, true);
+        canvas.drawRect(bar, true);
         font.drawTextCentered(canvas, static_cast<int16_t>(bar.x + 6),
                               static_cast<int16_t>(bar.y + (bar.h - 12) / 2),
                               static_cast<uint16_t>(bar.w > 12 ? bar.w - 12 : bar.w),
-                              message_, false);
+                              message_, true);
     }
     font.setTargetPixelSize(prevPx);
 }

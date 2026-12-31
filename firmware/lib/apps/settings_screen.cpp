@@ -476,8 +476,12 @@ void SettingsScreen::enterInfoPage(uint8_t page, runtime::ScreenContext& ctx) {
 void SettingsScreen::syncList(core::Rect viewport) {
     lastViewport_ = viewport;
     const int16_t top = compositor::SystemBar::heightFor(viewport);
-    const int16_t rowH = uikit::ListView::defaultRowHeightFor(viewport);
-    list_.configure({0, top, viewport.w, static_cast<int16_t>(viewport.h - top)},
+    const bool detail = activeGroup_ >= 0 || infoPage_ != 0u;
+    const int16_t split = detail ? (viewport.w >= 360 ? 112 : 80) : 0;
+    const int16_t rowH = detail ? uikit::ListView::defaultRowHeightFor(viewport)
+                                : uikit::ListView::spaciousRowHeightFor(viewport);
+    list_.configure({static_cast<int16_t>(viewport.x + split), static_cast<int16_t>(viewport.y + top),
+                     static_cast<int16_t>(viewport.w - split), static_cast<int16_t>(viewport.h - top)},
                     activeItemCount(), rowH);
 }
 
@@ -1140,6 +1144,27 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     const auto lang = activeLang(cfg_);
     using services::i18n::StrId;
     using services::i18n::tr;
+    const auto area = list_.area();
+    if (area.x > viewport.x && damage.x < area.x) {
+        // The group does not change while the list scrolls, including on the info pages.
+        const int16_t width = area.x - viewport.x - 2;
+        const int16_t mid = area.y + area.h / 2;
+        const uint8_t* icon = infoPage_ == 1u ? gfx::icons::kCpu16 :
+                              infoPage_ == 2u ? gfx::icons::kInfo16 :
+                              readSettingsGroup(static_cast<uint8_t>(activeGroup_)).icon16;
+        canvas.drawVLine(area.x - 2, area.y + 5, area.h - 10, true);
+        canvas.drawBitmap1BppProgmem(viewport.x + width / 2 - 8, mid - 30, icon, 16, 16, true);
+        const uint8_t prev = font.pixelSize();
+        font.setTargetPixelSize(12);
+        font.drawTextCentered(canvas, viewport.x, mid - 6, width, barTitle(), true);
+        if (!infoPage_) {
+            char count[12];
+            INKSLIP_SNPRINTF_P(count, sizeof(count), INKSLIP_PSTR("%02u / %02u"),
+                               static_cast<unsigned>(activeGroup_ + 1), static_cast<unsigned>(kGroupCount));
+            font.drawTextCentered(canvas, viewport.x, mid + 16, width, count, true);
+        }
+        font.setTargetPixelSize(prev);
+    }
     if (infoPage_ != 0u) {
         // Buffers must outlive the lambda call: ListView::drawRow dereferences the returned pointers
         // after the fetch callback has returned.
@@ -1147,7 +1172,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         char auxBuf[32] = {};
         list_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
             return infoItem(idx, valBuf, sizeof(valBuf), auxBuf, sizeof(auxBuf));
-        });
+        }, false);
         return;
     }
 
@@ -1461,7 +1486,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 return uikit::ListItemView::navigation(tr(lang, StrId::kDeviceSwTitle), nullptr,
                                                        gfx::icons::kInfo16);
         }
-    });
+    }, false);
 }
 
 uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_t valCap,

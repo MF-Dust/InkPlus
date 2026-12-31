@@ -68,8 +68,9 @@ FocusDelta ListView::setSelected(uint16_t index) {
     if (res.scrolled) {
         res.damage = area_;
     } else {
-        // Focus-only move: damage ONLY the old row and the new row (ADR-0008).
+        // Only the leading marker changes. Dividers and row content stay put.
         res.damage = rowRect(oldSel).unite(rowRect(selected_));
+        if (res.damage.w > 4) res.damage.w = 4;
     }
     return res;
 }
@@ -121,17 +122,9 @@ void drawStepperArrow(gfx::Canvas& canvas, int16_t x, int16_t y, bool right, boo
 }
 
 void drawToggleSwitch(gfx::Canvas& canvas, int16_t x, int16_t y, bool on, bool ink) {
-    // 22x12 crisp 0px square-corner switch:
-    // ON  = solid track in ink + !ink 8x8 knob on right + subtle !ink '|' tick on left.
-    // OFF = 1px outlined track in ink + ink 8x8 knob on left.
-    if (on) {
-        canvas.fillRect(x, y, 22, 12, ink);
-        canvas.fillRect(static_cast<int16_t>(x + 12), static_cast<int16_t>(y + 2), 8, 8, !ink);
-        canvas.drawVLine(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 4), 4, !ink);
-    } else {
-        canvas.drawRect(x, y, 22, 12, ink);
-        canvas.fillRect(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 2), 8, 8, ink);
-    }
+    // Both switch positions retain the same thin track.
+    canvas.drawRect(x, y, 22, 12, ink);
+    canvas.fillRect(static_cast<int16_t>(x + (on ? 12 : 2)), static_cast<int16_t>(y + 2), 8, 8, ink);
 }
 
 ListItemKind effectiveKind(const ListItemView& item) {
@@ -163,12 +156,9 @@ void drawFocusBox(gfx::Canvas& canvas, core::Rect r, int16_t accentW) {
 void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect rr,
                        const ListItemView& item, bool focused, bool drawDivider) const {
     canvas.fillRect(rr, false);
-    if (focused) {
-        // Leave 1px white clearance top & bottom so the crisp focus frame never fuses with an
-        // adjacent row's dotted divider while staying strictly inside rr for 2-row partial redraws.
-        const int16_t fy = rr.h > 4 ? static_cast<int16_t>(rr.y + 1) : rr.y;
-        const int16_t fh = rr.h > 4 ? static_cast<int16_t>(rr.h - 2) : rr.h;
-        drawFocusBox(canvas, {rr.x, fy, rr.w, fh}, 4);
+    if (focused && rr.w >= 4) {
+        const int16_t h = rr.h > 22 ? 16 : 12;
+        canvas.fillRect(rr.x + 1, rr.y + (rr.h - h) / 2, 3, h, true);
     }
     constexpr bool ink = true;
     const uint8_t prevPx = font.pixelSize();
@@ -180,10 +170,6 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
 
     const int16_t padX = marginX();
     int16_t x = static_cast<int16_t>(rr.x + padX);
-    if (focused && padX < 6) {
-        // Keep a 2px gap past the 4px left accent bar on tight 296x128 rows.
-        x = static_cast<int16_t>(rr.x + 6);
-    }
     const int16_t textY = static_cast<int16_t>(rr.y + (rr.h - static_cast<int16_t>(px)) / 2);
 
     if (item.icon16Pgm) {
@@ -233,9 +219,9 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                     const int16_t bw = static_cast<int16_t>(sw + 8);
                     const int16_t bx = static_cast<int16_t>(rightLimit - bw);
                     if (bx > x + 16) {
-                        canvas.fillRect(bx, boxY, bw, boxH, ink);
+                        canvas.drawRect(bx, boxY, bw, boxH, ink);
                         font.drawText(canvas, static_cast<int16_t>(bx + 4), boxTextY,
-                                      item.secondary, !ink);
+                                      item.secondary, ink);
                         rightLimit = static_cast<int16_t>(bx - 5);
                     }
                 } else {
@@ -304,9 +290,9 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                 const int16_t bw = static_cast<int16_t>(sw + 8);
                 const int16_t bx = static_cast<int16_t>(rightLimit - bw);
                 if (bx > x + 16) {
-                    canvas.fillRect(bx, boxY, bw, boxH, ink);
+                    canvas.drawRect(bx, boxY, bw, boxH, ink);
                     font.drawText(canvas, static_cast<int16_t>(bx + 4), boxTextY,
-                                  item.secondary, !ink);
+                                  item.secondary, ink);
                     rightLimit = static_cast<int16_t>(bx - 5);
                 }
             }
@@ -446,23 +432,24 @@ FocusDelta TileGrid::moveFocus(int16_t delta) {
     return res;
 }
 
+core::Rect tileUnderline(core::Rect tile) {
+    if (tile.empty()) return {};
+    const int16_t w = tile.w > 38 ? 34 : tile.w;
+    const int16_t y = tile.h > 56 ? tile.y + tile.h / 2 + 24 : tile.bottom() - 2;
+    return {static_cast<int16_t>(tile.x + (tile.w - w) / 2), y, w, 2};
+}
+
 void drawModeTile(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect r,
                   const uint8_t* iconPgm, uint8_t iconSize, const char* label, bool selected) {
     if (r.empty()) return;
     canvas.fillRect(r, false);
-    canvas.drawRect(r, true);
-    if (selected) {
-        canvas.drawRect(r.inset(1), true);
-        if (r.w > 4) {
-            canvas.fillRect(r.x, r.y, 4, r.h, true);
-        }
-    }
+    if (selected) canvas.fillRect(tileUnderline(r), true);
     constexpr bool ink = true;
     const uint8_t prevPx = font.pixelSize();
     const uint8_t px = (r.h >= 72) ? uiFontPxFor(r, font, 14u) : 12u;
     font.setTargetPixelSize(px);
 
-    const int16_t tx = selected ? static_cast<int16_t>(r.x + 5) : static_cast<int16_t>(r.x + 2);
+    const int16_t tx = static_cast<int16_t>(r.x + 2);
     const int16_t tw = static_cast<int16_t>(r.right() - 2 - tx);
     const int16_t contentCX = static_cast<int16_t>(tx + tw / 2);
 
@@ -512,15 +499,12 @@ void drawProgressBar(gfx::Canvas& canvas, core::Rect rect, uint32_t current, uin
                      bool black) {
     if (rect.w < 4 || rect.h < 4) return;
     canvas.fillRect(rect, !black);
-    canvas.drawRect(rect, black);
-    const core::Rect inner = rect.inset(1);
-    if (inner.empty()) return;
-    if (total > 0u && current > 0u) {
+    const int16_t y = rect.y + rect.h / 2;
+    canvas.drawDottedHLine(rect.x, y, rect.w, 2, black);
+    if (total && current) {
         const uint32_t clamped = current > total ? total : current;
-        const int16_t fillW = static_cast<int16_t>((static_cast<uint64_t>(inner.w) * clamped) / total);
-        if (fillW > 0) {
-            canvas.fillRect(inner.x, inner.y, fillW, inner.h, black);
-        }
+        const int16_t w = static_cast<int16_t>((static_cast<uint64_t>(rect.w) * clamped) / total);
+        if (w) canvas.fillRect(rect.x, y - 1, w, 2, black);
     }
 }
 

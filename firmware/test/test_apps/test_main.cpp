@@ -1330,6 +1330,8 @@ static void verify_reader_menu(bool portrait) {
             TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kPartialRect);
             const auto dirty = panel.lastDirty;
             TEST_ASSERT_TRUE(dirty.w * dirty.h < menu.w * menu.h);
+            // Logical strips are aligned out to the physical panel's 8 px grid.
+            TEST_ASSERT_TRUE(dirty.h <= 16 || dirty.w <= 16);
             TEST_ASSERT_EQUAL_UINT32(0, flash.readCalls);
             compare();
         }
@@ -1563,18 +1565,19 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     const int16_t lineGap = large ? 10 : 2;
     const int16_t bottomPad = large ? 20 : 4;
     const int16_t footerH = minimal ? (large ? 58 : 24) : static_cast<int16_t>(lineH * 2 + lineGap + bottomPad);
-    const int16_t faceBottom = H - footerH;
-    const int16_t l1y = minimal ? static_cast<int16_t>(faceBottom + (footerH - lineH) / 2) : faceBottom;
-    const int16_t l2y = static_cast<int16_t>(l1y + lineH + lineGap);
-    const int16_t mid = (top + faceBottom) / 2;
+    // Standard clock has one caption above and one below. Minimal has only the footer.
+    const int16_t faceTop = minimal ? top : top + footerH / 2;
+    const int16_t faceBottom = minimal ? H - footerH : H - footerH / 2;
+    const int16_t l1y = minimal ? faceBottom + (footerH - lineH) / 2 : top + bottomPad / 2;
+    const int16_t l2y = H - bottomPad / 2 - lineH;
     using Size = gfx::DisplayNumeralSize;
     auto checkTime = [&](const char* horizontal) {
         full.clear();
         const auto size = large ? Size::kLarge200 : Size::kLarge150;
         const int16_t height = gfx::displayNumeralsHeight(size);
         const int16_t x = static_cast<int16_t>((W - gfx::measureDisplayNumerals(horizontal, size)) / 2);
-        gfx::drawDisplayNumerals(full, x, mid - height / 2, horizontal, size);
-        checkBox(0, top, W, faceBottom - top);
+        gfx::drawDisplayNumerals(full, x, faceTop + (faceBottom - faceTop - height) / 2, horizontal, size);
+        checkBox(0, faceTop, W, faceBottom - faceTop);
     };
     auto checkFooterLine = [&](int16_t lineY, const char* expected) {
         full.clear();
@@ -1617,7 +1620,7 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     st.utcSeconds += 60u;
     rt.tick(++now);
     const auto minuteDamage = rt.compositor().pendingDamage();
-    TEST_ASSERT_TRUE(minuteDamage.y >= top && minuteDamage.bottom() <= faceBottom);
+    TEST_ASSERT_TRUE(minuteDamage.y >= faceTop && minuteDamage.bottom() <= faceBottom);
     const auto digitSize = large ? Size::kLarge200 : Size::kLarge150;
     TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals("0", digitSize), minuteDamage.w);
     TEST_ASSERT_EQUAL_INT(gfx::displayNumeralsHeight(digitSize), minuteDamage.h);
@@ -1826,20 +1829,15 @@ void checkWeatherLayout(core::BoardCaps caps) {
         TEST_ASSERT_GREATER_THAN_UINT16(0u, width);
         checkBox(x, y, width, px);
     };
-    auto checkStatus = [&](const char* text, bool isBadge = false, bool outlined = false, int areaW = -1) {
+    auto checkStatus = [&](const char* text, bool isBadge = false, int areaW = -1) {
         const int wBox = areaW > 0 ? areaW : leftW;
         const int y = statusY + (statusH - px) / 2;
         if (isBadge) {
             const int bw = font.measureText(text) + 8;
             const int tx = margin + (wBox - bw) / 2;
             full.clear();
-            if (outlined) {
-                full.drawRect(tx, y - 1, bw, px + 2, true);
-                font.drawText(full, tx + 4, y, text, true);
-            } else {
-                full.fillRect(tx, y - 1, bw, px + 2, true);
-                font.drawText(full, tx + 4, y, text, false);
-            }
+            full.drawRect(tx, y - 1, bw, px + 2, true);
+            font.drawText(full, tx + 4, y, text, true);
             checkBox(tx, y - 1, bw, px + 2);
             return;
         }
@@ -1951,7 +1949,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
     st.weatherSync.state = services::WeatherSyncState::kError;
     st.utcSeconds = w.updatedUtcSec + 21599u;
     render();
-    checkStatus("error", true, true);
+    checkStatus("error", true);
     ++st.utcSeconds;
     render();
     checkStatus("已过期", true);
@@ -2016,10 +2014,10 @@ void checkWeatherLayout(core::BoardCaps caps) {
     render();
     rt.topScreen()->formatBarTitle(title, sizeof(title));
     TEST_ASSERT_EQUAL_STRING("Weather", title);
-    checkStatus("Press Next to sync weather", false, false, sensor ? leftW : (W - 2 * margin));
+    checkStatus("Press Next to sync weather", false, sensor ? leftW : (W - 2 * margin));
     st.weatherSync.state = services::WeatherSyncState::kSyncing;
     render();
-    checkStatus("Syncing", true, false, sensor ? leftW : (W - 2 * margin));
+    checkStatus("Syncing", true, sensor ? leftW : (W - 2 * margin));
 
     // A new snapshot replaces the empty prompt and restores the forecast and sensor split.
     cfg.locale = 0;
@@ -2925,7 +2923,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     gfx::Canvas expectedCanvas = expectedFb.makeCanvas();
     expectedCanvas.clear(true);
     const int16_t barH = compositor::SystemBar::heightFor(canvas.bounds());
-    const int16_t rowH = uikit::ListView::defaultRowHeightFor(canvas.bounds());
+    const int16_t rowH = uikit::ListView::spaciousRowHeightFor(canvas.bounds());
     uikit::ListView refList;
     refList.configure({0, barH, static_cast<int16_t>(canvas.width()),
                        static_cast<int16_t>(canvas.height() - barH)}, 6u, rowH);
@@ -3424,8 +3422,11 @@ void verify_transfer_ap_password_viewport() {
 
     // Toggling Wi-Fi QR via kNext must also match full redraw byte-for-byte.
     rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, 1100u));
-    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kPartialRect);
+    TEST_ASSERT_TRUE(panel.lastDirty.w * panel.lastDirty.h * 5 < W * H * 2);
+    TEST_ASSERT_TRUE(panel.lastDirty.right() < W / 2);
     const auto frameQrPartial = fb;
+    TEST_ASSERT_TRUE(std::memcmp(framePassBPartial.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
     rt.compositor().invalidateFull(true);
     rt.render(canvas, font, panel);
     TEST_ASSERT_EQUAL_MEMORY(frameQrPartial.bytes, fb.bytes, sizeof(fb.bytes));

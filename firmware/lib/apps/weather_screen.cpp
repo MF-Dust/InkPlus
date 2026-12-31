@@ -239,18 +239,12 @@ void drawStatus(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect a
                                        : (syncErr ? services::weatherSyncStateTag(services::WeatherSyncState::kError)
                                                   : nullptr));
     if (tag) {
-        const bool outlined = !syncing && !stale && syncErr;
         const int16_t tagW = static_cast<int16_t>(font.measureText(tag) + 8);
         const int16_t tx = static_cast<int16_t>(area.x + (area.w - tagW) / 2);
         const int16_t by = static_cast<int16_t>(y - 1);
         const int16_t bh = static_cast<int16_t>(px + 2);
-        if (outlined) {
-            canvas.drawRect(tx, by, tagW, bh, true);
-            font.drawText(canvas, static_cast<int16_t>(tx + 4), y, tag, true);
-        } else {
-            canvas.fillRect(tx, by, tagW, bh, true);
-            font.drawText(canvas, static_cast<int16_t>(tx + 4), y, tag, false);
-        }
+        canvas.drawRect(tx, by, tagW, bh, true);
+        font.drawText(canvas, static_cast<int16_t>(tx + 4), y, tag, true);
         return;
     }
 

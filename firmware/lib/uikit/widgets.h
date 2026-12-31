@@ -23,7 +23,7 @@ enum class ListItemKind : uint8_t {
     kSelector,    // Picker or inline cycle option (value + compact up/down chevrons)
     kStepper,     // Numeric stepper option (compact left/right arrows flanking value)
     kAction,      // Executable action (1px outlined 0px button)
-    kBadge,       // Active/current status highlight (solid inverted 0px badge)
+    kBadge,       // Active/current status highlight (outlined badge)
 };
 
 struct ListItemView {
@@ -70,6 +70,10 @@ struct ListItemView {
 // Scrollable viewport-agnostic list widget with focus-row local dirty rects and auto scrollbar.
 class ListView {
 public:
+    static int16_t spaciousRowHeightFor(core::Rect viewport) {
+        return viewport.h >= 200 ? 36 : 26;
+    }
+
     static int16_t defaultRowHeightFor(core::Rect viewport) {
         return viewport.h >= 200 ? 24 : 21;
     }
@@ -88,7 +92,7 @@ public:
 
     template <typename FetchFn>
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect damage,
-                FetchFn&& fetchItem) const {
+                FetchFn&& fetchItem, bool showIcons = true) const {
         if (area_.empty() || !area_.intersects(damage)) return;
         const int16_t contentW = rowWidth();
 
@@ -98,9 +102,10 @@ public:
             const core::Rect rr{area_.x, static_cast<int16_t>(area_.y + row * rowHeight_),
                                 contentW, rowHeight_};
             if (!rr.intersects(damage)) continue;
-            const ListItemView item = fetchItem(idx);
+            ListItemView item = fetchItem(idx);
+            if (!showIcons) item.icon16Pgm = nullptr;
             const bool focused = (idx == selected_);
-            const bool drawDivider = !focused && (idx + 1u < count_) && (row + 1u < visibleRows_);
+            const bool drawDivider = (idx + 1u < count_) && (row + 1u < visibleRows_);
             drawRow(canvas, font, rr, item, focused, drawDivider);
         }
 
@@ -165,7 +170,10 @@ uint8_t uiFontPxFor(core::Rect viewport, const gfx::FontRenderer& font, uint8_t 
 // Low-ghosting 0px crisp focus frame (white interior, 1px border, solid left accent bar).
 void drawFocusBox(gfx::Canvas& canvas, core::Rect rect, int16_t accentW = 4);
 
-// 0px square-corner tile with centered 1-bit PROGMEM icon (24px or 20px) and label.
+// The same narrow strip is used for painting and for invalidating the selection.
+core::Rect tileUnderline(core::Rect tile);
+
+// Keep the icon and label stationary when the selection moves.
 void drawModeTile(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect rect,
                   const uint8_t* iconPgm, uint8_t iconSize, const char* label, bool selected);
 

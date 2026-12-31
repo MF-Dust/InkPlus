@@ -78,6 +78,26 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert dw * dh < w * h, f"Focus move damaged full screen instead of local tiles: {focus}"
     assert focus["frameHash"] != boot["frameHash"], "Focus move produced identical frame!"
 
+    # Both focus and wrap moves should only alter two thin marks, with no label shifts.
+    def verify_focus(before: pathlib.Path, route: str, horizontal: bool, name: str) -> None:
+        output = out_dir / f"{name}_focus_{viewport}.pbm"
+        moved = run_sim(exe, viewport, route, output)
+        assert moved["lastMode"] == 1, moved
+        _, _, width, height = moved["lastDirty"]
+        assert (height if horizontal else width) <= 16, moved
+        f0 = before.read_bytes().split(b"\n", 2)[2]
+        f1 = output.read_bytes().split(b"\n", 2)[2]
+        changed = sum(bin(a ^ b).count("1") for a, b in zip(f0, f1))
+        assert 0 < changed <= (136 if horizontal else 96), (name, changed)
+
+    verify_focus(out_dir / f"launcher_{viewport}.pbm", "next", True, "launcher_mark")
+    files = out_dir / f"files_{viewport}.pbm"
+    run_sim(exe, viewport, "confirm", files)
+    verify_focus(files, "confirm,next", False, "files")
+    detail = out_dir / f"settings_reading_{viewport}.pbm"
+    run_sim(exe, viewport, "app:settings,confirm", detail)
+    verify_focus(detail, "app:settings,confirm,next", False, "reading_options")
+
     # 3. Files (Simple root) -> Internal Storage -> /books -> ActionSheet on welcome.txt -> Open -> Reader
     reader_p1 = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm", out_dir / f"reader_{viewport}.pbm")
     assert reader_p1["activeApp"] == 1, f"Expected Reader (1), got {reader_p1}"
@@ -103,11 +123,13 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert listing == rss_frame("return", ",confirm,confirm,next,back")
     assert feeds == rss_frame("return_feeds", ",confirm,confirm,next,back,back")
 
-    # 3b. Reader menu overlay (summary and six-tile dock) renders distinct pixels on top of Reader
+    # 3b. Reader menu overlay (summary and six text actions) renders distinct pixels on top of Reader
     reader_menu = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,confirm", out_dir / f"reader_menu_{viewport}.pbm")
     assert reader_menu["activeApp"] == 1, f"Expected Reader (1) under menu overlay, got {reader_menu}"
     assert reader_menu["frameHash"] != reader_p1["frameHash"], "Reader menu overlay did not change frame!"
 
+    verify_focus(out_dir / f"reader_menu_{viewport}.pbm",
+                 "confirm,confirm,confirm,confirm,confirm,confirm,prev", True, "reader_menu")
     closed = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,confirm,back",
                      out_dir / f"reader_closed_{viewport}.pbm")
     assert closed["frameHash"] == reader_p1["frameHash"], "Menu dismissal left stale pixels"

@@ -74,7 +74,7 @@ void LauncherScreen::syncLayout(core::Rect viewport) {
     const bool large = (viewport.h >= 200);
     const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
     const int16_t top = static_cast<int16_t>(compositor::SystemBar::heightFor(viewport) + (large ? 14 : 6));
-    const int16_t resumeH = large ? 50 : 26;
+    const int16_t resumeH = large ? 56 : 35;
     const int16_t bottomMargin = large ? 14 : 6;
     const int16_t gapY = large ? 14 : 6;
 
@@ -88,12 +88,12 @@ void LauncherScreen::syncLayout(core::Rect viewport) {
     const int16_t gridH = static_cast<int16_t>(resumeRect_.y - gapY - top);
     const core::Rect gridArea{marginX, top, static_cast<int16_t>(viewport.w - marginX * 2),
                               static_cast<int16_t>(gridH > 40 ? gridH : 40)};
-    grid_.configure(gridArea, count_, large ? 64 : 50, large ? 64 : 44);
+    grid_.configure(gridArea, count_, large ? 64 : 50, gridArea.h);
 }
 
 core::Rect LauncherScreen::focusRect(uint16_t index) const {
-    if (index < count_) return grid_.tileRect(index);
-    return resumeRect_;
+    if (index < count_) return uikit::tileUnderline(grid_.tileRect(index));
+    return {resumeRect_.x, resumeRect_.y, 4, resumeRect_.h};
 }
 
 void LauncherScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
@@ -143,12 +143,9 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
     using services::i18n::StrId;
     using services::i18n::tr;
 
-    if (selected) {
-        uikit::drawFocusBox(canvas, r, 4);
-    } else {
-        canvas.fillRect(r, false);
-        canvas.drawRect(r, true);
-    }
+    canvas.fillRect(r, false);
+    canvas.drawHLine(r.x, r.y, r.w, true);
+    if (selected) canvas.fillRect(r.x + 1, r.y + 6, 3, r.h - 12, true);
 
     const uint8_t prevPx = font.pixelSize();
     const uint8_t px = (r.h >= 44) ? uikit::uiFontPxFor(lastViewport_, font, 14u) : 12u;
@@ -156,14 +153,13 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
 
     // Compact book icon badge column to maximize horizontal space for the book title.
     const int16_t tagW = (r.h >= 44) ? 34 : 24;
-    const int16_t accentOff = selected ? 4 : 1;
+    const int16_t accentOff = 5;
     const uint8_t iconSz = (r.h >= 44) ? 24u : 16u;
     const uint8_t* bookIcon = (r.h >= 44) ? gfx::icons::kBookOpen24 : gfx::icons::kBookOpen16;
     canvas.drawBitmap1BppProgmem(static_cast<int16_t>(r.x + accentOff + (tagW - iconSz) / 2),
                                  static_cast<int16_t>(r.y + (r.h - iconSz) / 2),
                                  bookIcon, iconSz, iconSz, true);
     const int16_t sepX = static_cast<int16_t>(r.x + accentOff + tagW);
-    canvas.drawVLine(sepX, static_cast<int16_t>(r.y + 4), static_cast<int16_t>(r.h - 8), true);
 
     constexpr bool fgBlack = true;
     const char* bookTitle = (hasLastBook_ && cfg_)
@@ -227,7 +223,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
             }
         }
     } else {
-        // 296x128 single-line compact Continue Reading bar.
+        // Keep the title on one line and reserve the full width below for progress.
         const int16_t textY = static_cast<int16_t>(r.y + (r.h - 12) / 2);
         int16_t rightEdge = rightPad;
         if (progressKnown_) {
@@ -238,14 +234,10 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
             font.drawText(canvas, px, textY, pctBuf, fgBlack);
             rightEdge = static_cast<int16_t>(px - 6);
 
-            const int16_t barW = 36;
-            const int16_t barX = static_cast<int16_t>(rightEdge - barW);
-            if (barX > titleX + 24) {
-                uikit::drawProgressBar(canvas,
-                                       {barX, static_cast<int16_t>(r.y + (r.h - 6) / 2), barW, 6},
-                                       lastBookPct_, 100u, fgBlack);
-                rightEdge = static_cast<int16_t>(barX - 8);
-            }
+            uikit::drawProgressBar(canvas, {static_cast<int16_t>(r.x + 6),
+                                           static_cast<int16_t>(r.bottom() - 5),
+                                           static_cast<int16_t>(r.w - 12), 4},
+                                   lastBookPct_, 100u, true);
         } else {
             const int16_t cy = static_cast<int16_t>(r.y + (r.h - 16) / 2);
             canvas.drawBitmap1BppProgmem(static_cast<int16_t>(rightEdge - 16), cy,

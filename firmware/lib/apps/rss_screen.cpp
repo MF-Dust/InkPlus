@@ -22,7 +22,8 @@ void showList(RssWorkspace& ws, ScreenContext& ctx, bool articles, uint16_t sele
     const core::Rect listArea{listVp.x, static_cast<int16_t>(listVp.y + barH),
                               listVp.w, static_cast<int16_t>(listVp.h - barH)};
     ws.list.configure(listArea, articles ? ws.index.count + 1 : ws.count,
-                      uikit::ListView::defaultRowHeightFor(listVp));
+                      articles ? (listVp.h >= 200 ? 26 : 18)
+                               : uikit::ListView::spaciousRowHeightFor(listVp));
     ws.list.setSelected(selected);
     ctx.compositor.invalidate(listArea);
 }
@@ -321,6 +322,7 @@ void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     } else if (ws->reading) {
         drawPage(*ws, canvas, font, contentArea);
     } else {
+        char article[sizeof(ws->index.rows[0])];
         ws->list.render(canvas, font, damage, [&](uint16_t i) -> uikit::ListItemView {
             if (!ws->articles) {
                 const bool updating = ws->phase != RssPhase::kIdle && i == ws->slot;
@@ -328,7 +330,9 @@ void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                         gfx::icons::kGlobe16, false, true};
             }
             if (!i) return {tr(lang_, StrId::kRssRefresh), nullptr, gfx::icons::kRefreshCw16};
-            return {ws->index.title(i-1), ws->index.date(i-1), gfx::icons::kFile16};
+            INKSLIP_SNPRINTF_P(article, sizeof(article), INKSLIP_PSTR("%02u  %s"),
+                               static_cast<unsigned>(i), ws->index.title(i - 1));
+            return {article, ws->index.date(i - 1)};
         });
     }
 }

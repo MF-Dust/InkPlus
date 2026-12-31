@@ -41,7 +41,7 @@ const char* localizedLunarFestival(services::i18n::Lang lang, services::LunarFes
     }
 }
 
-// Scheme D (Minimal Zen): rendering and damage tracking share identical boundaries.
+// The display and minute damage calculations must use the same face bounds.
 struct ClockLayout {
     core::Rect face;
     core::Rect line1;  // Calendar line (date, weekday, lunar)
@@ -72,9 +72,10 @@ ClockLayout clockLayout(core::Rect viewport, bool minimal) {
     const int16_t bottomPad = large ? 20 : 4;
     const int16_t footerH = static_cast<int16_t>(lineH * 2 + gap + bottomPad);
     const int16_t faceH = static_cast<int16_t>(viewport.h - top - footerH);
-    const int16_t l1y = static_cast<int16_t>(viewport.y + top + faceH);
-    const int16_t l2y = static_cast<int16_t>(l1y + lineH + gap);
-    return {{x, static_cast<int16_t>(viewport.y + top), width, faceH},
+    const int16_t l1y = static_cast<int16_t>(viewport.y + top + bottomPad / 2);
+    const int16_t faceY = static_cast<int16_t>(l1y + lineH + gap / 2);
+    const int16_t l2y = static_cast<int16_t>(faceY + faceH + gap / 2);
+    return {{x, faceY, width, faceH},
             {x, l1y, width, lineH},
             {x, l2y, width, lineH},
             large};
