@@ -6,6 +6,7 @@ export interface TabItem<T extends string> {
   icon?: ComponentChildren;
   disabled?: boolean;
   title?: string;
+  status?: 'dirty' | 'error';
 }
 
 interface TabsProps<T extends string> {
@@ -72,6 +73,7 @@ export function Tabs<T extends string>({ items, value, onChange, label }: TabsPr
         >
           {item.icon}
           {item.label}
+          {item.status && <span class={`tab-dot tab-dot--${item.status}`} aria-hidden="true" />}
         </button>
       ))}
     </div>
@@ -95,6 +97,7 @@ export function Segmented<T extends string>({ items, value, onChange, label }: T
         >
           {item.icon}
           {item.label}
+          {item.status && <span class={`tab-dot tab-dot--${item.status}`} aria-hidden="true" />}
         </button>
       ))}
     </div>

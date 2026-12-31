@@ -21,11 +21,13 @@ import {
   Folder,
   FolderPlus,
   HardDrive,
+  Image,
   MoreHorizontal,
   Pencil,
   RefreshCw,
   Search,
   Trash2,
+  Type,
   Upload,
   X,
   ICON_SIZE,
@@ -45,6 +47,7 @@ import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
 import { fileBaseName, formatBytes, isSdPartitionPath, joinVfsPath } from '../utils/format';
 import { apiErrorText } from '../utils/errors';
+import { prepareTxtForUpload } from '../utils/txtEncoding';
 
 interface FilesPanelProps {
   t: Messages;
@@ -83,7 +86,11 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
   const [actionEntry, setActionEntry] = useState<FsEntry | null>(null);
   const [pathInput, setPathInput] = useState<string>(BASE_ROOTS[0]);
   const [pathEditing, setPathEditing] = useState(false);
+  const [autoUtf8, setAutoUtf8] = useState(() => {
+    try { return localStorage.getItem('inkslip.autoUtf8') !== '0'; } catch { return true; }
+  });
   const searchRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
 
   async function refresh(target = dir) {
     setLoading(true);
@@ -188,47 +195,59 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
   async function uploadList(list: File[]) {
     if (list.length === 0) return;
     let succeeded = 0;
-    let attempted = 0;
+    let failed = 0;
     for (let i = 0; i < list.length; i++) {
       const file = list[i];
       if (file.size === 0) {
         onToast(`${file.name}: ${t.transfer.emptyFile}`, 'err');
+        failed += 1;
         continue;
       }
-      attempted = i + 1;
       const targetPath = joinVfsPath(dir, file.name);
       setUploadLabel(t.transfer.uploadingProgress(i + 1, list.length, file.name));
       setUploadPct(0);
       try {
-        await uploadFsFile(targetPath, file, file.name, (pct) => setUploadPct(pct));
+        const prepared = autoUtf8
+          ? await prepareTxtForUpload(file)
+          : { blob: file, convertedFrom: null };
+        await uploadFsFile(targetPath, prepared.blob, file.name, (pct) => setUploadPct(pct));
         succeeded += 1;
+        if (prepared.convertedFrom) {
+          onToast(`${file.name} -> UTF-8`, 'info');
+        }
       } catch (err) {
+        failed += 1;
         onToast(`${file.name}: ${apiErrorText(t, err, t.transfer.uploadFail)}`, 'err');
-        setUploadPct(null);
-        setUploadLabel('');
-        onToast(t.transfer.uploadPartial(succeeded, list.length), succeeded > 0 ? 'info' : 'err');
-        await refresh(dir);
-        return;
       }
     }
     setUploadPct(null);
     setUploadLabel('');
-    if (succeeded > 0) {
-      onToast(
-        list.length === 1
-          ? t.transfer.uploadOk
-          : t.transfer.uploadPartial(succeeded, attempted),
-        'ok',
-      );
+    if (failed > 0) {
+      onToast(t.transfer.uploadPartial(succeeded, list.length), succeeded > 0 ? 'info' : 'err');
+    } else if (succeeded > 0) {
+      onToast(list.length === 1 ? t.transfer.uploadOk : t.transfer.uploadPartial(succeeded, list.length), 'ok');
     }
     await refresh(dir);
   }
 
+  function handleDragEnter(ev: DragEvent) {
+    ev.preventDefault();
+    dragDepthRef.current += 1;
+    setDragging(true);
+  }
+
+  function handleDragLeave(ev: DragEvent) {
+    ev.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragging(false);
+  }
+
   function handleDrop(ev: DragEvent) {
     ev.preventDefault();
+    dragDepthRef.current = 0;
     setDragging(false);
     const list = Array.from(ev.dataTransfer?.files ?? []);
-    if (list.length > 0) void uploadList(list);
+    if (list.length) void uploadList(list);
   }
 
   async function handleMkdir(ev: Event) {
@@ -360,11 +379,9 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
   return (
     <div
       class="card files-zone"
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
+      onDragEnter={handleDragEnter}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       <div class="files-toolbar">
@@ -399,6 +416,12 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
               <>
                 {segments.length > 1 && (
                   <div class="crumbs" aria-label={dir}>
+                    <IconButton
+                      label={t.files.parentDir}
+                      onClick={() => switchRoot(segments[segments.length - 2].path)}
+                    >
+                      <ArrowUp size={ICON_SIZE.sm} />
+                    </IconButton>
                     {segments.map((segment, index) => (
                       <span key={segment.path}>
                         {index > 0 && <span class="crumb-sep"> / </span>}
@@ -459,6 +482,18 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
               </IconButton>
             )}
           </div>
+          <label class="files-toggle">
+            <input
+              type="checkbox"
+              checked={autoUtf8}
+              onChange={(e) => {
+                const next = e.currentTarget.checked;
+                setAutoUtf8(next);
+                try { localStorage.setItem('inkslip.autoUtf8', next ? '1' : '0'); } catch {}
+              }}
+            />
+            <span>{t.files.autoUtf8}</span>
+          </label>
         </div>
       </div>
 
@@ -502,21 +537,30 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
       ) : (
         <div class="rows">
           {filtered.map((entry) => {
-            const isTxt = !entry.isDir && entry.name.toLowerCase().endsWith('.txt');
+            const lower = entry.name.toLowerCase();
+            const isTxt = !entry.isDir && lower.endsWith('.txt');
+            const isImg = !entry.isDir && /\.(bmp|jpe?g)$/.test(lower);
+            const isFont = !entry.isDir && lower.endsWith('.rfnt');
             const sizeLabel = entry.isDir ? t.files.badgeDir : formatBytes(entry.size);
             return (
               <div class="row" key={entry.name}>
                 <button
                   type="button"
                   class="row-name"
-                  onClick={() =>
-                    entry.isDir
-                      ? void refresh(joinVfsPath(dir, entry.name))
-                      : void handleDownload(entry)
-                  }
+                  onClick={() => {
+                    if (entry.isDir) {
+                      void refresh(joinVfsPath(dir, entry.name));
+                    } else if (isTxt) {
+                      void handleInspectBook(entry);
+                    }
+                  }}
                 >
                   {entry.isDir ? (
                     <Folder size={ICON_SIZE.md} class="row-icon" />
+                  ) : isImg ? (
+                    <Image size={ICON_SIZE.md} class="row-icon--muted" />
+                  ) : isFont ? (
+                    <Type size={ICON_SIZE.md} class="row-icon--muted" />
                   ) : (
                     <FileText size={ICON_SIZE.md} class="row-icon--muted" />
                   )}

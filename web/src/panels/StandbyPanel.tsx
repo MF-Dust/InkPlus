@@ -78,6 +78,8 @@ export function StandbyPanel({
   const { width, height } = displayResolution(caps);
   const rawWallBytes = Math.ceil(width / 8) * height;
   const [algo, setAlgo] = useState<DitherAlgo>('atkinson');
+  const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
+  const [wallDrag, setWallDrag] = useState(false);
   const [threshold, setThreshold] = useState(128);
   const [invert, setInvert] = useState(false);
   const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null);
@@ -171,7 +173,10 @@ export function StandbyPanel({
     if (!ctx) return;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
-    const scale = Math.max(width / sourceImg.width, height / sourceImg.height);
+    const scale =
+      fitMode === 'contain'
+        ? Math.min(width / sourceImg.width, height / sourceImg.height)
+        : Math.max(width / sourceImg.width, height / sourceImg.height);
     const dw = sourceImg.width * scale;
     const dh = sourceImg.height * scale;
     ctx.drawImage(sourceImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
@@ -179,7 +184,7 @@ export function StandbyPanel({
     const packed = ditherTo1Bit(rgba, width, height, algo, threshold, invert);
     setPackedWall(packed);
     drawPbmToCanvas({ width, height, data: packed }, canvasRef.current);
-  }, [sourceImg, algo, threshold, invert, width, height]);
+  }, [sourceImg, algo, fitMode, threshold, invert, width, height]);
 
   const titleBytes = utf8ByteLength(title);
   const bodyBytes = utf8ByteLength(body);
@@ -464,7 +469,16 @@ export function StandbyPanel({
       {sub === 'wallpaper' && (
         <>
           <p class="note">{t.standby.wallHint(width, height, rawWallBytes)}</p>
-          <div class="canvas-frame">
+          <div
+            class={`canvas-frame${wallDrag ? ' canvas-frame--drag' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); setWallDrag(true); }}
+            onDragLeave={() => setWallDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault(); setWallDrag(false);
+              const f = e.dataTransfer?.files?.[0];
+              if (f?.type.startsWith('image/')) pickImage(f);
+            }}
+          >
             {sourceImg ? (
               <canvas ref={canvasRef} />
             ) : (
@@ -476,6 +490,15 @@ export function StandbyPanel({
             )}
           </div>
           <div class="form-grid">
+            <SelectField
+              label={t.standby.wallFitLbl}
+              value={fitMode}
+              options={[
+                { value: 'cover', label: t.standby.wallFitCover },
+                { value: 'contain', label: t.standby.wallFitContain },
+              ]}
+              onChange={(value) => setFitMode(value as 'cover' | 'contain')}
+            />
             <SelectField
               label={t.standby.wallDitherLbl}
               value={algo}
@@ -560,7 +583,15 @@ export function StandbyPanel({
               {provider === 'xiaomi' && (
                 <div class="field-full">
                   <div class="row" style="gap: 8px; align-items: flex-end;">
-                    <div style="flex: 1;">
+                    <div
+                      style="flex: 1;"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (!busy) void handleCitySearch();
+                        }
+                      }}
+                    >
                       <TextField
                         full
                         label={t.weather.lblCitySearch}

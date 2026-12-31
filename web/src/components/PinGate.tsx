@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, authenticate, MOCK_ENABLED } from '../api';
 import { SUPPORTED_LOCALES, type LocaleCode, type Messages } from '../i18n';
 import type { ThemeMode } from '../types';
@@ -27,6 +27,7 @@ export function PinGate({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [lockSec, setLockSec] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const nextLocale = SUPPORTED_LOCALES.find((l) => l.code !== locale) ?? SUPPORTED_LOCALES[0];
   const nextThemeLabel = theme === 'dark' ? t.common.switchToLight : t.common.switchToDark;
@@ -49,13 +50,13 @@ export function PinGate({
     return () => window.clearInterval(timer);
   }, [locked]);
 
-  async function submit(ev: Event) {
-    ev.preventDefault();
-    const cleaned = pin.replace(/\s+/g, '');
+  async function submitPin(rawPin: string) {
+    const cleaned = rawPin.replace(/\s+/g, '');
     if (!/^\d{6}$/.test(cleaned)) {
       setError(t.auth.pinInvalid);
       return;
     }
+    if (busy || lockSec > 0) return;
     setBusy(true);
     setError('');
     try {
@@ -69,6 +70,10 @@ export function PinGate({
           setError(t.auth.pinLocked(sec));
         } else if (err.status === 401) {
           setError(t.auth.pinWrong);
+          window.setTimeout(() => {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }, 0);
         } else {
           setError(t.common.connError);
         }
@@ -78,6 +83,11 @@ export function PinGate({
     } finally {
       setBusy(false);
     }
+  }
+
+  function submit(ev: Event) {
+    ev.preventDefault();
+    void submitPin(pin);
   }
 
   return (
@@ -103,6 +113,7 @@ export function PinGate({
 
         <div class="input-row">
           <input
+            ref={inputRef}
             class="auth-input"
             type={showPin ? 'text' : 'password'}
             inputMode="numeric"
@@ -113,7 +124,14 @@ export function PinGate({
             value={pin}
             autoFocus
             disabled={busy || lockSec > 0}
-            onInput={(e) => setPin(e.currentTarget.value.replace(/[^\d\s]/g, ''))}
+            onInput={(e) => {
+              const filtered = e.currentTarget.value.replace(/[^\d\s]/g, '');
+              setPin(filtered);
+              const cleaned = filtered.replace(/\s+/g, '');
+              if (cleaned.length === 6 && !busy && lockSec === 0) {
+                void submitPin(cleaned);
+              }
+            }}
           />
           <IconButton
             label={showPin ? t.settings.hidePassword : t.settings.showPassword}

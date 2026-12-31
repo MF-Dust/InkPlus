@@ -26,8 +26,7 @@ import {
 } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
-import { FieldGroup, TextAreaField, TextField } from '../components/ui/Form';
-import { rssLines, rssPayload } from '../utils/rss';
+import { rssLines, validateRssDraft } from '../utils/rss';
 import { utf8ByteLength } from '../utils/format';
 import { apiErrorText } from '../utils/errors';
 import { DisplayTab } from './settings/DisplayTab';
@@ -35,6 +34,7 @@ import { HardwareTab } from './settings/HardwareTab';
 import { NetworkTab } from './settings/NetworkTab';
 import { PowerTab } from './settings/PowerTab';
 import { ReadingTab } from './settings/ReadingTab';
+import { RssSection } from './settings/RssSection';
 import { SystemTab } from './settings/SystemTab';
 import { TimeTab } from './settings/TimeTab';
 import type { FieldErrors, SettingsTabKey } from './settings/types';
@@ -153,22 +153,35 @@ export function SettingsPanel({
   }
 
   const errors = validateConfig(draft, wifiPassword, t);
-  const rssDirty = rss && (rss.relay !== savedRss?.relay || rss.feeds !== savedRss?.feeds || !!rss.key);
-  const subscriptions = rssDirty && rss ? rssPayload(rss) : null;
-  const invalidRss = rssDirty && !subscriptions;
-  const errorCount = Object.keys(errors).length + Number(!!invalidRss);
+  const rssDirty = !!(rss && (rss.relay !== savedRss?.relay || rss.feeds !== savedRss?.feeds || !!rss.key));
+  const rssCheck = rssDirty && rss ? validateRssDraft(rss) : null;
+  const subscriptions = rssCheck?.payload ?? null;
+  const invalidRss = !!(rssDirty && !subscriptions);
+  const rssErrorLine = rssCheck?.errorLine ?? 0;
+  const errorCount = Object.keys(errors).length + Number(invalidRss);
 
   const patch: Record<string, unknown> = {};
   for (const key of Object.keys(draft) as (keyof PublicConfig)[]) {
     if (draft[key] !== saved[key]) patch[key] = draft[key];
   }
   if (wifiPassword.length > 0) patch.wifiPassword = wifiPassword;
-  const dirtyCount = Object.keys(patch).length + Number(!!rssDirty);
+  const dirtyCount = Object.keys(patch).length + Number(rssDirty);
   const canSave = dirtyCount > 0 && errorCount === 0 && !saving && wifiBusySsid === null;
 
   useEffect(() => {
     onDirtyChange(dirtyCount > 0);
   }, [dirtyCount, onDirtyChange]);
+
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+        ev.preventDefault();
+        if (canSave) void handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canSave, draft, patch, rss, subscriptions]);
 
   async function handleSave() {
     if (!canSave) return;
@@ -278,14 +291,22 @@ export function SettingsPanel({
     });
   }
 
+  const tabStatus = (key: SettingsTabKey): 'dirty' | 'error' | undefined => {
+    const net = key === 'network';
+    if (CONFIG_FIELD_SPECS.some((s) => s.group === key && errors[s.id as keyof PublicConfig]) ||
+        (net && (errors.wifiPassword || invalidRss))) return 'error';
+    if (CONFIG_FIELD_SPECS.some((s) => s.group === key && s.id in patch) ||
+        (net && (wifiPassword || rssDirty))) return 'dirty';
+  };
+
   const tabItems: TabItem<SettingsTabKey>[] = [
-    { id: 'reading', label: t.settings.tabReading },
-    { id: 'display', label: t.settings.tabDisplay },
-    { id: 'time', label: t.settings.tabTime },
-    { id: 'network', label: t.settings.tabNetwork },
-    { id: 'power', label: t.settings.tabPower },
-    { id: 'hardware', label: t.settings.tabHardware },
-    { id: 'system', label: t.settings.tabSystem },
+    { id: 'reading', label: t.settings.tabReading, status: tabStatus('reading') },
+    { id: 'display', label: t.settings.tabDisplay, status: tabStatus('display') },
+    { id: 'time', label: t.settings.tabTime, status: tabStatus('time') },
+    { id: 'network', label: t.settings.tabNetwork, status: tabStatus('network') },
+    { id: 'power', label: t.settings.tabPower, status: tabStatus('power') },
+    { id: 'hardware', label: t.settings.tabHardware, status: tabStatus('hardware') },
+    { id: 'system', label: t.settings.tabSystem, status: tabStatus('system') },
   ];
 
   const formProps = { t, draft, setField, errors };
@@ -323,18 +344,14 @@ export function SettingsPanel({
         />
       )}
       {tab === 'network' && rss && (
-        <div class="form-grid">
-          <FieldGroup title={t.settings.rss} />
-          <TextField label={t.settings.rssRelay} value={rss.relay} maxLength={127}
-            disabled={saving} onInput={(relay) => setRss({ ...rss, relay })} />
-          <TextField label={t.settings.rssKey} type="password" autoComplete="new-password"
-            value={rss.key ?? ''} maxLength={64} hint={t.settings.rssKeyHint}
-            disabled={saving} onInput={(key) => setRss({ ...rss, key })} />
-          <TextAreaField full label={t.settings.rssFeeds} value={rss.feeds} rows={4}
-            placeholder={t.settings.rssExample}
-            hint={t.settings.rssHint} error={invalidRss ? t.settings.rssInvalid : undefined}
-            disabled={saving} onInput={(feeds) => setRss({ ...rss, feeds })} />
-        </div>
+        <RssSection
+          t={t}
+          rss={rss}
+          errorLine={rssErrorLine}
+          invalid={invalidRss}
+          disabled={saving}
+          onChange={setRss}
+        />
       )}
       {tab === 'power' && <PowerTab {...formProps} />}
       {tab === 'hardware' && <HardwareTab {...formProps} />}

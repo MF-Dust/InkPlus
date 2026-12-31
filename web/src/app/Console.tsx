@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'preact/hooks';
+import { useCallback, useEffect, useState } from 'preact/hooks';
 import {
   clearCache,
   sendSystemAction,
@@ -85,12 +85,24 @@ export function Console({
     toast,
     notify,
     dismissToast,
+    pauseToast,
+    resumeToast,
     confirm,
     ask,
     clearConfirm,
     confirmBusy,
     runConfirm,
   } = useNotifications();
+
+  useEffect(() => {
+    if (!settingsDirty) return;
+    const onBeforeUnload = (ev: BeforeUnloadEvent) => {
+      ev.preventDefault();
+      ev.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [settingsDirty]);
 
   const busy = deviceBusy || actionBusy;
 
@@ -339,7 +351,15 @@ export function Console({
         />
       )}
 
-      {toast && <Toast toast={toast} closeLabel={t.common.close} onClose={dismissToast} />}
+      {toast && (
+        <Toast
+          toast={toast}
+          closeLabel={t.common.close}
+          onClose={dismissToast}
+          onMouseEnter={pauseToast}
+          onMouseLeave={resumeToast}
+        />
+      )}
     </div>
   );
 }

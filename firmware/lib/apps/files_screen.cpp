@@ -637,6 +637,8 @@ void FilesScreen::onPreviewEvent(const core::Event& ev, runtime::ScreenContext& 
         openPreview(ctx, ws, buildSelectedPath(path, sizeof(path)) ? path : nullptr);
         return;
     }
+    const auto lang = services::i18n::langFromConfig(ctx.config.locale);
+    ctx.commands.push(core::Command::toast(services::i18n::tr(lang, services::i18n::StrId::kFilesSingleImage)));
 }
 
 void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {

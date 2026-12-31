@@ -12,6 +12,9 @@ export function useNotifications() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
+  const remainRef = useRef<number>(0);
+  const startedAtRef = useRef<number>(0);
+  const activeIdRef = useRef<number>(0);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -22,21 +25,44 @@ export function useNotifications() {
 
   useEffect(() => clearTimer, [clearTimer]);
 
-  const notify = useCallback(
-    (text: string, tone: ToastTone = 'info') => {
+  const scheduleDismiss = useCallback(
+    (id: number, delayMs: number) => {
       clearTimer();
-      const id = ++toastSeq;
-      setToast({ id, text, tone });
+      remainRef.current = delayMs;
+      startedAtRef.current = Date.now();
+      activeIdRef.current = id;
       timerRef.current = window.setTimeout(() => {
         setToast((current) => (current?.id === id ? null : current));
         timerRef.current = undefined;
-      }, 3200);
+        remainRef.current = 0;
+      }, delayMs);
     },
     [clearTimer],
   );
 
+  const notify = useCallback(
+    (text: string, tone: ToastTone = 'info') => {
+      const id = ++toastSeq;
+      setToast({ id, text, tone });
+      scheduleDismiss(id, tone === 'err' ? 5000 : 3200);
+    },
+    [scheduleDismiss],
+  );
+
+  const pauseToast = useCallback(() => {
+    if (timerRef.current === undefined) return;
+    remainRef.current = Math.max(800, remainRef.current - (Date.now() - startedAtRef.current));
+    clearTimer();
+  }, [clearTimer]);
+
+  const resumeToast = useCallback(() => {
+    if (timerRef.current !== undefined || remainRef.current <= 0 || !activeIdRef.current) return;
+    scheduleDismiss(activeIdRef.current, remainRef.current);
+  }, [scheduleDismiss]);
+
   const dismissToast = useCallback(() => {
     clearTimer();
+    remainRef.current = 0;
     setToast(null);
   }, [clearTimer]);
 
@@ -59,6 +85,8 @@ export function useNotifications() {
     toast,
     notify,
     dismissToast,
+    pauseToast,
+    resumeToast,
     confirm,
     ask,
     clearConfirm,

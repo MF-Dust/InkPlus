@@ -104,7 +104,8 @@
         "turnFmt": "Auto turn: %u s/page",
         "prevChapter": "Prev Chapter",
         "nextChapter": "Next Chapter",
-        "chapterScanBusy": "Scanning TOC, retry soon"
+        "chapterScanBusy": "Scanning TOC, retry soon",
+        "returnPrev": "Return to Previous"
       },
       "files": {
         "title": "Files",
@@ -137,13 +138,15 @@
         "recentImage": "Recent Image",
         "noRecentImage": "No recent image",
         "openFailed": "Cannot open file (unsupported or unreadable)",
-        "openDirFailed": "Folder unavailable (SD removed?)"
+        "openDirFailed": "Folder unavailable (SD removed?)",
+        "singleImage": "No other images"
       },
       "clock": {
         "title": "Clock",
         "indoor": "Indoor",
         "outdoor": "Outdoor",
-        "toWeatherHint": "OK for Weather"
+        "toWeatherHint": "OK for Weather",
+        "syncing": "Syncing time..."
       },
       "weather": {
         "title": "Weather",
@@ -392,7 +395,9 @@
         "load": "Downloading %u KB",
         "check": "Checking articles",
         "failed": "RSS update failed",
-        "limit": "Start of page history"
+        "limit": "Start of page history",
+        "nextArticleFmt": "%u/%u %s",
+        "endOfFeed": "End of feed"
       }
     },
     "weekdays": [
@@ -576,7 +581,8 @@
       "savedPng": "Saved screen screenshot PNG",
       "hint": "Captures the live 1-bit framebuffer from the device with PNG export.",
       "empty": "Click \"Refresh Screen\" to capture the current display",
-      "refreshing": "Reading screen framebuffer..."
+      "refreshing": "Reading screen framebuffer...",
+      "autoRefresh": "Auto refresh"
     },
     "actions": {
       "exitTransfer": "Exit Transfer",
@@ -801,7 +807,9 @@
       "creatingDir": "Creating...",
       "renamingBtn": "Saving...",
       "readingDir": "Reading directory...",
-      "downloadingNow": "Downloading..."
+      "downloadingNow": "Downloading...",
+      "autoUtf8": "Auto UTF-8",
+      "parentDir": "Parent folder"
     },
     "fonts": {
       "title": "External Fonts (/fonts/)",
@@ -884,7 +892,10 @@
       "wallSaveBtn": "Upload Standby Wallpaper",
       "wallSavingBtn": "Uploading wallpaper...",
       "memoSavingBtn": "Saving...",
-      "wallClearFail": "Failed to remove wallpaper. Check connection."
+      "wallClearFail": "Failed to remove wallpaper. Check connection.",
+      "wallFitLbl": "Fit mode",
+      "wallFitCover": "Fill (crop)",
+      "wallFitContain": "Fit (pad)"
     },
     "settings": {
       "title": "Device Settings",
@@ -1008,7 +1019,7 @@
       "rssKeyHint": "Leave blank to keep the key for the same relay. Only use trusted networks. The key and feed URLs travel in plain text.",
       "rssFeeds": "Feeds",
       "rssExample": "Feed name | URL",
-      "rssHint": "One name and public URL per line, separated by |. Up to 8 feeds. After saving, open Files / RSS reader on the device.",
+      "rssHint": "Max 8 feeds or paste in text mode.",
       "rssInvalid": "Check the relay, key, feed format and length.",
       "networkHint": "Add Wi-Fi here. You can also choose a saved network under System & Hardware on the device.",
       "wifiSelected": {
@@ -1127,7 +1138,20 @@
         "other": "{count} settings are invalid. Fix them before saving."
       },
       "resettingBtn": "Resetting settings...",
-      "wifiBusy": "Updating Wi-Fi..."
+      "wifiBusy": "Updating Wi-Fi...",
+      "rssAddBtn": "Add",
+      "rssUpdateBtn": "Update",
+      "rssBulkMode": "Text mode",
+      "rssListMode": "List mode",
+      "rssNamePh": "Name (opt.)",
+      "rssUrlPh": "https://... | Name|URL",
+      "rssErrLine": {
+        "template": "Line {line} invalid",
+        "params": [
+          "line:number"
+        ]
+      },
+      "rssErrDup": "Already added"
     },
     "ota": {
       "title": "Wireless Firmware Update (OTA)",

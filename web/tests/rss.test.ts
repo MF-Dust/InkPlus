@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rssLines, rssPayload } from '../src/utils/rss';
+import {
+  inferFeedName,
+  parseRssFeedList,
+  rssLines,
+  rssPayload,
+  serializeRssFeedList,
+  validateRssDraft,
+} from '../src/utils/rss';
 import { getRss, putRss, setAuthToken, clearAuthToken } from '../src/api';
 import { API_HEADERS, API_ENDPOINTS } from '../src/generated/schema';
 
@@ -18,6 +25,11 @@ test('RSS keeps names paired with each URL across edits and validates byte limit
   assert.equal(rssPayload({ relay, feeds: Array(9).fill(line).join('\n') }), null);
   assert.ok(rssPayload({ relay, feeds: Array(8).fill(line).join('\n') }));
   assert.deepEqual(rssPayload({ relay: '', feeds: '' }), { relay: '', feeds: '', key: '' });
+  assert.equal(validateRssDraft({ relay, feeds: line + '\nbad-line' }).errorLine, 2);
+  assert.equal(inferFeedName('https://www.example.com/rss.xml'), 'example.com');
+  const parsed = parseRssFeedList(line + '\nNews|http://example.invalid/rss');
+  assert.equal(parsed.length, 2);
+  assert.equal(serializeRssFeedList(parsed), line + '\nNews|http://example.invalid/rss');
 });
 
 test('RSS uses the authenticated device queue and sends the write header only on PUT', async () => {

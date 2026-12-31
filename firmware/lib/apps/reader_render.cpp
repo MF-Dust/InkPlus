@@ -26,6 +26,10 @@ void ReaderScreen::syncSubList(core::Rect viewport) {
         if (const auto* ws = workspace()) {
             count = static_cast<uint16_t>(ws->chapters.count());
         }
+    } else if (subView_ == SubView::kBookmarks) {
+        if (const auto* ws = workspace()) {
+            count = ws->state.bookmarkCount();
+        }
     } else if (subView_ == SubView::kLayout) {
         count = kLayoutItemCount;
     }
@@ -36,8 +40,20 @@ void ReaderScreen::enterSubView(SubView view, runtime::ScreenContext& ctx) {
     subView_ = view;
     syncSubList(ctx.compositor.viewport());
     const auto* ws = workspace();
-    const auto idx = view == SubView::kToc && ws ? chapterAt(ws->chapters, currentOffset_) : kNoChapter;
-    subList_.setSelected(idx >= 0 ? static_cast<uint16_t>(idx) : 0u);
+    uint16_t initialSel = 0u;
+    if (view == SubView::kToc && ws) {
+        const auto idx = chapterAt(ws->chapters, currentOffset_);
+        if (idx >= 0) initialSel = static_cast<uint16_t>(idx);
+    } else if (view == SubView::kBookmarks && ws) {
+        const uint8_t cnt = ws->state.bookmarkCount();
+        for (uint8_t i = 0u; i < cnt; ++i) {
+            if (ws->state.bookmarkAt(i) == currentOffset_) {
+                initialSel = i;
+                break;
+            }
+        }
+    }
+    subList_.setSelected(initialSel);
     ctx.compositor.invalidateFull(false);
 }
 
@@ -67,10 +83,13 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
             const uint16_t sel = subList_.selected();
             if (subView_ == SubView::kToc) {
                 if (sel < ws->chapters.count()) {
-                    currentOffset_ = ws->chapters.entry(sel).byteOffset;
-                    progressDirty_ = true;
-                    layoutDirty_ = true;
-                    ctx.readingRun.onPageTurn(ctx.state.nowMs, 1u);
+                    jumpToOffset(ctx, ws->chapters.entry(sel).byteOffset, true);
+                }
+                subView_ = SubView::kBody;
+                ctx.compositor.invalidateFull(false);
+            } else if (subView_ == SubView::kBookmarks) {
+                if (sel < ws->state.bookmarkCount()) {
+                    jumpToOffset(ctx, ws->state.bookmarkAt(static_cast<uint8_t>(sel)), true);
                 }
                 subView_ = SubView::kBody;
                 ctx.compositor.invalidateFull(false);
@@ -214,6 +233,48 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                                                       gfx::icons::kBookmarkCheck16);
                 }
                 return uikit::ListItemView::plain(ch.title, pctBuf[0] ? pctBuf : nullptr);
+            });
+        }
+        return;
+    }
+
+    if (subView_ == SubView::kBookmarks) {
+        const uint8_t cnt = ws ? ws->state.bookmarkCount() : 0u;
+        char countTag[16]{};
+        std::snprintf(countTag, sizeof(countTag), "%u/%u",
+                      static_cast<unsigned>(cnt),
+                      static_cast<unsigned>(reader::BookState::kMaxBookmarks));
+        uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderBookmarksTitle), countTag);
+        if (ws && cnt > 0u) {
+            const gfx::IFontSource* fallback = readerFallbackSource(font);
+            const gfx::FontRenderer bmFont(
+                ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
+                                          : fallback,
+                fallback);
+            char pctBuf[8]{};
+            char labelBuf[16]{};
+            subList_.render(canvas, bmFont, damage, [&](uint16_t idx) -> uikit::ListItemView {
+                const uint32_t off = ws->state.bookmarkAt(static_cast<uint8_t>(idx));
+                pctBuf[0] = '\0';
+                if (ws->doc.size() > 0u) {
+                    const unsigned pct = static_cast<unsigned>(
+                        (static_cast<uint64_t>(off) * 100u) / ws->doc.size());
+                    std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
+                }
+                const int16_t chIdx = chapterAt(ws->chapters, off);
+                const char* label = nullptr;
+                if (chIdx >= 0) {
+                    label = ws->chapters.entry(chIdx).title;
+                } else {
+                    std::snprintf(labelBuf, sizeof(labelBuf), "#%u", static_cast<unsigned>(idx + 1u));
+                    label = labelBuf;
+                }
+                if (off == currentOffset_) {
+                    return uikit::ListItemView::statusBadge(label, pctBuf[0] ? pctBuf : nullptr,
+                                                            gfx::icons::kBookmarkCheck16);
+                }
+                return uikit::ListItemView::plain(label, pctBuf[0] ? pctBuf : nullptr,
+                                                  gfx::icons::kBookmark16);
             });
         }
         return;

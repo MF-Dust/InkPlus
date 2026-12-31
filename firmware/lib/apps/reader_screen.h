@@ -36,6 +36,7 @@ private:
         kBody = 0,
         kToc,
         kLayout,
+        kBookmarks,
     };
 
     // The menu borrows its owning Screen, never a pointer into WorkArena.
@@ -66,8 +67,8 @@ private:
     static constexpr uint16_t kDlgJumpMenu = 304u;
     static constexpr uint16_t kDlgJumpPercent = 305u;
     static constexpr uint16_t kDlgJumpPage = 306u;
-    static constexpr uint16_t kDlgBookmarks = 307u;
     static constexpr uint16_t kDlgBookInfo = 311u;
+    static constexpr uint32_t kNoReturnOffset = 0xFFFFFFFFu;
 
     runtime::ReaderWorkspace* workspace() const;
     void mountWorkspaceAndBook(runtime::ScreenContext& ctx, const char* bookPath, bool preserveOffset);
@@ -93,6 +94,7 @@ private:
     bool persistProgress(runtime::ScreenContext& ctx);
     void advancePageJump(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws, bool started);
     void turnTo(runtime::ScreenContext& ctx, uint32_t offset, uint32_t page);
+    void jumpToOffset(runtime::ScreenContext& ctx, uint32_t targetOffset, bool recordReturn = true);
     void applyEncodingPreference(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws,
                                  reader::EncodingPreference pref);
 
@@ -140,6 +142,7 @@ private:
     bool notifiedAutoTurnCap_ = false;
     uint32_t currentOffset_ = 0u;
     uint32_t currentPage_ = 0u;
+    uint32_t returnOffset_ = kNoReturnOffset;
     int16_t lastChapter_ = -1;
     uint16_t jumpPage_ = 0; // one-based; zero cancels
     uint32_t jumpHintMs_ = 0;

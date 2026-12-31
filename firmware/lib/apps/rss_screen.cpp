@@ -16,10 +16,15 @@ void showList(RssWorkspace& ws, ScreenContext& ctx, bool articles, uint16_t sele
     ws.articles = articles;
     ws.reading = false;
     ws.phase = ws.shownPhase = RssPhase::kIdle;
-    ws.list.configure(ctx.compositor.contentRect(), articles ? ws.index.count + 1 : ws.count,
-                      uikit::ListView::defaultRowHeightFor(ctx.compositor.viewport()));
+    const core::Rect curVp = ctx.compositor.viewport();
+    const core::Rect listVp = curVp.h > curVp.w ? core::Rect{curVp.x, curVp.y, curVp.h, curVp.w} : curVp;
+    const int16_t barH = compositor::SystemBar::heightFor(listVp);
+    const core::Rect listArea{listVp.x, static_cast<int16_t>(listVp.y + barH),
+                              listVp.w, static_cast<int16_t>(listVp.h - barH)};
+    ws.list.configure(listArea, articles ? ws.index.count + 1 : ws.count,
+                      uikit::ListView::defaultRowHeightFor(listVp));
     ws.list.setSelected(selected);
-    ctx.compositor.invalidate(ctx.compositor.contentRect());
+    ctx.compositor.invalidate(listArea);
 }
 
 void loadFeed(RssWorkspace& ws, ScreenContext& ctx) {
@@ -49,8 +54,15 @@ gfx::FontRenderer textFont(const RssWorkspace& ws) {
     return font;
 }
 
-void readPage(RssWorkspace& ws, ScreenContext& ctx, uint16_t offset) {
-    const auto area = ctx.compositor.contentRect();
+void readPage(RssWorkspace& ws, ScreenContext& ctx, uint16_t offset, bool wantPortrait) {
+    const core::Rect curVp = ctx.compositor.viewport();
+    const core::Rect targetVp =
+        (wantPortrait && curVp.w > curVp.h)
+            ? core::Rect{curVp.x, curVp.y, curVp.h, curVp.w}
+            : curVp;
+    const int16_t barH = compositor::SystemBar::heightFor(targetVp);
+    const core::Rect area{targetVp.x, static_cast<int16_t>(targetVp.y + barH),
+                          targetVp.w, static_cast<int16_t>(targetVp.h - barH)};
     auto& win = ws.window;
     const size_t left = ws.index.offsets[ws.list.selected()] - offset;
     const size_t want = left < sizeof(win.bytes) ? left : sizeof(win.bytes);
@@ -91,7 +103,7 @@ void readPage(RssWorkspace& ws, ScreenContext& ctx, uint16_t offset) {
     ctx.compositor.invalidate(area);
 }
 
-void startArticle(RssWorkspace& ws, ScreenContext& ctx) {
+void startArticle(RssWorkspace& ws, ScreenContext& ctx, bool wantPortrait) {
     if (!ws.font.isOpen()) {
         const char* paths[]{ctx.config.readingFontPath, vfs::kSystemDefaultFont};
         for (const auto* path : paths) {
@@ -100,7 +112,7 @@ void startArticle(RssWorkspace& ws, ScreenContext& ctx) {
         }
     }
     ws.firstPage = ws.pageNo = 0;
-    readPage(ws, ctx, ws.index.offsets[ws.list.selected() - 1]);
+    readPage(ws, ctx, ws.index.offsets[ws.list.selected() - 1], wantPortrait);
 }
 
 void drawPage(const RssWorkspace& ws, gfx::Canvas& canvas, const gfx::FontRenderer& ui,
@@ -141,6 +153,11 @@ core::SleepPolicy RssScreen::sleepPolicy() const {
     return ws && ws->reading ? core::SleepPolicy::kReader : core::SleepPolicy::kFiles;
 }
 
+bool RssScreen::wantsPortrait() const {
+    const auto* ws = workspace();
+    return ws && ws->reading && portrait_;
+}
+
 const char* RssScreen::barTitle() const {
     const auto* ws = workspace();
     return ws && ws->articles ? ws->feeds[ws->slot].name : tr(lang_, StrId::kRssTitle);
@@ -149,6 +166,7 @@ const char* RssScreen::barTitle() const {
 void RssScreen::onEnter(ScreenContext& ctx) {
     arena_ = &ctx.arena;
     lang_ = services::i18n::langFromConfig(ctx.config.locale);
+    portrait_ = (ctx.config.readingOrientation == static_cast<uint8_t>(services::Orientation::kPortrait));
     auto& ws = *arena_->acquireRss(handle_);
     if (ws.config.load(ctx.vfs)) ws.count = ws.config.split(ws.feeds);
     showList(ws, ctx, false, 0);
@@ -216,23 +234,43 @@ void RssScreen::onEvent(const core::Event& ev, ScreenContext& ctx) {
         return;
     }
     if (a == Action::kBack) {
-        if (ws.reading) showList(ws, ctx, true, ws.list.selected());
-        else if (ws.articles) showList(ws, ctx, false, ws.slot);
-        else ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+        if (ws.reading) {
+            showList(ws, ctx, true, ws.list.selected());
+            if (portrait_) ctx.compositor.invalidateFull(false);
+        } else if (ws.articles) {
+            showList(ws, ctx, false, ws.slot);
+        } else {
+            ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+        }
         return;
     }
     if (ws.reading) {
         if (a == Action::kPrev) {
-            if (ws.pageNo > ws.firstPage) readPage(ws, ctx, ws.history[--ws.pageNo % ws.kHistory]);
-            else if (ws.pageNo) ctx.commands.push(core::Command::toast(tr(lang_, StrId::kRssLimit)));
+            if (ws.pageNo == 0u) {
+                ctx.commands.push(core::Command::toast(tr(lang_, StrId::kReaderFirstPage)));
+            } else if (ws.pageNo > ws.firstPage) {
+                readPage(ws, ctx, ws.history[--ws.pageNo % ws.kHistory], portrait_);
+            } else {
+                ctx.commands.push(core::Command::toast(tr(lang_, StrId::kRssLimit)));
+            }
         } else if (a == Action::kNext && ws.next < ws.index.offsets[ws.list.selected()]) {
             if (++ws.pageNo - ws.firstPage == ws.kHistory) ++ws.firstPage;
-            readPage(ws, ctx, ws.next);
+            readPage(ws, ctx, ws.next, portrait_);
         } else if (a == Action::kNext || a == Action::kConfirm) {
             if (ws.list.selected() < ws.index.count) {
                 ws.list.moveFocus(1);
-                startArticle(ws, ctx);
-            } else showList(ws, ctx, true, ws.list.selected());
+                startArticle(ws, ctx, portrait_);
+                char msg[48]{};
+                std::snprintf(msg, sizeof(msg), tr(lang_, StrId::kRssNextArticleFmt),
+                              static_cast<unsigned>(ws.list.selected()),
+                              static_cast<unsigned>(ws.index.count),
+                              ws.index.title(ws.list.selected() - 1));
+                ctx.compositor.showToast(msg, ctx.state.nowMs, 1500u);
+            } else {
+                showList(ws, ctx, true, ws.list.selected());
+                if (portrait_) ctx.compositor.invalidateFull(false);
+                ctx.commands.push(core::Command::toast(tr(lang_, StrId::kRssEndOfFeed)));
+            }
         }
     } else if (a == Action::kNext || a == Action::kPrev) {
         const auto delta = ws.list.moveFocus(a == Action::kNext ? 1 : -1);
@@ -248,8 +286,12 @@ void RssScreen::onEvent(const core::Event& ev, ScreenContext& ctx) {
             if (!refreshed && (!ws.index.count || canUpdate(ctx))) {
                 requestUpdate(ws, ctx);
             }
-        } else if (!ws.list.selected()) requestUpdate(ws, ctx);
-        else startArticle(ws, ctx);
+        } else if (!ws.list.selected()) {
+            requestUpdate(ws, ctx);
+        } else {
+            startArticle(ws, ctx, portrait_);
+            if (portrait_) ctx.compositor.invalidateFull(false);
+        }
     }
 }
 
@@ -257,7 +299,10 @@ void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                        core::Rect viewport, core::Rect damage) {
     const auto* ws = workspace();
     if (!ws) return;
-    const auto area = ws->list.area();
+    const int16_t barH = compositor::SystemBar::heightFor(viewport);
+    const core::Rect contentArea{viewport.x, static_cast<int16_t>(viewport.y + barH),
+                                 viewport.w, static_cast<int16_t>(viewport.h - barH)};
+    const auto area = ws->reading ? contentArea : ws->list.area();
     if (!area.intersects(damage)) return;
     if (!ws->count) {
         uikit::drawEmptyState(canvas, font, area, gfx::icons::kBookOpen24,
@@ -274,7 +319,7 @@ void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         uikit::drawEmptyState(canvas, font, area, gfx::icons::kTransfer24,
                               message, ws->feeds[ws->slot].name);
     } else if (ws->reading) {
-        drawPage(*ws, canvas, font, area);
+        drawPage(*ws, canvas, font, contentArea);
     } else {
         ws->list.render(canvas, font, damage, [&](uint16_t i) -> uikit::ListItemView {
             if (!ws->articles) {

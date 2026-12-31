@@ -360,7 +360,10 @@ void checkRssReading(uint8_t locale, services::FileManagerMode mode) {
     TEST_ASSERT_FALSE(ws.font.isOpen());
     TEST_ASSERT_GREATER_THAN_UINT(0, ws.page.lineCount);
     TEST_ASSERT_NOT_EQUAL(list, first);
-    TEST_ASSERT_EQUAL_UINT32(first, act(Action::kPrev));
+    const auto firstTip = act(Action::kPrev);
+    TEST_ASSERT_NOT_EQUAL(first, firstTip);  // First-page Toast feedback.
+    now += 3000;
+    TEST_ASSERT_EQUAL_UINT32(first, check());
     const auto second = act(Action::kNext);
     TEST_ASSERT_NOT_EQUAL(first, second);
     TEST_ASSERT_EQUAL_UINT32(first, act(Action::kPrev));
@@ -375,15 +378,21 @@ void checkRssReading(uint8_t locale, services::FileManagerMode mode) {
     TEST_ASSERT_EQUAL_UINT32(list, act(Action::kBack));
     act(Action::kConfirm);
     for (unsigned i = 0; i < 60 && ws.list.selected() == 1; ++i) act(Action::kNext);
+    now += 3000;
+    check();
     TEST_ASSERT_TRUE(ws.reading);
     TEST_ASSERT_EQUAL_UINT(2, ws.list.selected());
     TEST_ASSERT_EQUAL_UINT(ws.index.offsets[2], ws.next);
-    const auto selected2 = act(Action::kNext);
+    act(Action::kNext);
+    now += 3000;
+    const auto selected2 = check();
     TEST_ASSERT_FALSE(ws.reading);
     TEST_ASSERT_EQUAL_UINT32(list, act(Action::kPrev));
     TEST_ASSERT_NOT_EQUAL(first, selected2);
     act(Action::kConfirm);
     act(Action::kConfirm);
+    now += 3000;
+    check();
     TEST_ASSERT_EQUAL_UINT32(selected2, act(Action::kBack));
     TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kBack));
     std::strcpy(rt.config().wifiSsid, "sim");
@@ -2014,10 +2023,16 @@ void test_jump_chapters_and_cancel_incremental_pagination() {
     render();
     TEST_ASSERT_EQUAL_UINT16(2, rt.arena().reader()->chapters.count());
     jump(); act(A::kPrev); act(A::kConfirm);
-    TEST_ASSERT_EQUAL_UINT32(std::strstr(headings, "Chapter 2") - headings, rdr->currentOffset());
-    jump(); act(A::kPrev); act(A::kConfirm); // Last chapter, no wrap
-    TEST_ASSERT_EQUAL_UINT32(std::strstr(headings, "Chapter 2") - headings, rdr->currentOffset());
-    jump(); act(A::kPrev); act(A::kPrev); act(A::kConfirm);
+    const uint32_t ch2Off = static_cast<uint32_t>(std::strstr(headings, "Chapter 2") - headings);
+    TEST_ASSERT_EQUAL_UINT32(ch2Off, rdr->currentOffset());
+    // Now Jump menu has 6 items including Return to Previous at index 5.
+    jump(); act(A::kPrev); act(A::kPrev); act(A::kConfirm); // Next Chapter (last chapter, no wrap)
+    TEST_ASSERT_EQUAL_UINT32(ch2Off, rdr->currentOffset());
+    jump(); act(A::kPrev); act(A::kConfirm); // Return to Previous -> offset 0
+    TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
+    jump(); act(A::kPrev); act(A::kConfirm); // Return to Previous toggles back -> ch2Off
+    TEST_ASSERT_EQUAL_UINT32(ch2Off, rdr->currentOffset());
+    jump(); act(A::kPrev); act(A::kPrev); act(A::kPrev); act(A::kConfirm); // Prev Chapter -> 0
     TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
     page(); act(A::kQuickHold); act(A::kNext); act(A::kConfirm);
     TEST_ASSERT_FALSE(rt.sleepRequested());
@@ -3237,8 +3252,93 @@ void test_transfer_screen_displays_ap_password_on_dual_viewports() {
     verify_transfer_ap_password_viewport<400, 300>();
 }
 
+void test_ux_bookmarks_clock_rss_portrait_and_single_image() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    (void)vfs.mkdir("/books");
+    char body[1600]{};
+    size_t bodyLen = 0;
+    for (int i = 0; i < 60 && bodyLen + 32 < sizeof(body); ++i) {
+        bodyLen += static_cast<size_t>(std::snprintf(body + bodyLen, sizeof(body) - bodyLen,
+                                                     "Line %d hello reader text.\n", i));
+    }
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/bm.txt", reinterpret_cast<const uint8_t*>(body), bodyLen));
+
+    // 1. Reader full 10-bookmark SubView scrolling & jump (>8 old OptionPicker limit)
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<296, 128> fb, ref;
+    auto canvas = fb.makeCanvas();
+    auto full = ref.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel, fullPanel;
+    uint32_t now = 1000;
+    auto act = [&](core::Action a) { rt.dispatchEvent(core::Event::makeAction(a, ++now)); rt.processCommands(); rt.render(canvas, font, panel); };
+
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook("/books/bm.txt"));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    auto* ws = rt.arena().reader();
+    TEST_ASSERT_NOT_NULL(ws);
+    uint32_t tenthOff = 0;
+    for (uint8_t i = 0; i < 10; ++i) {
+        const uint32_t off = static_cast<uint32_t>(i * 60 + 20);
+        ws->state.toggleBookmark(off);
+        if (i == 9) tenthOff = off;
+    }
+    TEST_ASSERT_EQUAL_UINT8(10, ws->state.bookmarkCount());
+    // Open Reader menu -> Jump -> Bookmarks SubView
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);
+    // Navigate to 10th bookmark (index 9) and verify partial == full redraw
+    for (int i = 0; i < 9; ++i) act(core::Action::kNext);
+    rt.compositor().invalidateFull(false);
+    rt.render(full, font, fullPanel);
+    TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+    act(core::Action::kConfirm);
+    auto* rdr = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    TEST_ASSERT_EQUAL_UINT32(tenthOff, rdr->currentOffset());
+
+    // 2. ClockScreen kPrev toggles minimal layout; kNext shows sync Toast
+    rt.commands().push(core::Command::pushApp(core::AppId::kClock));
+    rt.processCommands();
+    const bool beforeMin = rt.config().clockMinimalEnabled;
+    act(core::Action::kPrev);
+    TEST_ASSERT_TRUE(rt.config().clockMinimalEnabled != beforeMin);
+    act(core::Action::kNext);
+    // Toast is active (no Wi-Fi configured -> kWeatherErrNoWifi)
+    const auto withToast = fb;
+    now += 4000;
+    rt.tick(now);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(std::memcmp(withToast.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
+
+    // 3. RssScreen respects readingOrientation in article reading only
+    seedRss(vfs);
+    rt.config().readingOrientation = static_cast<uint8_t>(services::Orientation::kPortrait);
+    rt.commands().push(core::Command::pushApp(core::AppId::kRss));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_FALSE(rt.topScreen()->wantsPortrait());
+    act(core::Action::kConfirm);  // open feed
+    TEST_ASSERT_FALSE(rt.topScreen()->wantsPortrait());
+    act(core::Action::kConfirm);  // open article 1
+    TEST_ASSERT_TRUE(rt.topScreen()->wantsPortrait());
+    act(core::Action::kBack);     // back to article list
+    TEST_ASSERT_FALSE(rt.topScreen()->wantsPortrait());
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_ux_bookmarks_clock_rss_portrait_and_single_image);
     RUN_TEST(test_rss_offline_reading_navigation_and_redraw);
     RUN_TEST(test_rss_download_shares_writer_with_deferred_last_app_and_sleep);
     RUN_TEST(test_rss_update_validation_preserves_previous_feed);

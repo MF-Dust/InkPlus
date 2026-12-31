@@ -104,7 +104,8 @@
         "turnFmt": "自动翻页：%u 秒/页",
         "prevChapter": "上一章",
         "nextChapter": "下一章",
-        "chapterScanBusy": "目录仍在扫描，请稍候"
+        "chapterScanBusy": "目录仍在扫描，请稍候",
+        "returnPrev": "返回上次位置"
       },
       "files": {
         "title": "文件",
@@ -137,13 +138,15 @@
         "recentImage": "最近图片",
         "noRecentImage": "暂无最近图片",
         "openFailed": "打开失败：文件不可读或格式不支持",
-        "openDirFailed": "无法进入目录，可能已移除"
+        "openDirFailed": "无法进入目录，可能已移除",
+        "singleImage": "没有其他图片"
       },
       "clock": {
         "title": "时钟",
         "indoor": "室内",
         "outdoor": "室外",
-        "toWeatherHint": "确认切换天气"
+        "toWeatherHint": "确认切换天气",
+        "syncing": "正在校时..."
       },
       "weather": {
         "title": "天气",
@@ -392,7 +395,9 @@
         "load": "正在下载 %u KB",
         "check": "检查文章",
         "failed": "RSS 更新失败",
-        "limit": "已到可回翻的第一页"
+        "limit": "已到可回翻的第一页",
+        "nextArticleFmt": "%u/%u %s",
+        "endOfFeed": "已到最后"
       }
     },
     "weekdays": [
@@ -576,7 +581,8 @@
       "savedPng": "已导出屏幕截图 PNG",
       "hint": "读取当前 1-bit 墨水屏帧缓冲画面，支持导出 PNG。",
       "empty": "点击「刷新画面」读取设备当前屏幕快照",
-      "refreshing": "正在读取屏幕画面..."
+      "refreshing": "正在读取屏幕画面...",
+      "autoRefresh": "自动刷新"
     },
     "actions": {
       "exitTransfer": "退出传书",
@@ -801,7 +807,9 @@
       "creatingDir": "正在创建...",
       "renamingBtn": "正在保存...",
       "readingDir": "正在读取目录...",
-      "downloadingNow": "正在下载..."
+      "downloadingNow": "正在下载...",
+      "autoUtf8": "自动转 UTF-8",
+      "parentDir": "上级目录"
     },
     "fonts": {
       "title": "外置字库 (/fonts/)",
@@ -884,7 +892,10 @@
       "wallSaveBtn": "上传为待机壁纸",
       "wallSavingBtn": "正在上传壁纸...",
       "memoSavingBtn": "正在保存...",
-      "wallClearFail": "移除壁纸失败，请检查设备连接"
+      "wallClearFail": "移除壁纸失败，请检查设备连接",
+      "wallFitLbl": "缩放模式",
+      "wallFitCover": "铺满裁剪",
+      "wallFitContain": "完整留白"
     },
     "settings": {
       "title": "设备设置",
@@ -1008,7 +1019,7 @@
       "rssKeyHint": "留空保留同一中继的密钥。仅限可信网络，密钥和订阅地址以明文传输。",
       "rssFeeds": "订阅源",
       "rssExample": "名称 | 订阅地址",
-      "rssHint": "每行填写名称和公开网址，用 | 分隔，最多 8 行。保存后在设备上打开文件 / RSS 阅读。",
+      "rssHint": "最多 8 个，支持批量文本粘贴",
       "rssInvalid": "请检查中继、密钥、订阅格式和长度。",
       "networkHint": "在这里添加 Wi-Fi。也可在设备的“系统与硬件”中选择已保存的网络。",
       "wifiSelected": {
@@ -1127,7 +1138,20 @@
         "other": "有 {count} 项设置无效，请修正后再保存"
       },
       "resettingBtn": "正在恢复默认设置...",
-      "wifiBusy": "正在更新 Wi-Fi..."
+      "wifiBusy": "正在更新 Wi-Fi...",
+      "rssAddBtn": "添加",
+      "rssUpdateBtn": "更新",
+      "rssBulkMode": "文本模式",
+      "rssListMode": "列表模式",
+      "rssNamePh": "名称（可选）",
+      "rssUrlPh": "https://... | 名称|网址",
+      "rssErrLine": {
+        "template": "第 {line} 行无效",
+        "params": [
+          "line:number"
+        ]
+      },
+      "rssErrDup": "订阅已存在"
     },
     "ota": {
       "title": "无线固件升级 (OTA)",

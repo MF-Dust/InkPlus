@@ -9,6 +9,7 @@ class RssScreen final : public runtime::IScreen {
 public:
     core::AppId appId() const override { return core::AppId::kRss; }
     core::SleepPolicy sleepPolicy() const override;
+    bool wantsPortrait() const override;
     const char* barTitle() const override;
     void onEnter(runtime::ScreenContext& ctx) override;
     bool persistBeforeModeChange(runtime::ScreenContext& ctx) override;
@@ -24,6 +25,7 @@ private:
     runtime::WorkArena* arena_ = nullptr;
     runtime::ArenaHandle<runtime::RssWorkspace> handle_{};
     services::i18n::Lang lang_{};
+    bool portrait_ = false;
 };
 
 }  // namespace apps

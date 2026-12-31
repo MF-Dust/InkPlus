@@ -142,10 +142,14 @@ export function Toast({
   toast,
   closeLabel,
   onClose,
+  onMouseEnter,
+  onMouseLeave,
 }: {
   toast: ToastMessage;
   closeLabel: string;
   onClose: () => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
 }) {
   const Icon = toast.tone === 'err' ? AlertTriangle : toast.tone === 'ok' ? Check : Info;
   return (
@@ -153,6 +157,8 @@ export function Toast({
       class={`toast toast--${toast.tone}`}
       role={toast.tone === 'err' ? 'alert' : 'status'}
       aria-live="polite"
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
     >
       <Icon size={ICON_SIZE.md} />
       <span>{toast.text}</span>

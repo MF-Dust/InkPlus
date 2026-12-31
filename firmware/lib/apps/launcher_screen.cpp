@@ -172,12 +172,12 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
                 char runBuf[32]{};
                 const uint32_t mins = lastRunSeconds_ / 60u;
                 if (mins >= 60u && lastRunPages_ > 0u) {
-                    std::snprintf(runBuf, sizeof(runBuf), "%luh%02lum · P:%lu",
+                    std::snprintf(runBuf, sizeof(runBuf), "%luh%02lum / P:%lu",
                                   static_cast<unsigned long>(mins / 60u),
                                   static_cast<unsigned long>(mins % 60u),
                                   static_cast<unsigned long>(lastRunPages_));
                 } else if (mins > 0u && lastRunPages_ > 0u) {
-                    std::snprintf(runBuf, sizeof(runBuf), "%lum · P:%lu",
+                    std::snprintf(runBuf, sizeof(runBuf), "%lum / P:%lu",
                                   static_cast<unsigned long>(mins),
                                   static_cast<unsigned long>(lastRunPages_));
                 } else if (mins > 0u) {

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { getSystemScreen, uploadOta } from '../api';
 import { apiErrorText } from '../utils/errors';
 import { wifiModeLabel } from '../components/DeviceAside';
@@ -32,6 +32,7 @@ export function DevicePanel({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hasScreen, setHasScreen] = useState(false);
   const [screenBusy, setScreenBusy] = useState(false);
+  const [autoScreen, setAutoScreen] = useState(false);
 
   const [otaFile, setOtaFile] = useState<File | null>(null);
   const [otaPct, setOtaPct] = useState<number | null>(null);
@@ -62,6 +63,16 @@ export function DevicePanel({
       setScreenBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!autoScreen) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !screenBusy) {
+        void refreshScreen();
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [autoScreen, screenBusy]);
 
   function exportPng() {
     if (!canvasRef.current || !hasScreen) return;
@@ -139,6 +150,12 @@ export function DevicePanel({
           icon={<Monitor size={ICON_SIZE.md} />}
           actions={
             <>
+              <Button
+                variant={autoScreen ? 'primary' : 'secondary'}
+                onClick={() => setAutoScreen((v) => !v)}
+              >
+                {t.screen.autoRefresh}
+              </Button>
               <Button disabled={screenBusy} onClick={() => void refreshScreen()}>
                 <RefreshCw size={ICON_SIZE.sm} />
                 {screenBusy ? t.screen.refreshing : t.screen.refresh}

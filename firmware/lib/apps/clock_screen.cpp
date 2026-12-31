@@ -262,7 +262,17 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     } else if (ev.type == core::EventType::kAction) {
         if (ev.data.action == core::Action::kBack) {
             ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+        } else if (ev.data.action == core::Action::kPrev) {
+            ctx.config.clockMinimalEnabled = !ctx.config.clockMinimalEnabled;
+            ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+            ctx.compositor.invalidateFull(false);
         } else if (ev.data.action == core::Action::kNext) {
+            const auto lang = activeLang(config_);
+            if (!ctx.config.wifiSsid[0]) {
+                ctx.compositor.showToast(tr(lang, StrId::kWeatherErrNoWifi), ctx.state.nowMs);
+            } else {
+                ctx.compositor.showToast(tr(lang, StrId::kClockSyncing), ctx.state.nowMs, 1800u);
+            }
             auto cmd = core::Command::simple(core::CommandType::kSyncTime);
             cmd.arg16 = 1;
             ctx.commands.push(cmd);

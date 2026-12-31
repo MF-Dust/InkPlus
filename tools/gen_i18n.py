@@ -871,10 +871,14 @@ def generate_web_ts(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> str:
         lines.append("  };")
     lines.append("}")
     lines.append("")
-    lines.append("const _STR_PATHS: readonly (readonly [string, string])[] = [")
+    lines.append("const _STR_KEYS: Record<string, string> = {")
+    keys_by_group: dict[str, list[str]] = {}
     for group, key in str_keys:
-        lines.append(f"  [{ts_escape_str(group)}, {ts_escape_str(key)}],")
-    lines.append("] as const;")
+        keys_by_group.setdefault(group, []).append(key)
+    for group, keys in keys_by_group.items():
+        if keys:
+            lines.append(f"  {group}: {ts_escape_str(','.join(keys))},")
+    lines.append("};")
     lines.append("")
     lines.append("function _buildLocale(")
     lines.append("  condVals: readonly string[],")
@@ -887,9 +891,11 @@ def generate_web_ts(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> str:
     lines.append("  const day: Record<string, string> = {};")
     lines.append("  WEATHER_DAY_KEYS.forEach((k, i) => { day[k] = dayVals[i]; });")
     lines.append("  const out: Record<string, Record<string, unknown>> = { weather: { cond, day } };")
-    lines.append("  _STR_PATHS.forEach(([g, k], i) => {")
-    lines.append("    (out[g] ??= {})[k] = strVals[i];")
-    lines.append("  });")
+    lines.append("  let idx = 0;")
+    lines.append("  for (const [g, ks] of Object.entries(_STR_KEYS)) {")
+    lines.append("    const bag = (out[g] ??= {});")
+    lines.append('    for (const k of ks.split(",")) bag[k] = strVals[idx++];')
+    lines.append("  }")
     lines.append("  for (const [g, fns] of Object.entries(templates)) {")
     lines.append("    Object.assign((out[g] ??= {}), fns);")
     lines.append("  }")
