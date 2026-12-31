@@ -297,9 +297,8 @@ void TransferServer::handleRss(bool write) {
     auto& cfg = ws->rss;
     const bool loaded = cfg.load(*rt_.vfs());
     if (!write) {
-        beginJson(200);
         JsonWriter w;
-        w.begin(sink, &server_);
+        beginJson(200u, w);
         services::writeRssJson(cfg, w);
         endJson(w);
     } else {
