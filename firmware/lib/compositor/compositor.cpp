@@ -44,14 +44,13 @@ uint32_t hashDamageRegion(const gfx::Canvas& canvas, core::Rect damage) {
 void Compositor::setViewport(core::Rect viewport) {
     if (viewport_ != viewport) {
         viewport_ = viewport;
-        hasCommittedFrame_ = false;
+        lastMode_ = core::RefreshMode::kNone;
         invalidateFull(false);
     }
 }
 
 void Compositor::setScreen(ILayer* screen, bool fullRefresh) {
     screen_ = screen;
-    if (fullRefresh) hasCommittedFrame_ = false;
     invalidateFull(fullRefresh);
 }
 
@@ -62,9 +61,8 @@ void Compositor::setSystemBarEnabled(bool enabled) {
 }
 
 void Compositor::updateSystemBar(const SystemBarState& state) {
-    if (systemBar_.setState(state) && systemBar_.visible()) {
-        invalidate(systemBar_.bounds(viewport_));
-    }
+    const auto damage = systemBar_.setState(state, viewport_);
+    if (systemBar_.visible() && !damage.empty()) invalidate(damage);
 }
 
 void Compositor::setOverlay(IOverlay* overlay) {
@@ -144,12 +142,13 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
         }
         if (panel.consumeCompleteError()) {
             if (pendingAsync_) {
-                dirty_ = dirty_.unite(submittedDirty_);
-                forceFullClean_ = forceFullClean_ || submittedForceFull_;
                 scheduler_.setPartialWeight(submittedPartialWeight_);
-                hasCommittedFrame_ = false;
-                pendingAsync_ = false;
             }
+            // After an asynchronous timeout neither controller RAM is trustworthy.
+            // Repair the current viewport, even if it rotated while BUSY.
+            invalidateFull(true);
+            lastMode_ = core::RefreshMode::kNone;
+            pendingAsync_ = false;
             ++flushFailureCount_;
             lastFlushStatus_ = core::Status::Fail(core::ErrorCode::kTimeout);
             return core::RefreshMode::kNone;
@@ -165,11 +164,10 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
     const bool prevForceFull = forceFullClean_;
     const uint16_t prevPartialWeight = scheduler_.partialWeight();
 
-    core::Rect damage = dirty_;
-    const core::RefreshMode mode = scheduler_.plan(damage, viewport_, forceFullClean_);
+    core::Rect damage = prevForceFull ? viewport_ : RefreshScheduler::alignTo8(prevDirty, viewport_);
     dirty_ = {};
     forceFullClean_ = false;
-    if (mode == core::RefreshMode::kNone || damage.empty()) {
+    if (damage.empty()) {
         return core::RefreshMode::kNone;
     }
 
@@ -180,7 +178,7 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
         lastToastBounds_ = toast_.bounds(viewport_);
     }
 
-    const bool checkDiff = (mode != core::RefreshMode::kFullClean) && hasCommittedFrame_;
+    const bool checkDiff = !prevForceFull && lastMode_ != core::RefreshMode::kNone;
     const uint32_t beforeHash = checkDiff ? hashDamageRegion(canvas, damage) : 0u;
 
     // Test the aligned damage. Even one exposed strip needs the lower layers.
@@ -188,11 +186,14 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
     canvas.setClip(damage);
     // Bottom-up Z-Order composition: L0 Screen -> L1 SystemBar -> L2 Overlay -> L3 Toast.
     if (!covered) {
-        canvas.fillRect(damage, false);
-        if (screen_ && screen_->visible() && screen_->bounds(viewport_).intersects(damage)) {
-            screen_->render(canvas, font, viewport_, damage);
+        const auto bar = systemBar_.visible() ? systemBar_.bounds(viewport_).intersect(damage) : core::Rect{};
+        if (bar != damage) {
+            canvas.fillRect(damage, false);
+            if (screen_ && screen_->visible() && screen_->bounds(viewport_).intersects(damage)) {
+                screen_->render(canvas, font, viewport_, damage);
+            }
         }
-        if (systemBar_.visible() && systemBar_.bounds(viewport_).intersects(damage)) {
+        if (!bar.empty()) {
             systemBar_.render(canvas, font, viewport_, damage);
         }
     }
@@ -207,27 +208,26 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
 
     if (checkDiff && hashDamageRegion(canvas, damage) == beforeHash) {
         // Nothing in the damaged region changed visually; skip physical refresh and weight accumulation.
-        scheduler_.setPartialWeight(prevPartialWeight);
         lastFlushStatus_ = core::Status::Ok();
         return core::RefreshMode::kNone;
     }
 
+    // A periodic clean can send the whole framebuffer without redrawing unchanged layers.
+    const auto mode = scheduler_.planAligned(damage, viewport_, prevForceFull);
     if (!panel.flush(canvas.data(), canvas.physWidth(), canvas.physHeight(), portrait, mode, damage)) {
         // Preserve pending damage and scheduler state when panel submission/timeout fails (ADR-0015).
         dirty_ = dirty_.unite(prevDirty);
         forceFullClean_ = forceFullClean_ || prevForceFull;
         scheduler_.setPartialWeight(prevPartialWeight);
-        hasCommittedFrame_ = false;
+        lastMode_ = core::RefreshMode::kNone;
         pendingAsync_ = false;
         ++flushFailureCount_;
         lastFlushStatus_ = core::Status::Fail(core::ErrorCode::kTimeout);
         return core::RefreshMode::kNone;
     }
-    hasCommittedFrame_ = true;
+    lastMode_ = mode;
     if (panel.isBusy()) {
         pendingAsync_ = true;
-        submittedDirty_ = prevDirty;
-        submittedForceFull_ = prevForceFull;
         submittedPartialWeight_ = prevPartialWeight;
     } else {
         pendingAsync_ = false;

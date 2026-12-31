@@ -45,14 +45,17 @@ public:
     }
 
     core::RefreshMode plan(core::Rect& dirtyInOut, core::Rect viewport, bool forceFullClean) {
+        dirtyInOut = forceFullClean ? viewport : alignTo8(dirtyInOut, viewport);
+        return planAligned(dirtyInOut, viewport, forceFullClean);
+    }
+
+    // Called only after compositing confirms a visible change or an explicit clean.
+    core::RefreshMode planAligned(core::Rect& dirtyInOut, core::Rect viewport, bool forceFullClean) {
+        if (dirtyInOut.empty()) return core::RefreshMode::kNone;
         if (forceFullClean) {
             dirtyInOut = viewport;
             partialQuarterPages_ = 0u;
             return core::RefreshMode::kFullClean;
-        }
-        dirtyInOut = alignTo8(dirtyInOut, viewport);
-        if (dirtyInOut.empty()) {
-            return core::RefreshMode::kNone;
         }
         if (periodicFullCleanEnabled_) {
             const uint32_t damageArea =

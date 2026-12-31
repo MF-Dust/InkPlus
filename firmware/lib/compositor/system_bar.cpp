@@ -5,12 +5,22 @@
 
 namespace compositor {
 
+static int16_t batteryFillWidth(uint16_t percent) {
+    if (percent >= 100u) return 12;
+    const auto width = static_cast<int16_t>((percent * 12u + 50u) / 100u);
+    return percent && !width ? 1 : width;
+}
+
+bool BatteryIndicator::operator==(const BatteryIndicator& other) const {
+    if (style != other.style || valid != other.valid) return false;
+    return value == other.value || (style == services::BatteryDisplay::kIcon &&
+                                    batteryFillWidth(value) == batteryFillWidth(other.value));
+}
+
 static void drawBatteryIcon(gfx::Canvas& canvas, int16_t x, int16_t y, uint8_t percent, bool black) {
-    if (percent > 100u) percent = 100u;
     canvas.drawRect(x, y, 16, 9, black);
     canvas.fillRect(static_cast<int16_t>(x + 16), static_cast<int16_t>(y + 3), 2, 3, black);
-    int16_t fillW = static_cast<int16_t>((static_cast<uint16_t>(percent) * 12u + 50u) / 100u);
-    if (percent > 0u && fillW == 0) fillW = 1;
+    const int16_t fillW = batteryFillWidth(percent);
     if (fillW > 0) {
         canvas.fillRect(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 2), fillW, 5, black);
     }
@@ -98,16 +108,22 @@ int16_t BatteryIndicator::draw(gfx::Canvas& canvas, const gfx::FontRenderer& fon
     return static_cast<int16_t>(x - 6);
 }
 
-bool SystemBar::setState(const SystemBarState& next) {
+core::Rect SystemBar::setState(const SystemBarState& next, core::Rect viewport) {
+    core::Rect damage = bounds(viewport);
     if (std::strcmp(state_.title, next.title) == 0 &&
         std::strcmp(state_.clockText, next.clockText) == 0 &&
-        state_.battery == next.battery &&
         state_.sdMounted == next.sdMounted &&
         state_.network == next.network) {
-        return false;
+        if (state_.battery == next.battery) return {};
+        if (state_.battery.valid && next.battery.valid &&
+            state_.battery.style == services::BatteryDisplay::kIcon &&
+            next.battery.style == services::BatteryDisplay::kIcon) {
+            const int16_t right = static_cast<int16_t>(damage.right() - marginXFor(viewport));
+            damage = {static_cast<int16_t>(right - 18), static_cast<int16_t>((damage.h - 2 - 8) / 2), 18, 9};
+        }
     }
     state_ = next;
-    return true;
+    return damage;
 }
 
 void SystemBar::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,

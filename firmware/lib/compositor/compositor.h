@@ -48,6 +48,8 @@ public:
                              core::IPanel& panel, bool portrait = false);
 
     core::Status lastFlushStatus() const { return lastFlushStatus_; }
+    // Check after the platform has successfully drained any outstanding transfer.
+    bool lastSubmissionWasClean() const { return lastMode_ == core::RefreshMode::kFullClean; }
     uint32_t partialRefreshCount() const { return partialRefreshCount_; }
     uint32_t fullRefreshCount() const { return fullRefreshCount_; }
     uint32_t flushFailureCount() const { return flushFailureCount_; }
@@ -64,9 +66,7 @@ private:
     core::Rect dirty_{};
     bool forceFullClean_ = false;
     bool pendingAsync_ = false;
-    bool hasCommittedFrame_ = false;
-    core::Rect submittedDirty_{};
-    bool submittedForceFull_ = false;
+    core::RefreshMode lastMode_ = core::RefreshMode::kNone;
     uint16_t submittedPartialWeight_ = 0u;
     RefreshScheduler scheduler_{};
     core::Status lastFlushStatus_{};

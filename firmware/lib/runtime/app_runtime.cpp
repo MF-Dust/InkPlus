@@ -10,6 +10,21 @@
 
 namespace runtime {
 
+namespace {
+
+// Ordinary menu navigation can share the same partial-refresh budget. Keep
+// clean transitions for boot, reading, QR codes and other high-contrast screens.
+bool needsCleanTransition(const IScreen* from, const IScreen* to) {
+    auto menu = [](const IScreen* screen) {
+        if (!screen) return false;
+        const auto id = screen->appId();
+        return id == core::AppId::kLauncher || id == core::AppId::kFiles || id == core::AppId::kSettings;
+    };
+    return !menu(from) || !menu(to);
+}
+
+}  // namespace
+
 bool AppRuntime::syncUtcSeconds(uint64_t utcSeconds) {
     if (!hooks_.onSyncUtcSeconds) return false;
     return hooks_.onSyncUtcSeconds(hooks_.userData, utcSeconds);
@@ -306,6 +321,7 @@ bool AppRuntime::pushScreen(IScreen* screen, bool allowReenter) {
     }
 
     if (!persistTop()) return false;
+    const bool clean = needsCleanTransition(topScreen(), screen);
     // Prevent duplicate singleton Screen pointers in the stack by unwinding to any existing instance.
     for (size_t i = 0; i < stackDepth_; ++i) {
         if (stack_[i] == screen) {
@@ -328,7 +344,7 @@ bool AppRuntime::pushScreen(IScreen* screen, bool allowReenter) {
                 notifyModuleActivate(screen->appId());
                 screen->onResume(ctx);
             }
-            syncScreenChrome(true);
+            syncScreenChrome(clean);
             return true;
         }
     }
@@ -356,7 +372,7 @@ bool AppRuntime::pushScreen(IScreen* screen, bool allowReenter) {
     notifyModuleActivate(screen->appId());
     ScreenContext ctx = makeContext();
     screen->onEnter(ctx);
-    syncScreenChrome(true);
+    syncScreenChrome(clean);
     return true;
 }
 
@@ -371,6 +387,7 @@ bool AppRuntime::popScreen() {
     ++activeScreenGen_;
     if (activeScreenGen_ == 0u) ++activeScreenGen_;
     IScreen* closing = stack_[--stackDepth_];
+    const bool clean = needsCleanTransition(closing, topScreen());
     ScreenContext ctx = makeContext();
     closing->onExit(ctx);
     notifyModuleDeactivate(closing->appId());
@@ -381,7 +398,7 @@ bool AppRuntime::popScreen() {
         notifyModuleActivate(next->appId());
         next->onResume(ctx);
     }
-    syncScreenChrome(true);
+    syncScreenChrome(clean);
     return true;
 }
 
@@ -399,6 +416,7 @@ bool AppRuntime::replaceScreen(IScreen* screen) {
     ++activeScreenGen_;
     if (activeScreenGen_ == 0u) ++activeScreenGen_;
     IScreen* closing = stack_[stackDepth_ - 1u];
+    const bool clean = needsCleanTransition(closing, screen);
     ScreenContext ctx = makeContext();
     closing->onExit(ctx);
     notifyModuleDeactivate(closing->appId());
@@ -408,12 +426,13 @@ bool AppRuntime::replaceScreen(IScreen* screen) {
     stack_[stackDepth_ - 1u] = screen;
     notifyModuleActivate(screen->appId());
     screen->onEnter(ctx);
-    syncScreenChrome(true);
+    syncScreenChrome(clean);
     return true;
 }
 
 void AppRuntime::goHome() {
     if (stackDepth_ <= 1u || !persistTop()) return;
+    const bool clean = needsCleanTransition(topScreen(), stack_[0]);
     tasks_.cancelAll();
     dismissActiveOverlay();
     ++activeScreenGen_;
@@ -431,7 +450,7 @@ void AppRuntime::goHome() {
         notifyModuleActivate(home->appId());
         home->onResume(ctx);
     }
-    syncScreenChrome(true);
+    syncScreenChrome(clean);
 }
 
 void AppRuntime::finishTransferExit() {
@@ -454,13 +473,8 @@ void AppRuntime::syncScreenChrome(bool fullClean, bool invalidateScreen) {
         lastAppRetry_ = false;
     }
     // ClockScreen schedules by elapsed minutes, independent of battery-only redraws.
-    compositor_.scheduler().setFullCleanInterval(id == core::AppId::kClock ? UINT16_MAX
-                                                                          : config_.fullCleanIntervalPages);
-    // Launcher and Settings mostly redraw small focus/list rows. Their screen
-    // transitions already request a clean refresh, so periodic clean refreshes
-    // would only add flicker during ordinary navigation.
-    const bool periodicClean = id != core::AppId::kLauncher && id != core::AppId::kSettings;
-    compositor_.scheduler().setPeriodicFullCleanEnabled(periodicClean);
+    compositor_.scheduler().setFullCleanInterval(config_.fullCleanIntervalPages);
+    compositor_.scheduler().setPeriodicFullCleanEnabled(id != core::AppId::kClock);
     compositor_.setSystemBarEnabled(top->wantsSystemBar());
     if (invalidateScreen) {
         compositor_.setScreen(top, fullClean);

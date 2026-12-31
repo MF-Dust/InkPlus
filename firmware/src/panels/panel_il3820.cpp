@@ -26,6 +26,10 @@ static const uint8_t kLutPartial[30] INKSLIP_PROGMEM = {
 };
 
 constexpr uint32_t kEpdSpiHz = 4000000u;
+constexpr uint32_t kPowerOffTimeoutMs = 1000u;
+static_assert(board::kDisplayWidth == board::kPanelPhysicalHeight &&
+              board::kDisplayHeight == board::kPanelPhysicalWidth &&
+              board::kPanelPhysicalWidth % 8u == 0u, "IL3820 needs a transposed, byte-wide panel");
 
 }  // namespace
 
@@ -146,18 +150,19 @@ void PanelIl3820::setRamWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y
     sendCmdData(0x4Fu, yRange, 2u);  // Set RAM Y address counter
 }
 
-void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t fbW, uint16_t fbH,
-                              uint16_t physX, uint16_t physY, uint16_t physW, uint16_t physH) {
+void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t physX, uint16_t physY,
+                              uint16_t physW, uint16_t physH) {
     if (physW == 0u || physH == 0u) return;
     setRamWindow(physX, physY, static_cast<uint16_t>(physX + physW - 1u),
                  static_cast<uint16_t>(physY + physH - 1u));
 
     sendCommand(0x24u);  // Write RAM
     const uint8_t xorMask = inverted_ ? 0xFFu : 0x00u;
-    const uint16_t rowBytes = static_cast<uint16_t>((fbW + 7u) / 8u);
-    const uint16_t physRowBytes = static_cast<uint16_t>((physW + 7u) / 8u);
+    constexpr size_t stride = (board::kDisplayWidth + 7u) / 8u;
 #if !defined(INKSLIP_A7_SIM)
-    uint8_t rowBuf[64];
+    // ESP8266 SPI reads whole words, including the last short transfer.
+    alignas(uint32_t) uint8_t burst[64]{};
+    uint8_t used = 0;
 #endif
 
     SPI.beginTransaction(SPISettings(kEpdSpiHz, MSBFIRST, SPI_MODE0));
@@ -168,42 +173,31 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t fbW, uint16_t fbH,
         const uint16_t py = static_cast<uint16_t>(physY + dy);
         // Canvas already rotates portrait into landscape RAM. The same
         // physical mapping gives 270 degrees landscape and 180 portrait.
-        const uint16_t sx = static_cast<uint16_t>(fbW - 1u - py);
-        const bool sxValid = sx < fbW;
-        const size_t srcCol = static_cast<size_t>(sx >> 3);
-        const uint8_t srcMask = static_cast<uint8_t>(0x80u >> (sx & 7u));
-#if !defined(INKSLIP_A7_SIM)
-        const bool useBurst = physRowBytes <= sizeof(rowBuf);
-#endif
-        for (uint16_t bx = 0; bx < physRowBytes; ++bx) {
-            const uint16_t px0 = static_cast<uint16_t>(physX + (bx << 3));
-            uint8_t outByte = 0xFFu;
-            if (sxValid) {
-                for (uint8_t bit = 0; bit < 8u; ++bit) {
-                    const uint16_t sy = static_cast<uint16_t>(px0 + bit);
-                    if (sy < fbH && (fb[static_cast<size_t>(sy) * rowBytes + srcCol] & srcMask) == 0u) {
-                        outByte &= static_cast<uint8_t>(~(0x80u >> bit));
-                    }
-                }
+        const uint16_t sx = static_cast<uint16_t>(board::kDisplayWidth - 1u - py);
+        const uint8_t shift = 7u - (sx & 7u);
+        size_t src = physX * stride + (sx >> 3);
+        for (uint16_t dx = 0; dx < physW; dx += 8) {
+            uint8_t outByte = 0;
+            for (uint8_t bit = 0; bit < 8u; ++bit) {
+                outByte = static_cast<uint8_t>((outByte << 1) | ((fb[src] >> shift) & 1u));
+                src += stride;
             }
             const uint8_t packed = static_cast<uint8_t>(outByte ^ xorMask);
 #if defined(INKSLIP_A7_SIM)
             // A7 sim/run.cjs captures only byte 0 (spi.memory[64]) per SPI transaction.
             SPI.transfer(packed);
 #else
-            if (useBurst) {
-                rowBuf[bx] = packed;
-            } else {
-                SPI.transfer(packed);
+            burst[used++] = packed;
+            if (used == sizeof(burst)) {
+                SPI.writeBytes(burst, used);
+                used = 0;
             }
 #endif
         }
-#if !defined(INKSLIP_A7_SIM)
-        if (useBurst) {
-            SPI.writeBytes(rowBuf, physRowBytes);
-        }
-#endif
     }
+#if !defined(INKSLIP_A7_SIM)
+    if (used) SPI.writeBytes(burst, used);
+#endif
 
     digitalWrite(board::kPinEpdCs, HIGH);
     SPI.endTransaction();
@@ -224,8 +218,9 @@ bool PanelIl3820::init() {
 
 bool PanelIl3820::flush(const uint8_t* framebuffer, uint16_t width, uint16_t height,
                         bool portrait, core::RefreshMode mode, core::Rect dirty) {
-    if (!framebuffer || mode == core::RefreshMode::kNone) return true;
-    if (pending_ && !pollComplete()) return false;
+    if (mode == core::RefreshMode::kNone) return true;
+    if (!framebuffer || width != board::kDisplayWidth || height != board::kDisplayHeight) return false;
+    if (pending_ && (!pollComplete() || completeError_)) return false;
     drivers::BusGuard guard(bus_, drivers::BusMode::kSpiEpd);
     if (!guard.acquired()) return false;
 
@@ -247,13 +242,11 @@ bool PanelIl3820::flush(const uint8_t* framebuffer, uint16_t width, uint16_t hei
         }
     }
 
-    writeRegion(framebuffer, width, height, px, py, pw, ph);
+    writeRegion(framebuffer, px, py, pw, ph);
     startUpdate(partial);
     // Release BusGuard immediately so GPIO0 (Middle Key) returns to INPUT_PULLUP
     // and loop() stays responsive during the 420-1720 ms e-ink BUSY waveform.
     pendingFb_ = framebuffer;
-    pendingW_ = width;
-    pendingH_ = height;
     pendingPx_ = px;
     pendingPy_ = py;
     pendingPw_ = pw;
@@ -265,44 +258,40 @@ bool PanelIl3820::flush(const uint8_t* framebuffer, uint16_t width, uint16_t hei
     return true;
 }
 
+void PanelIl3820::failPending(uint32_t now) {
+    busyMs_ = now - pendingBusyStartMs_;
+    ++timeouts_;
+    initialized_ = false;
+    boosterActive_ = false;
+    pending_ = false;
+    pendingFb_ = nullptr;
+    completeError_ = true;
+}
+
 bool PanelIl3820::pollComplete() {
     if (!pending_) return true;
     const uint32_t now = platform::millisNow();
     if (digitalRead(board::kPinEpdBusy) == HIGH) {
-        if ((now - pendingBusyStartMs_) >= 4000u) {
-            busyMs_ = now - pendingBusyStartMs_;
-            ++timeouts_;
-            initialized_ = false;
-            boosterActive_ = false;
-            pending_ = false;
-            pendingFb_ = nullptr;
-            completeError_ = true;
-            return true;
-        }
-        return false;
+        if (now - pendingBusyStartMs_ < (pendingFb_ ? 4000u : kPowerOffTimeoutMs)) return false;
+        failPending(now);
+        return true;
+    }
+    if (!pendingFb_) {
+        pending_ = false;
+        boosterActive_ = false;
+        return true;
     }
 
     // BUSY went LOW: acquire SPI briefly to mirror the region into the second IL3820 RAM bank.
     drivers::BusGuard guard(bus_, drivers::BusMode::kSpiEpd);
     if (!guard.acquired()) {
         // Middle key may be held right now; retry safely on the next loop tick.
-        if ((now - pendingBusyStartMs_) >= 6000u) {
-            busyMs_ = now - pendingBusyStartMs_;
-            ++timeouts_;
-            initialized_ = false;
-            boosterActive_ = false;
-            pending_ = false;
-            pendingFb_ = nullptr;
-            completeError_ = true;
-            return true;
-        }
-        return false;
+        if (now - pendingBusyStartMs_ < 6000u) return false;
+        failPending(now);
+        return true;
     }
     busyMs_ = now - pendingBusyStartMs_;
-    if (pendingFb_) {
-        writeRegion(pendingFb_, pendingW_, pendingH_,
-                    pendingPx_, pendingPy_, pendingPw_, pendingPh_);
-    }
+    writeRegion(pendingFb_, pendingPx_, pendingPy_, pendingPw_, pendingPh_);
     const uint32_t finished = platform::millisNow();
     lastFlushMs_ = finished - pendingStartMs_;
     lastCompleteMs_ = finished;
@@ -311,15 +300,20 @@ bool PanelIl3820::pollComplete() {
     return true;
 }
 
-void PanelIl3820::tickIdle(uint32_t nowMs) {
+void PanelIl3820::tickIdle(uint32_t nowMs, bool lowPower) {
     if (pending_ || !initialized_ || !boosterActive_) return;
-    if ((nowMs - lastCompleteMs_) < kIdlePowerOffMs) return;
+    // The loop timestamp can predate this iteration's completed mirror.
+    if (!lowPower && static_cast<int32_t>(nowMs - (lastCompleteMs_ + kIdlePowerOffMs)) < 0) return;
+    startPowerOff();
+}
+
+void PanelIl3820::startPowerOff() {
     drivers::BusGuard guard(bus_, drivers::BusMode::kSpiEpd);
     if (!guard.acquired()) return;
     sendCmdU8(0x22u, 0x83u);
     sendCommand(0x20u);
-    (void)waitBusy(1000u);
-    boosterActive_ = false;
+    pendingBusyStartMs_ = platform::millisNow();
+    pending_ = true;  // Release shared pins before waiting for BUSY.
 }
 
 bool PanelIl3820::consumeCompleteError() {
@@ -333,14 +327,8 @@ bool PanelIl3820::waitIdle(uint32_t timeoutMs) {
     while (pending_) {
         if (pollComplete()) break;
         if ((platform::millisNow() - start) >= timeoutMs) {
-            busyMs_ = platform::millisNow() - pendingBusyStartMs_;
-            ++timeouts_;
-            initialized_ = false;
-            boosterActive_ = false;
-            pending_ = false;
-            pendingFb_ = nullptr;
-            completeError_ = true;
-            return false;
+            failPending(platform::millisNow());
+            break;
         }
         platform::delayMs(2u);
         platform::yieldCpu();
@@ -349,13 +337,9 @@ bool PanelIl3820::waitIdle(uint32_t timeoutMs) {
 }
 
 void PanelIl3820::powerOff() {
-    (void)waitIdle(4500u);
-    drivers::BusGuard guard(bus_, drivers::BusMode::kSpiEpd);
-    if (!guard.acquired() || !initialized_) return;
-    sendCmdU8(0x22u, 0x83u);
-    sendCommand(0x20u);
-    waitBusy(1000u);
-    boosterActive_ = false;
+    if (!waitIdle() || !initialized_ || !boosterActive_) return;
+    startPowerOff();
+    (void)waitIdle(kPowerOffTimeoutMs);
 }
 
 core::Status PanelIl3820::hibernate() {
@@ -386,7 +370,7 @@ bool PanelIl3820::flush(const uint8_t*, uint16_t, uint16_t, bool, core::RefreshM
 }
 bool PanelIl3820::pollComplete() { return true; }
 bool PanelIl3820::consumeCompleteError() { return false; }
-void PanelIl3820::tickIdle(uint32_t) {}
+void PanelIl3820::tickIdle(uint32_t, bool) {}
 bool PanelIl3820::waitIdle(uint32_t) { return true; }
 void PanelIl3820::powerOff() {}
 core::Status PanelIl3820::hibernate() { return core::Status::Ok(); }

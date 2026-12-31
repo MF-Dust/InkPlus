@@ -1016,7 +1016,7 @@ core::Status prepareStandby(core::SleepReason reason, bool clearScreen) {
     const bool freezeClean =
         !clearScreen && reason != core::SleepReason::kLowBattery &&
         gRuntime.config().standbyMode == static_cast<uint8_t>(services::StandbyMode::kFreezePage) &&
-        gRuntime.compositor().scheduler().partialCount() == 0u;
+        gRuntime.compositor().lastSubmissionWasClean();
     if (freezeClean) {
         return gPanel.hibernate();
     }
@@ -1180,7 +1180,7 @@ void setup() {
         st.sdMounted = gSd.anyMounted();
         st.timeValid = gClock.valid();
         st.rtcBacked = gClock.onRtc();
-        if (st.timeValid) st.utcSeconds = gClock.now().seconds();
+        if (st.timeValid) st.utcSeconds = gClock.utcSeconds();
         float bootBattery = 0.0f;
         if (gSensors.readBatteryVolts(bootBattery) &&
             applyBatterySample(st, gRuntime.config(), bootBattery)) {
@@ -1233,7 +1233,7 @@ void loop() {
     gClock.advance(nowMs);
     st.timeValid = gClock.valid();
     st.rtcBacked = gClock.onRtc();
-    if (st.timeValid) st.utcSeconds = gClock.now().seconds();
+    if (st.timeValid) st.utcSeconds = gClock.utcSeconds();
 
     if (gTransferStopPending) {
         gTransferStopPending = false;
@@ -1314,7 +1314,7 @@ void loop() {
         if (retryPending) failedAt = millis();
     }
     if (!keyDown && !gPanel.isBusy()) {
-        gPanel.tickIdle(nowMs);
+        gPanel.tickIdle(nowMs, plan.cpuLowPower);
     }
     const bool busyDone = wasBusy && !gPanel.isBusy();
     const bool changed = refresh != core::RefreshMode::kNone || act != core::Action::kNone || busyDone;

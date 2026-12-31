@@ -53,6 +53,7 @@ public:
     void sync(const DateTime& date, bool rtcVerified, uint32_t nowMs);
     bool valid() const { return valid_; }
     bool onRtc() const { return onRtc_; }
+    uint64_t utcSeconds() const { return valid_ ? seconds_ : 0u; }
     DateTime now() const { return valid_ ? DateTime::fromSeconds(seconds_) : DateTime{}; }
 
 private:

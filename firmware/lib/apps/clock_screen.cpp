@@ -64,6 +64,29 @@ ClockLayout clockLayout(core::Rect viewport, bool minimal) {
             static_cast<int16_t>(minimal || side < 72 ? 0 : side), large};
 }
 
+DisplayNumeralSize clockSize(const ClockLayout& layout, const char* time) {
+    if (layout.side) return layout.large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge;
+    const auto size = layout.large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge150;
+    if (gfx::measureDisplayNumerals(time, size) <= layout.face.w) return size;
+    return gfx::measureDisplayNumerals(time, DisplayNumeralSize::kLarge) <= layout.face.w
+               ? DisplayNumeralSize::kLarge : DisplayNumeralSize::kMedium;
+}
+
+core::Rect minuteBounds(const ClockLayout& layout, bool oneDigit) {
+    // Display numerals have equal digit advances. Use the renderer's scaling and
+    // centering (including 1.5x rounding) for the rightmost one or two cells.
+    const auto& face = layout.face;
+    const auto size = clockSize(layout, "00:00");
+    const int16_t height = gfx::displayNumeralsHeight(size);
+    const int16_t width = gfx::measureDisplayNumerals(layout.side ? "00" : "00:00", size);
+    const int16_t changed = gfx::measureDisplayNumerals(oneDigit ? "0" : "00", size);
+    const int16_t x = static_cast<int16_t>(face.x + (face.w - width) / 2 + width - changed);
+    const int16_t gap = layout.large ? 12 : 2;
+    const int16_t y = static_cast<int16_t>(face.y + (layout.side
+        ? (face.h - 2 * height - gap) / 2 + height + gap : (face.h - height) / 2));
+    return {x, y, changed, height};
+}
+
 void drawTime(gfx::Canvas& canvas, core::Rect face, const char* digits, int16_t y, DisplayNumeralSize size) {
     const int16_t width = static_cast<int16_t>(gfx::measureDisplayNumerals(digits, size));
     gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(face.x + (face.w - width) / 2), y, digits, size);
@@ -154,6 +177,8 @@ void ClockScreen::refreshCalendar() {
     const int16_t offset = services::displayOffset(*config_, utc);
     const auto dt = telemetry::shifted(utc, offset);
     lastDay_ = dt.day;
+    lastHour_ = dt.hour;
+    lastMinuteTens_ = dt.minute / 10;
     char zone[16];
     formatUtcZone(zone, sizeof(zone), offset);
     char time[9];
@@ -220,12 +245,16 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                                (minute - lastCleanMinute_) >= ctx.config.clockFullCleanMinutes;
             // Longer jumps already require a clean refresh. Day 0 denotes an unset clock.
             const uint8_t previousDay = lastDay_;
+            const uint8_t previousHour = lastHour_;
+            const uint8_t previousTens = lastMinuteTens_;
             validTime_ = state.timeValid;
             lastMinute_ = minute;
             if (clean) lastCleanMinute_ = minute;
             refreshCalendar();
             if (clean || previousDay != lastDay_) {
                 ctx.compositor.invalidateFull(clean);
+            } else if (previousHour == lastHour_) {
+                ctx.compositor.invalidate(minuteBounds(layout, previousTens == lastMinuteTens_));
             } else {
                 const int16_t side = layout.side;
                 ctx.compositor.invalidate({static_cast<int16_t>(face.x + side), face.y,
@@ -311,11 +340,7 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     }
 
     if (paintFace && minimal) {
-        auto size = large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge150;
-        if (gfx::measureDisplayNumerals(time, size) > face.w) {
-            size = gfx::measureDisplayNumerals(time, DisplayNumeralSize::kLarge) <= face.w
-                       ? DisplayNumeralSize::kLarge : DisplayNumeralSize::kMedium;
-        }
+        const auto size = clockSize(layout, time);
         drawTime(canvas, face, time, face.y + (face.h - gfx::displayNumeralsHeight(size)) / 2, size);
     } else if (paintFace) {
         const int16_t side = layout.side;
@@ -328,7 +353,7 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const bool paintLeft = leftRect.intersects(damage);
         const bool paintRight = rightRect.intersects(damage);
         if (paintCenter) {
-            const auto size = large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge;
+            const auto size = clockSize(layout, time);
             const int16_t height = gfx::displayNumeralsHeight(size);
             const int16_t gap = large ? 12 : 2;
             const int16_t y = static_cast<int16_t>(face.y + (face.h - 2 * height - gap) / 2);

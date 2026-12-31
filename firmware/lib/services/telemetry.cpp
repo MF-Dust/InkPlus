@@ -4,7 +4,7 @@
 
 namespace telemetry {
 namespace {
-constexpr uint64_t kDay = 86400ULL;
+constexpr uint32_t kDay = 86400u;
 
 constexpr bool isLeapYear(uint16_t year) {
     return (year % 4u == 0u && year % 100u != 0u) || (year % 400u == 0u);
@@ -53,17 +53,20 @@ uint8_t DateTime::weekday() const {
 
 DateTime DateTime::fromSeconds(uint64_t s) {
     if (s < kMinUnixSec || s > kMaxUnixSec) return {};
-    const uint64_t days = s / kDay;
-    const uint32_t rem = static_cast<uint32_t>(s % kDay);
-    const uint64_t z = days + 719468ULL;
-    const uint64_t era = z / 146097ULL;
-    const uint32_t doe = static_cast<uint32_t>(z - era * 146097ULL);
+    // Clock and status labels run on 32-bit MCUs. Narrow only after range validation.
+    static_assert(kMaxUnixSec <= UINT32_MAX, "widen calendar arithmetic for a later RTC range");
+    const uint32_t seconds = static_cast<uint32_t>(s);
+    const uint32_t days = seconds / kDay;
+    const uint32_t rem = seconds % kDay;
+    const uint32_t z = days + 719468u;
+    const uint32_t era = z / 146097u;
+    const uint32_t doe = z - era * 146097u;
     const uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
     const uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
     const uint32_t mp = (5u * doy + 2u) / 153u;
     const uint8_t d = static_cast<uint8_t>(doy - (153u * mp + 2u) / 5u + 1u);
     const uint8_t m = static_cast<uint8_t>(mp < 10u ? mp + 3u : mp - 9u);
-    const uint16_t y = static_cast<uint16_t>(era * 400ULL + yoe + (m <= 2u ? 1u : 0u));
+    const uint16_t y = static_cast<uint16_t>(era * 400u + yoe + (m <= 2u ? 1u : 0u));
     return {y, m, d, static_cast<uint8_t>(rem / 3600u),
             static_cast<uint8_t>((rem / 60u) % 60u), static_cast<uint8_t>(rem % 60u)};
 }

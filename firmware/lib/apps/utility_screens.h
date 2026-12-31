@@ -34,6 +34,8 @@ private:
     bool validTime_ = false;
     bool lastStale_ = false;
     uint8_t lastDay_ = 0;
+    uint8_t lastHour_ = 0;
+    uint8_t lastMinuteTens_ = 0;
     char headerTitle_[24]{};
     char lunar_[16]{};
 };

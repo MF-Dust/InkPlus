@@ -77,13 +77,15 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 `Canvas` 持有单一 1-bit 帧缓冲，所有绘制基于逻辑视口 `Rect` 且无导航/持久化副作用。图层按 **L0 Screen -> L1 SystemBar（Reader 隐藏）-> L2 Overlay -> L3 Toast** 顺序在脏区裁剪下合成；同一状态与时间下局刷须与全绘逐字节一致（[ADR-0006](adr/0006-single-frame-viewport-canvas.md)、[ADR-0008](adr/0008-zero-buffer-zorder-compositor.md)、[ADR-0022](adr/0022-eink-ui-design-system-and-interaction.md)）。
 
-嵌入式主循环每次在同一帧缓冲上新建 `Canvas`。`AppRuntime::render` 每次按栈顶 Screen 的方向同步合成器视口，尺寸不变时不会额外刷新。Overlay 的 `actionDamage()` 默认返回整个浮层范围。阅读菜单移动焦点时返回旧项与新项的并集。只有浮层声明自身完全不透明且覆盖对齐后的整个脏区时，合成器才跳过下层绘制。关闭浮层仍需修复其完整范围。
+嵌入式主循环每次在同一帧缓冲上新建 `Canvas`。`AppRuntime::render` 每次按栈顶 Screen 的方向同步合成器视口，尺寸不变时不会额外刷新。Overlay 的 `actionDamage()` 默认返回整个浮层范围。阅读菜单移动焦点时返回旧项与新项的并集。不透明浮层或 SystemBar 覆盖对齐后的整个脏区时，合成器可跳过被遮挡的下层。关闭浮层仍需修复其完整范围。纯图标电量按实际填充宽度判变，宽度变化仅重绘电池区域。文字或图标布局变化仍重绘整个顶栏。
 
-`ClockScreen` 的默认布局纵排时分，极简布局横排时分。两版共用 `SystemBar` 的电量与状态显示，时区只在显示层应用。分钟变化重绘数字区，跨本地日期或时间有效性改变时重绘整屏，定时全刷仍由 `clockFullCleanMinutes` 控制。默认布局根据 `kCapTempHumi` 绘制室内读数，按快照变化或过期更新底栏。极简布局隐藏两种读数。大数字复用 Flash 字形并按原点采样，裁剪不改变缩放位置（[ADR-0034](adr/0034-clock-layouts.md)）。
+`ClockScreen` 的默认布局纵排时分，极简布局横排时分。两版共用 `SystemBar` 的电量与状态显示，时区只在显示层应用。同一本地小时内，分钟个位变化只重绘一格，十位变化重绘两格。跨小时重绘时分，跨本地日期或时间有效性改变时重绘整屏。定时全刷独立由 `clockFullCleanMinutes` 控制。默认布局根据 `kCapTempHumi` 绘制室内读数，按快照变化或过期更新底栏。极简布局隐藏两种读数。大数字复用 Flash 字形并按原点采样，裁剪不改变缩放位置（[ADR-0034](adr/0034-clock-layouts.md)）。
 
 `WeatherScreen` 从 `AppState` 读取室外快照、同步状态和室内读数。顶栏使用城市标题和系统时间。实况、状态横条、预报和室内区共用一套视口计算。快照世代变化时重绘内容区，单独跨过 6 小时过期边界时更新横条，单独改变室内读数时只更新室内区。无 `kCapTempHumi` 时预报占满下部宽度。手动同步经 `kSyncWeather` 和运行时回调交给平台层（[ADR-0035](adr/0035-weather-layout.md)）。
 
-`RefreshScheduler` 决策 `kPartialRect` / `kPartialFull` / `kFullClean`。自研 `PanelIl3820` 封装旋转、8 px 对齐、边框波形（`0x3C`：浅色 `0x33` / 深色 `0x30`）与双 RAM 同步：发出激活命令后立即释放 SPI，`Compositor` 通过 `pollComplete()` 异步完成第二 RAM 同步或在超时/失败时恢复待刷脏区（[ADR-0003](adr/0003-in-house-mit-panel-drivers.md)）。
+首页、文件和设置之间切换时整屏重绘，共享 `fullCleanIntervalPages` 的清屏计数。`Compositor` 先比较脏区重绘前后的像素摘要，再由 `RefreshScheduler` 按对齐后的面积计数。达到视口 40% 计一页，较小区域计四分之一页。达到周期时把完整帧送往面板，无需重画未变化区域。开机、跨出上述菜单组、反色、手动清屏和故障恢复等强制全刷跳过摘要比较。提交失败保留原脏区和计数，异步超时后按当前视口全刷重建双 RAM。
+
+自研 `PanelIl3820` 封装旋转、8 px 窗口对齐、边框波形和双 RAM 同步。ESP8266 实机将连续行合并成最多 64 B 的 SPI 批次，A7 模拟器保留单字节发送。激活后立即释放 SPI，BUSY 结束再用相同窗口和极性镜写。局刷后保留 2.5 秒快速更新窗口，进入低功耗空闲可提前关升压。关升压释放共享引脚后通过 `pollComplete()` 限时等待 1 秒，无需镜写。保留画面休眠先等待在途操作成功，只有最近一次提交为全刷才可免去休眠前的清屏（[ADR-0003](adr/0003-in-house-mit-panel-drivers.md)）。
 
 ## 存储、阅读与字库
 

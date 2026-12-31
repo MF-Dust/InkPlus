@@ -1402,6 +1402,7 @@ void test_clock_regions_manual_sync_and_refresh() {
     services::configInitDefaults(cfg);
     using telemetry::DateTime;
     telemetry::Clock clock;
+    TEST_ASSERT_TRUE(clock.utcSeconds() == 0u);
     const DateTime entered{2024, 2, 29, 10, 20, 0};
     const uint32_t syncMs = UINT32_MAX - 500u;
     clock.sync(entered, true, syncMs);
@@ -1411,6 +1412,12 @@ void test_clock_regions_manual_sync_and_refresh() {
     TEST_ASSERT_EQUAL_UINT32(entered.seconds(), clock.now().seconds());
     clock.advance(syncMs + 1000u);
     TEST_ASSERT_EQUAL_UINT32(entered.seconds() + 1u, clock.now().seconds());
+    TEST_ASSERT_TRUE(clock.utcSeconds() == clock.now().seconds());
+    clock.sync(DateTime::fromSeconds(telemetry::kMaxUnixSec), true, 0u);
+    TEST_ASSERT_TRUE(clock.utcSeconds() == telemetry::kMaxUnixSec);
+    clock.advance(1000u);
+    TEST_ASSERT_FALSE(clock.valid());
+    TEST_ASSERT_TRUE(clock.utcSeconds() == 0u);
     auto checkTime = [&](DateTime utc, const char* expected) {
         char label[9]{};
         services::formatTime(cfg, utc.seconds(), label);
@@ -1618,6 +1625,9 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     const auto minuteDamage = rt.compositor().pendingDamage();
     TEST_ASSERT_TRUE(minuteDamage.y >= top && minuteDamage.bottom() <= bottom);
     if (!minimal) TEST_ASSERT_LESS_THAN_INT(W / 2, minuteDamage.w);
+    const auto digitSize = large ? Size::kLarge200 : (minimal ? Size::kLarge150 : Size::kLarge);
+    TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals("0", digitSize), minuteDamage.w);
+    TEST_ASSERT_EQUAL_INT(gfx::displayNumeralsHeight(digitSize), minuteDamage.h);
     TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
     checkTime("11", "59", "11:59");
     st.utcSeconds += 60u;
@@ -1683,6 +1693,28 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     TEST_ASSERT_EQUAL_STRING("Clock - UTC+08:00", rt.topScreen()->barTitle());
     checkTime("00", "00", "00:00");
     checkFooter(minimal ? "2026-02-17  Tue" : "Stale  -1.2°C  Snow");
+
+    // Every digit, including tens carry, coalesced updates, and a full hour rollover.
+    rt.config().clockFullCleanMinutes = 120;
+    for (int minute = 1; minute <= 60; ++minute) {
+        st.utcSeconds += 60;
+        rt.tick(++now);
+        const auto change = rt.compositor().pendingDamage();
+        if (minute < 60) {
+            // At :21 the pending rectangle still contains the :19 -> :20 carry.
+            const bool both = minute % 10 == 0 || minute == 21;
+            TEST_ASSERT_EQUAL_INT(minuteDamage.w * (both ? 2 : 1), change.w);
+            TEST_ASSERT_EQUAL_INT(minuteDamage.h, change.h);
+        }
+        if (minute == 19) panel.busy = true;
+        if (minute == 21) panel.busy = false;
+        if (panel.busy) {
+            TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kNone);
+        } else {
+            TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+        }
+    }
+    checkTime("01", "00", "01:00");
 }
 
 void test_clock_layouts_and_partial_redraw() {
@@ -2924,6 +2956,51 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     }
 }
 
+void test_menu_navigation_shares_clean_interval() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().fullCleanIntervalPages = 3;
+    static gfx::StaticFramebuffer<296, 128> fb, home;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    using Mode = core::RefreshMode;
+    rt.start(canvas.bounds(), 1000u);
+    auto draw = [&]() { return rt.render(canvas, font, panel); };
+    TEST_ASSERT_TRUE(draw() == Mode::kFullClean);
+    home = fb;
+    auto push = [&](core::AppId id) {
+        rt.commands().push(core::Command::pushApp(id));
+        rt.processCommands();
+    };
+    auto pop = [&]() {
+        rt.commands().push(core::Command::simple(core::CommandType::kPopScreen));
+        rt.processCommands();
+    };
+    push(core::AppId::kFiles);
+    TEST_ASSERT_TRUE(draw() == Mode::kPartialRect);
+    pop();
+    TEST_ASSERT_TRUE(draw() == Mode::kPartialRect);
+    TEST_ASSERT_EQUAL_MEMORY(home.bytes, fb.bytes, sizeof(fb.bytes));
+    push(core::AppId::kSettings);
+    pop();  // The menu was never displayed.
+    TEST_ASSERT_TRUE(draw() == Mode::kNone);
+    TEST_ASSERT_EQUAL_UINT16(2u, rt.compositor().scheduler().partialCount());
+    push(core::AppId::kSettings);
+    TEST_ASSERT_TRUE(draw() == Mode::kFullClean);
+    TEST_ASSERT_EQUAL_UINT16(0u, rt.compositor().scheduler().partialCount());
+    pop();
+    TEST_ASSERT_TRUE(draw() == Mode::kPartialRect);
+    push(core::AppId::kClock);
+    TEST_ASSERT_TRUE(draw() == Mode::kFullClean);
+    TEST_ASSERT_FALSE(rt.compositor().scheduler().periodicFullCleanEnabled());
+}
+
 void test_list_scroll_at_view_edges_stays_partial_refresh() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -3386,5 +3463,6 @@ int main() {
     RUN_TEST(test_files_bmp_bad_file_removed_sd_and_retry);
     RUN_TEST(test_files_simple_mode_and_multi_partition_navigation);
     RUN_TEST(test_list_scroll_at_view_edges_stays_partial_refresh);
+    RUN_TEST(test_menu_navigation_shares_clean_interval);
     return UNITY_END();
 }

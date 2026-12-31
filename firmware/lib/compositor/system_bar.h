@@ -13,9 +13,7 @@ struct BatteryIndicator {
     bool valid = false;
 
     static BatteryIndicator from(bool valid, uint8_t percent, float volts, uint8_t display);
-    bool operator==(const BatteryIndicator& other) const {
-        return value == other.value && style == other.style && valid == other.valid;
-    }
+    bool operator==(const BatteryIndicator& other) const;
     // Right-align within the available span, returning its new right edge (12 px font).
     int16_t draw(gfx::Canvas& canvas, const gfx::FontRenderer& font, int16_t left,
                  int16_t right, int16_t textY) const;
@@ -50,8 +48,8 @@ public:
     void setEnabled(bool enabled) { disabled_ = !enabled; }
     bool visible() const { return !disabled_; }
 
-    // Update bar state; returns true if visual state changed and needs redraw.
-    bool setState(const SystemBarState& state);
+    // Return the affected pixels. A label width change can reposition the entire bar.
+    core::Rect setState(const SystemBarState& state, core::Rect viewport);
     const SystemBarState& state() const { return state_; }
 
     core::Rect bounds(core::Rect viewport) const {

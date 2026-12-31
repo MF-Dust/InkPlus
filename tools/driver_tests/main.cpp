@@ -111,8 +111,10 @@ void testPanel() {
                 std::vector<uint8_t> expected(4736, 0xff);
                 expected[py * 16 + px / 8] ^= 0x80 >> (px % 8);
                 assert(SPI.ram == expected);
+                assert(SPI.bursts == 74);
                 SPI.ram.clear();
                 assert(panel.pollComplete() && SPI.ram == expected);
+                assert(SPI.bursts == 74);
                 assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kPartialRect,
                                    {int16_t(x), int16_t(y), 1, 1}));
                 expected = {expected[py * 16 + px / 8]};
@@ -124,14 +126,37 @@ void testPanel() {
     // Verify idle charge-pump power-off after 2500 ms (Option A), safely deferred while key held.
     assert(panel.boosterActive());
     SPI.updateCtrl = 0;
+    panel.tickIdle(now - 5u);  // loop() timestamp precedes the end of the RAM mirror.
+    assert(panel.boosterActive() && SPI.updateCtrl == 0);
     panel.tickIdle(now + 2499u);
     assert(panel.boosterActive() && SPI.updateCtrl == 0);
     held[0] = true;
     panel.tickIdle(now + 2600u);
     assert(panel.boosterActive() && SPI.updateCtrl == 0);
     held[0] = false;
-    panel.tickIdle(now + 2600u);
-    assert(!panel.boosterActive() && SPI.updateCtrl == 0x83);
+    now += 2600u;
+    busy = true;
+    const auto started = now;
+    panel.tickIdle(now);
+    assert(now == started && panel.isBusy() && SPI.updateCtrl == 0x83);
+    assert(bus.mode() == drivers::BusMode::kIdle && modes[0] == INPUT_PULLUP);
+    assert(!panel.pollComplete());
+    busy = false;
+    assert(panel.pollComplete() && !panel.isBusy() && !panel.boosterActive());
+    assert(!panel.consumeCompleteError());
+
+    // A clock update during low-power idle can release the booster immediately
+    // after its second RAM write. Never power down in the middle of a refresh.
+    assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0, 0, 8, 8}));
+    panel.tickIdle(now, true);
+    assert(SPI.updateCtrl == 0xC4 && panel.pollComplete());
+    held[5] = true;
+    panel.tickIdle(now, true);
+    assert(!panel.isBusy() && panel.boosterActive());
+    held[5] = false;
+    panel.tickIdle(now, true);
+    assert(panel.isBusy() && SPI.updateCtrl == 0x83);
+    assert(panel.waitIdle() && !panel.boosterActive());
 
     assert(SPI.border == 0x33);
     canvas.clear(true);
@@ -156,6 +181,70 @@ void testPanel() {
     assert(panel.hibernate().ok() && SPI.command == 0x10);
     assert(SPI.data.size() == 1 && SPI.data.front() == 1);
     assert(bus.mode() == drivers::BusMode::kIdle);
+}
+
+void testPanelWindowsAndRecovery() {
+    drivers::BusManager bus;
+    bus.init();
+    panels::PanelIl3820 panel(bus);
+    uint8_t fb[4736];
+    gfx::Canvas canvas(fb, 296, 128);
+    assert(!panel.flush(nullptr, 296, 128, false, core::RefreshMode::kFullClean, canvas.bounds()));
+    assert(!panel.flush(fb, 128, 296, true, core::RefreshMode::kFullClean, canvas.bounds()));
+    assert(!panel.isBusy() && bus.mode() == drivers::BusMode::kIdle);
+    for (unsigned i = 0; i < sizeof(fb); ++i) fb[i] = uint8_t(i * 137 + i / 17);
+    for (bool inverted : {false, true}) {
+        panel.setInverted(inverted);
+        assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kFullClean, canvas.bounds()));
+        assert(panel.pollComplete());
+        for (bool portrait : {false, true}) {
+            canvas.setPortrait(portrait);
+            // Deliberately non-aligned physical window, 5 bytes per row, 3 bursts plus tail.
+            const core::Rect dirty = portrait ? core::Rect{82, 149, 35, 43} : core::Rect{149, 11, 43, 35};
+            std::vector<uint8_t> expected;
+            for (int y = 104; y < 147; ++y) {
+                for (int x = 8; x < 48; x += 8) {
+                    uint8_t b = 0;
+                    for (int i = 0; i < 8; ++i) {
+                        const bool black = portrait ? canvas.getPixel(127 - x - i, 295 - y)
+                                                    : canvas.getPixel(295 - y, x + i);
+                        if (black == inverted) b |= 0x80u >> i;
+                    }
+                    expected.push_back(b);
+                }
+            }
+            assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kPartialRect, dirty));
+            assert(SPI.ram == expected && SPI.bursts == 4);
+            SPI.ram.clear();
+            assert(panel.pollComplete() && SPI.ram == expected && SPI.bursts == 4);
+        }
+    }
+
+    // Rollover, stuck power-off, BUSY timeout and a held key during the second RAM write.
+    now = UINT32_MAX - 1000;
+    for (unsigned fault = 0; fault < 3; ++fault) {
+        assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0, 0, 8, 8}));
+        if (fault == 0) {
+            assert(panel.pollComplete());
+            now += 2499;
+            panel.tickIdle(now);
+            assert(!panel.isBusy() && panel.boosterActive());
+            panel.tickIdle(++now);
+            assert(panel.isBusy() && SPI.updateCtrl == 0x83);
+        }
+        busy = fault != 2;
+        held[0] = !busy;
+        now += (fault == 0 ? 1000 : fault == 1 ? 4000 : 6000) - 1;
+        assert(!panel.pollComplete());
+        ++now;
+        assert(panel.pollComplete() && !panel.isBusy() && panel.consumeCompleteError());
+        assert(!panel.consumeCompleteError() && panel.timeouts() == fault + 1);
+        assert(bus.mode() == drivers::BusMode::kIdle && !panel.boosterActive());
+        busy = held[0] = false;
+        assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0, 0, 8, 8}));
+        assert(SPI.updateCtrl == 0xC7 && SPI.ram.size() == sizeof(fb));
+        assert(panel.pollComplete());
+    }
 }
 
 void testStorage() {
@@ -325,6 +414,7 @@ int main() {
     testKeys();
     testRtc();
     testPanel();
+    testPanelWindowsAndRecovery();
     testStorage();
     std::puts("PASS keys, RTC, panel, SD, Wi-Fi");
 }

@@ -114,6 +114,63 @@ void test_refresh_scheduler_keeps_partial_damage_and_periodic_clean() {
     TEST_ASSERT_EQUAL_UINT16(0u, scheduler.partialWeight());
 }
 
+template <uint16_t W, uint16_t H>
+static void verify_clean_threshold_and_battery_damage() {
+    static gfx::StaticFramebuffer<W, H> fb, snapshot;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    SpyPanel panel;
+    PatternScreen screen;
+    compositor::Compositor comp;
+    compositor::SystemBarState bar{};
+    using Mode = core::RefreshMode;
+    comp.setViewport(canvas.bounds());
+    comp.setScreen(&screen, true);
+    comp.scheduler().setFullCleanInterval(1);
+    auto sample = [&](uint8_t percent) {
+        bar.battery = compositor::BatteryIndicator::from(true, percent, 4.0f,
+            static_cast<uint8_t>(services::BatteryDisplay::kIcon));
+        comp.updateSystemBar(bar);
+    };
+    sample(50);
+    TEST_ASSERT_TRUE(comp.commit(canvas, font, panel) == Mode::kFullClean);
+    TEST_ASSERT_TRUE(comp.lastSubmissionWasClean());
+    sample(51);
+    TEST_ASSERT_FALSE(comp.hasDamage());
+    for (auto pct : {60, 70, 80}) {
+        sample(pct);
+        TEST_ASSERT_TRUE(comp.commit(canvas, font, panel) == Mode::kPartialRect);
+        TEST_ASSERT_TRUE(panel.lastDirty.w <= 32 && panel.lastDirty.h <= 16);
+        TEST_ASSERT_FALSE(comp.lastSubmissionWasClean());
+    }
+    TEST_ASSERT_EQUAL_UINT32(1u, screen.renderCount);
+    TEST_ASSERT_EQUAL_UINT16(3u, comp.scheduler().partialWeight());
+    // Even a whole-screen invalidation must not spend a clean on identical pixels.
+    comp.invalidateFull(false);
+    TEST_ASSERT_TRUE(comp.commit(canvas, font, panel) == Mode::kNone);
+    TEST_ASSERT_EQUAL_UINT16(3u, comp.scheduler().partialWeight());
+    TEST_ASSERT_EQUAL_UINT32(4u, panel.flushCount);
+    sample(90);
+    panel.failNextFlush = true;
+    TEST_ASSERT_TRUE(comp.commit(canvas, font, panel) == Mode::kNone);
+    TEST_ASSERT_EQUAL_UINT16(3u, comp.scheduler().partialWeight());
+    TEST_ASSERT_TRUE(comp.hasDamage());
+    TEST_ASSERT_TRUE(comp.commit(canvas, font, panel) == Mode::kFullClean);
+    TEST_ASSERT_TRUE(panel.lastDirty == canvas.bounds());
+    TEST_ASSERT_EQUAL_UINT16(0u, comp.scheduler().partialWeight());
+    TEST_ASSERT_EQUAL_UINT32(2u, screen.renderCount);
+    snapshot = fb;
+    comp.invalidateFull(true);
+    TEST_ASSERT_TRUE(comp.commit(canvas, font, panel) == Mode::kFullClean);
+    TEST_ASSERT_EQUAL_MEMORY(snapshot.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
+void test_clean_threshold_and_battery_damage() {
+    verify_clean_threshold_and_battery_damage<296, 128>();
+    verify_clean_threshold_and_battery_damage<400, 300>();
+}
+
 void test_compositor_4layer_damage_and_overlay_recovery() {
     static gfx::StaticFramebuffer<296, 128> fb;
     gfx::Canvas canvas = fb.makeCanvas();
@@ -592,6 +649,8 @@ void test_async_panel_busy_completion_and_timeout_recovery() {
     panel.remainingPolls = 0u;
     const core::RefreshMode m4 = comp.commit(canvas, font, panel);
     TEST_ASSERT_NOT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kNone), static_cast<uint8_t>(m4));
+    TEST_ASSERT_TRUE(m4 == core::RefreshMode::kFullClean && panel.lastDirty == canvas.bounds());
+    TEST_ASSERT_EQUAL_UINT16(0u, comp.scheduler().partialWeight());
     TEST_ASSERT_FALSE(comp.hasDamage());
     TEST_ASSERT_TRUE(comp.lastFlushStatus().ok());
 }
@@ -612,7 +671,7 @@ static void verify_system_bar_network_badge_stays_complete() {
 
     auto renderWith = [&](compositor::NetworkStatus net, gfx::Canvas& canvas) {
         state.network = net;
-        bar.setState(state);
+        bar.setState(state, viewport);
         bar.render(canvas, font, viewport, viewport);
     };
     renderWith(compositor::NetworkStatus::kOff, off);
@@ -977,6 +1036,7 @@ void test_ui_helpers_and_picker_active_checkmark() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_refresh_scheduler_keeps_partial_damage_and_periodic_clean);
+    RUN_TEST(test_clean_threshold_and_battery_damage);
     RUN_TEST(test_system_bar_network_badge_stays_complete);
     RUN_TEST(test_compositor_4layer_damage_and_overlay_recovery);
     RUN_TEST(test_list_scroll_damage_stays_partial_rect);
