@@ -21,6 +21,8 @@ public:
     virtual bool pollComplete() { return true; }
     // Returns true once if the last asynchronous refresh failed (e.g., BUSY timeout) and clears it.
     virtual bool consumeCompleteError() { return false; }
+    // Optional idle hook so drivers that keep boost/clock on after fast partial updates can power them down.
+    virtual void tickIdle(uint32_t /*nowMs*/) {}
     virtual void setInverted(bool inverted) = 0;
     virtual void powerOff() = 0;
     virtual Status hibernate() = 0;

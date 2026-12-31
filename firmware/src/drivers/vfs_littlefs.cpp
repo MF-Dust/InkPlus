@@ -49,14 +49,54 @@ core::VfsStat VfsLittleFs::stat(const char* relPath) const {
     return {sz, true, isDir, false};
 }
 
+void VfsLittleFs::finishReads() {
+    invalidateReadCache(nullptr);
+}
+
+void VfsLittleFs::invalidateReadCache(const char* relPath) const {
+    for (auto& slot : readCache_) {
+        if (!slot.file) continue;
+        if (!relPath || std::strcmp(slot.path, relPath) == 0) {
+            slot.file.close();
+            slot.path[0] = '\0';
+            slot.tick = 0u;
+        }
+    }
+}
+
 size_t VfsLittleFs::readAt(const char* relPath, uint32_t offset, uint8_t* dst, size_t len) const {
     if (!mounted_ || !relPath || !dst || len == 0u) return 0u;
-    if (std::strcmp(relPath, vfs::kSystemDefaultFont) == 0) {
-        // RFNT binary searches perform many tiny seeks. Reuse the read handle
-        // only for this immutable resource and only within a single loop.
-        if (!systemFont_) systemFont_ = LittleFS.open(relPath, "r");
-        if (!systemFont_ || !systemFont_.seek(offset, SeekSet)) return 0u;
-        return systemFont_.read(dst, len);
+    const size_t pathLen = std::strlen(relPath);
+    if (pathLen > 0u && pathLen < sizeof(ReadCacheSlot::path)) {
+        // 2-slot LRU read handle cache accelerates both fonts and active book reads
+        // within a single loop iteration (closed in finishReads() and on mutations).
+        int hit = -1;
+        int victim = 0;
+        for (int i = 0; i < 2; ++i) {
+            if (readCache_[i].file && std::strcmp(readCache_[i].path, relPath) == 0) {
+                hit = i;
+                break;
+            }
+            if (!readCache_[i].file ||
+                (readCache_[victim].file && readCache_[i].tick < readCache_[victim].tick)) {
+                victim = i;
+            }
+        }
+        ReadCacheSlot& slot = readCache_[hit >= 0 ? hit : victim];
+        if (hit < 0) {
+            if (slot.file) slot.file.close();
+            slot.file = LittleFS.open(relPath, "r");
+            if (!slot.file || slot.file.isDirectory()) {
+                if (slot.file) slot.file.close();
+                slot.path[0] = '\0';
+                slot.tick = 0u;
+                return 0u;
+            }
+            std::memcpy(slot.path, relPath, pathLen + 1u);
+        }
+        slot.tick = ++readTick_;
+        if (!slot.file.seek(offset, SeekSet)) return 0u;
+        return slot.file.read(dst, len);
     }
     File f = LittleFS.open(relPath, "r");
     if (!f || f.isDirectory()) return 0u;
@@ -71,6 +111,7 @@ size_t VfsLittleFs::readAt(const char* relPath, uint32_t offset, uint8_t* dst, s
 
 bool VfsLittleFs::writeAll(const char* relPath, const uint8_t* data, size_t len) {
     if (!mounted_ || !relPath) return false;
+    invalidateReadCache(relPath);
     File f = LittleFS.open(relPath, "w");
     if (!f) return false;
     const size_t wrote = len > 0u ? f.write(data, len) : 0u;
@@ -110,6 +151,7 @@ void VfsLittleFs::StreamWriter::abort() {
 
 core::IStreamWriter* VfsLittleFs::openWriteStream(const char* relPath) {
     if (!mounted_ || !relPath) return nullptr;
+    invalidateReadCache(relPath);
     return writer_.open(relPath) ? &writer_ : nullptr;
 }
 
@@ -119,6 +161,7 @@ bool VfsLittleFs::mkdir(const char* relPath) {
 
 bool VfsLittleFs::remove(const char* relPath) {
     if (!mounted_ || !relPath || !LittleFS.exists(relPath)) return false;
+    invalidateReadCache(nullptr);
     File f = LittleFS.open(relPath, "r");
     const bool isDir = f && f.isDirectory();
     if (f) f.close();
@@ -126,7 +169,9 @@ bool VfsLittleFs::remove(const char* relPath) {
 }
 
 bool VfsLittleFs::rename(const char* oldRelPath, const char* newRelPath) {
-    return mounted_ && oldRelPath && newRelPath && LittleFS.rename(oldRelPath, newRelPath);
+    if (!mounted_ || !oldRelPath || !newRelPath) return false;
+    invalidateReadCache(nullptr);
+    return LittleFS.rename(oldRelPath, newRelPath);
 }
 
 size_t VfsLittleFs::listDir(const char* relPath, core::VfsDirEntry* out, size_t maxEntries) const {

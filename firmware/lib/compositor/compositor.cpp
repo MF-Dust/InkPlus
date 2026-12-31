@@ -2,15 +2,56 @@
 
 namespace compositor {
 
+namespace {
+
+// Zero-extra-buffer 32-bit FNV-1a hash over the physical framebuffer bytes intersecting damage.
+uint32_t hashDamageRegion(const gfx::Canvas& canvas, core::Rect damage) {
+    const uint8_t* buf = canvas.data();
+    if (!buf || damage.empty()) return 0u;
+    const uint16_t physW = canvas.physWidth();
+    const uint16_t physH = canvas.physHeight();
+    const uint16_t rowBytes = static_cast<uint16_t>((physW + 7u) / 8u);
+    int16_t py0, py1, px0, px1;
+    if (!canvas.isPortrait()) {
+        py0 = damage.y < 0 ? 0 : damage.y;
+        py1 = damage.bottom() > static_cast<int16_t>(physH) ? static_cast<int16_t>(physH) : damage.bottom();
+        px0 = damage.x < 0 ? 0 : damage.x;
+        px1 = damage.right() > static_cast<int16_t>(physW) ? static_cast<int16_t>(physW) : damage.right();
+    } else {
+        py0 = static_cast<int16_t>(physH - damage.right());
+        py1 = static_cast<int16_t>(physH - damage.x);
+        px0 = damage.y < 0 ? 0 : damage.y;
+        px1 = damage.bottom() > static_cast<int16_t>(physW) ? static_cast<int16_t>(physW) : damage.bottom();
+        if (py0 < 0) py0 = 0;
+        if (py1 > static_cast<int16_t>(physH)) py1 = static_cast<int16_t>(physH);
+    }
+    if (py1 <= py0 || px1 <= px0) return 0u;
+    const uint16_t b0 = static_cast<uint16_t>(px0 >> 3);
+    const uint16_t b1 = static_cast<uint16_t>((px1 - 1) >> 3);
+    uint32_t h = 2166136261u;
+    for (int16_t py = py0; py < py1; ++py) {
+        const uint8_t* row = buf + static_cast<size_t>(py) * rowBytes;
+        for (uint16_t b = b0; b <= b1; ++b) {
+            h ^= row[b];
+            h *= 16777619u;
+        }
+    }
+    return h;
+}
+
+}  // namespace
+
 void Compositor::setViewport(core::Rect viewport) {
     if (viewport_ != viewport) {
         viewport_ = viewport;
+        hasCommittedFrame_ = false;
         invalidateFull(false);
     }
 }
 
 void Compositor::setScreen(ILayer* screen, bool fullRefresh) {
     screen_ = screen;
+    if (fullRefresh) hasCommittedFrame_ = false;
     invalidateFull(fullRefresh);
 }
 
@@ -105,7 +146,8 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
             if (pendingAsync_) {
                 dirty_ = dirty_.unite(submittedDirty_);
                 forceFullClean_ = forceFullClean_ || submittedForceFull_;
-                scheduler_.setPartialCount(submittedPartialCount_);
+                scheduler_.setPartialWeight(submittedPartialWeight_);
+                hasCommittedFrame_ = false;
                 pendingAsync_ = false;
             }
             ++flushFailureCount_;
@@ -121,7 +163,7 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
 
     const core::Rect prevDirty = dirty_;
     const bool prevForceFull = forceFullClean_;
-    const uint16_t prevPartialCount = scheduler_.partialCount();
+    const uint16_t prevPartialWeight = scheduler_.partialWeight();
 
     core::Rect damage = dirty_;
     const core::RefreshMode mode = scheduler_.plan(damage, viewport_, forceFullClean_);
@@ -137,6 +179,9 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
     if (toast_.visible()) {
         lastToastBounds_ = toast_.bounds(viewport_);
     }
+
+    const bool checkDiff = (mode != core::RefreshMode::kFullClean) && hasCommittedFrame_;
+    const uint32_t beforeHash = checkDiff ? hashDamageRegion(canvas, damage) : 0u;
 
     // Test the aligned damage. Even one exposed strip needs the lower layers.
     const bool covered = showOverlay && overlay_->opaque() && lastOverlayBounds_.intersect(damage) == damage;
@@ -159,21 +204,31 @@ core::RefreshMode Compositor::commit(gfx::Canvas& canvas, const gfx::FontRendere
     }
 
     canvas.resetClip();
+
+    if (checkDiff && hashDamageRegion(canvas, damage) == beforeHash) {
+        // Nothing in the damaged region changed visually; skip physical refresh and weight accumulation.
+        scheduler_.setPartialWeight(prevPartialWeight);
+        lastFlushStatus_ = core::Status::Ok();
+        return core::RefreshMode::kNone;
+    }
+
     if (!panel.flush(canvas.data(), canvas.physWidth(), canvas.physHeight(), portrait, mode, damage)) {
         // Preserve pending damage and scheduler state when panel submission/timeout fails (ADR-0015).
         dirty_ = dirty_.unite(prevDirty);
         forceFullClean_ = forceFullClean_ || prevForceFull;
-        scheduler_.setPartialCount(prevPartialCount);
+        scheduler_.setPartialWeight(prevPartialWeight);
+        hasCommittedFrame_ = false;
         pendingAsync_ = false;
         ++flushFailureCount_;
         lastFlushStatus_ = core::Status::Fail(core::ErrorCode::kTimeout);
         return core::RefreshMode::kNone;
     }
+    hasCommittedFrame_ = true;
     if (panel.isBusy()) {
         pendingAsync_ = true;
         submittedDirty_ = prevDirty;
         submittedForceFull_ = prevForceFull;
-        submittedPartialCount_ = prevPartialCount;
+        submittedPartialWeight_ = prevPartialWeight;
     } else {
         pendingAsync_ = false;
     }

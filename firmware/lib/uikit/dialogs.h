@@ -13,6 +13,8 @@ public:
                   bool defaultConfirm = false, const uint8_t* titleIcon16Pgm = nullptr);
 
     core::Rect bounds(core::Rect viewport) const override;
+    core::Rect actionDamage(core::Rect viewport) const override;
+    bool opaque() const override { return true; }
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 core::Rect viewport, core::Rect damage) override;
     bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) override;
@@ -40,6 +42,8 @@ public:
                 bool preserveTitleExtension = false);
 
     core::Rect bounds(core::Rect viewport) const override;
+    core::Rect actionDamage(core::Rect viewport) const override;
+    bool opaque() const override { return true; }
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 core::Rect viewport, core::Rect damage) override;
     bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) override;
@@ -48,6 +52,7 @@ private:
     uint16_t requestId_ = 0;
     uint8_t count_ = 0;
     uint8_t selected_ = 0;
+    uint8_t prevSelected_ = 0;
     uint8_t scrollTop_ = 0;
     bool preserveTitleExt_ = false;
     const uint8_t* titleIcon_ = nullptr;
@@ -66,6 +71,8 @@ public:
                  const char* const* options, uint8_t count, uint8_t activeIndex = 0);
 
     core::Rect bounds(core::Rect viewport) const override;
+    core::Rect actionDamage(core::Rect viewport) const override;
+    bool opaque() const override { return true; }
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 core::Rect viewport, core::Rect damage) override;
     bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) override;
@@ -75,6 +82,7 @@ private:
     uint8_t count_ = 0;
     uint8_t active_ = 0;
     uint8_t selected_ = 0;
+    uint8_t prevSelected_ = 0;
     uint8_t scrollTop_ = 0;
     char title_[32]{};
     bool wide_ = false;
@@ -97,6 +105,8 @@ public:
                   StepperFormat format = StepperFormat::kInteger);
 
     core::Rect bounds(core::Rect viewport) const override;
+    core::Rect actionDamage(core::Rect viewport) const override;
+    bool opaque() const override { return true; }
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 core::Rect viewport, core::Rect damage) override;
     bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) override;
@@ -107,6 +117,7 @@ private:
     int16_t min_ = 0;
     int16_t max_ = 100;
     int16_t step_ = 1;
+    int16_t prevStep_ = 1;
     int16_t baseStep_ = 1;
     StepperFormat format_ = StepperFormat::kInteger;
     char title_[32]{};
@@ -120,6 +131,7 @@ public:
                const char* okLabel = "OK", const uint8_t* titleIcon16Pgm = nullptr);
 
     core::Rect bounds(core::Rect viewport) const override;
+    bool opaque() const override { return true; }
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 core::Rect viewport, core::Rect damage) override;
     bool onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) override;

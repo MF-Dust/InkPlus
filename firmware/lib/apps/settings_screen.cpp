@@ -1,6 +1,7 @@
 #include "utility_screens.h"
 #include "utility_screens_internal.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -230,9 +231,13 @@ void openWifiPicker(runtime::ScreenContext& ctx, uint16_t dialogId, int directio
 
 // Deterministic bounded scan of user/SD external font files (each local buffer <= 256 B).
 // Visits (index 1..maxOpts-1, fullPath) for each discovered .rfnt file plus activePath if custom.
-template <typename Visitor>
+using FontCandidateVisitor = void (*)(void* user, uint8_t idx, const char* fullPath);
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 void visitExternalFontCandidates(const vfs::MountTable& vfs, const core::ISdStorage* sdStorage,
-                                 const char* activePath, Visitor&& visit) {
+                                 const char* activePath, FontCandidateVisitor visit, void* user) {
     uint8_t idx = 1u;
     bool activeSeen = (!activePath || activePath[0] == '\0');
     core::VfsDirEntry entries[3]{};  // 3 * ~72 B = 216 B (< 256 B stack limit)
@@ -245,7 +250,7 @@ void visitExternalFontCandidates(const vfs::MountTable& vfs, const core::ISdStor
             if (entries[i].isDir || !vfs::hasExtensionIgnoreCase(entries[i].name, ".rfnt")) continue;
             if (!vfs::joinPath(dir, entries[i].name, fullPath, sizeof(fullPath))) continue;
             if (!activeSeen && std::strcmp(activePath, fullPath) == 0) activeSeen = true;
-            visit(idx, fullPath);
+            visit(user, idx, fullPath);
             ++idx;
         }
     };
@@ -260,8 +265,106 @@ void visitExternalFontCandidates(const vfs::MountTable& vfs, const core::ISdStor
         }
     }
     if (!activeSeen && idx < uikit::OptionPicker::kMaxOptions) {
-        visit(idx, activePath);
+        visit(user, idx, activePath);
     }
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void pushSaveConfig(runtime::ScreenContext& ctx, services::i18n::Lang lang) {
+    if (!ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig))) {
+        ctx.compositor.showToast(services::i18n::tr(lang, services::i18n::StrId::kErrorSaveFailed),
+                                 ctx.state.nowMs);
+    }
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void openPickerDlg(runtime::ScreenContext& ctx, services::i18n::Lang lang, uint16_t id,
+                   services::i18n::StrId title, const char* const* opts, uint8_t count,
+                   uint8_t active) {
+    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
+        id, services::i18n::tr(lang, title), opts, count, active < count ? active : 0u));
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void openStepperDlg(runtime::ScreenContext& ctx, services::i18n::Lang lang, uint16_t id,
+                    services::i18n::StrId title, int16_t value, int16_t lo, int16_t hi,
+                    int16_t step = 1, const char* unit = "",
+                    uikit::StepperFormat fmt = uikit::StepperFormat::kInteger) {
+    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::StepperDialog>(
+        id, services::i18n::tr(lang, title), value, lo, hi, step, unit, fmt));
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void commitU8Enum(runtime::ScreenContext& ctx, services::i18n::Lang lang, uint8_t& field,
+                  int16_t v, int16_t maxExclusive) {
+    if (v >= 0 && v < maxExclusive && static_cast<uint8_t>(v) != field) {
+        field = static_cast<uint8_t>(v);
+        pushSaveConfig(ctx, lang);
+    }
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void toggleBoolSetting(runtime::ScreenContext& ctx, services::i18n::Lang lang,
+                       const uikit::ListView& list, bool& field) {
+    field = !field;
+    pushSaveConfig(ctx, lang);
+    ctx.compositor.invalidate(list.rowRect(list.selected()));
+}
+
+struct BoolSettingDef {
+    SettingsScreen::SettingId id;
+    uint16_t cfgOffset;
+    services::i18n::StrId label;
+    const uint8_t* icon16;
+};
+
+constexpr BoolSettingDef kBoolSettings[] INKSLIP_PROGMEM = {
+    {SettingsScreen::SettingId::kSystemBar, offsetof(services::Config, readerStatusBarEnabled),
+     services::i18n::StrId::kSettingsSystemBar, gfx::icons::kList16},
+    {SettingsScreen::SettingId::kKinsoku, offsetof(services::Config, kinsokuEnabled),
+     services::i18n::StrId::kSettingsKinsoku, gfx::icons::kType16},
+    {SettingsScreen::SettingId::kInvertDisplay, offsetof(services::Config, invertDisplayEnabled),
+     services::i18n::StrId::kSettingsInvertDisplay, gfx::icons::kMoon16},
+    {SettingsScreen::SettingId::kLowPowerIdle, offsetof(services::Config, lowPowerIdleEnabled),
+     services::i18n::StrId::kSettingsLowPowerIdle, gfx::icons::kPower16},
+    {SettingsScreen::SettingId::kSdEnabled, offsetof(services::Config, sdEnabled),
+     services::i18n::StrId::kSettingsSdEnabled, gfx::icons::kHardDrive16},
+    {SettingsScreen::SettingId::kWifiAutoConnect, offsetof(services::Config, wifiAutoConnectEnabled),
+     services::i18n::StrId::kSettingsWifiAutoConnect, gfx::icons::kRefreshCw16},
+    {SettingsScreen::SettingId::kShowSystemFiles, offsetof(services::Config, showSystemFilesEnabled),
+     services::i18n::StrId::kSettingsShowSystemFiles, gfx::icons::kFolder16},
+    {SettingsScreen::SettingId::kBarClock, offsetof(services::Config, systemBarClockEnabled),
+     services::i18n::StrId::kSettingsBarClock, gfx::icons::kClock16},
+    {SettingsScreen::SettingId::kBarStorage, offsetof(services::Config, systemBarSdEnabled),
+     services::i18n::StrId::kSettingsBarStorage, gfx::icons::kHardDrive16},
+    {SettingsScreen::SettingId::kBarNetwork, offsetof(services::Config, systemBarNetworkEnabled),
+     services::i18n::StrId::kSettingsBarNetwork, gfx::icons::kWifi16},
+    {SettingsScreen::SettingId::kBarBattery, offsetof(services::Config, systemBarBatteryEnabled),
+     services::i18n::StrId::kSettingsBarBattery, gfx::icons::kBattery16},
+    {SettingsScreen::SettingId::kClockMinimal, offsetof(services::Config, clockMinimalEnabled),
+     services::i18n::StrId::kSettingsClockMinimal, gfx::icons::kClock16},
+    {SettingsScreen::SettingId::kAutoSync, offsetof(services::Config, autoTimeSyncEnabled),
+     services::i18n::StrId::kSettingsAutoSync, gfx::icons::kRefreshCw16},
+    {SettingsScreen::SettingId::kWeatherSync, offsetof(services::Config, weatherSyncEnabled),
+     services::i18n::StrId::kSettingsWeatherAuto, gfx::icons::kCloud16},
+};
+
+bool findBoolSetting(SettingsScreen::SettingId id, BoolSettingDef& out) {
+    for (size_t i = 0u; i < sizeof(kBoolSettings) / sizeof(kBoolSettings[0]); ++i) {
+        INKSLIP_PGM_MEMCPY(&out, &kBoolSettings[i], sizeof(out));
+        if (out.id == id) return true;
+    }
+    return false;
 }
 }  // namespace
 
@@ -414,15 +517,10 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
         return;
     }
 
-    auto save = [&]() {
-        if (!ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig))) {
-            ctx.compositor.showToast(tr(lang, StrId::kErrorSaveFailed), ctx.state.nowMs);
-        }
-    };
+    auto save = [&]() { pushSaveConfig(ctx, lang); };
     auto stepper = [&](uint16_t id, StrId label, int16_t value, int16_t lo, int16_t hi,
                        int16_t step = 1, const char* unit = "") {
-        ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::StepperDialog>(
-            id, tr(lang, label), value, lo, hi, step, unit));
+        openStepperDlg(ctx, lang, id, label, value, lo, hi, step, unit);
     };
     if (ev.type == core::EventType::kDialogResult) {
         const int16_t v = ev.data.dialog.value;
@@ -518,49 +616,27 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     ctx.compositor.invalidateFull(false);
                 }
                 break;
-            case kDlgLayout:
-                if (v >= 0 && v <= 3 && v != ctx.config.readingLayout) {
-                    ctx.config.readingLayout = static_cast<uint8_t>(v);
-                    save();
-                }
-                break;
-            case kDlgOrientation:
-                if (v >= 0 && v <= 1 && v != ctx.config.readingOrientation) {
-                    ctx.config.readingOrientation = static_cast<uint8_t>(v);
-                    save();
-                }
-                break;
-            case kDlgStartupScreen:
-                if (v >= 0 && v <= 2 && v != ctx.config.startupScreen) {
-                    ctx.config.startupScreen = static_cast<uint8_t>(v);
-                    save();
-                }
-                break;
-            case kDlgRegion:
-                if (v >= 0 && v <= 2 && v != ctx.config.timeRegion) {
-                    ctx.config.timeRegion = static_cast<uint8_t>(v);
-                    save();
-                }
-                break;
-            case kDlgRtcChip:
-                if (v >= 0 && v <= 1 && v != ctx.config.rtcChip) {
-                    ctx.config.rtcChip = static_cast<uint8_t>(v);
-                    save();
-                }
-                break;
+            case kDlgLayout: commitU8Enum(ctx, lang, ctx.config.readingLayout, v, 4); break;
+            case kDlgOrientation: commitU8Enum(ctx, lang, ctx.config.readingOrientation, v, 2); break;
+            case kDlgStartupScreen: commitU8Enum(ctx, lang, ctx.config.startupScreen, v, 3); break;
+            case kDlgRegion: commitU8Enum(ctx, lang, ctx.config.timeRegion, v, 3); break;
+            case kDlgRtcChip: commitU8Enum(ctx, lang, ctx.config.rtcChip, v, 2); break;
+            case kDlgStandby: commitU8Enum(ctx, lang, ctx.config.standbyMode, v, 4); break;
+            case kDlgQuickHold: commitU8Enum(ctx, lang, ctx.config.quickHoldAction, v, 3); break;
+            case kDlgRightKeyPin: commitU8Enum(ctx, lang, ctx.config.rightKeyPin, v, 3); break;
+            case kDlgSdMaxFreq: commitU8Enum(ctx, lang, ctx.config.sdMaxFrequency, v, 3); break;
+            case kDlgFileManagerMode: commitU8Enum(ctx, lang, ctx.config.fileManagerMode, v, 2); break;
+            case kDlgBatteryDisplay: commitU8Enum(ctx, lang, ctx.config.batteryDisplay, v, 4); break;
             case kDlgClockFormat:
-                if (v >= 0 && v <= 1) {
-                    const bool use12h = v == 1;
-                    if (use12h != ctx.config.clock12HourEnabled) {
-                        ctx.config.clock12HourEnabled = use12h;
-                        save();
-                    }
+                if (v >= 0 && v <= 1 && (v == 1) != ctx.config.clock12HourEnabled) {
+                    ctx.config.clock12HourEnabled = (v == 1);
+                    save();
                 }
                 break;
             case kDlgFontSize:
                 if (v >= 0 && static_cast<size_t>(v) < services::kReaderFontSizeCount) {
                     ctx.config.readingFontSizePx = services::kReaderFontSizes[v];
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                    save();
                 }
                 break;
             case kDlgExternalFont:
@@ -575,13 +651,20 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         save();
                     }
                 } else if (v > 0) {
+                    struct PickCtx {
+                        int16_t target;
+                        char* out;
+                        size_t cap;
+                    } pctx{v, targetPath, targetCap};
                     char picked[sizeof(ctx.config.readingFontPath)]{};
+                    pctx.out = picked;
                     visitExternalFontCandidates(ctx.vfs, ctx.sdStorage, targetPath,
-                                                [&](uint8_t idx, const char* path) {
-                                                    if (static_cast<int16_t>(idx) == v) {
-                                                        std::snprintf(picked, sizeof(picked), "%s", path);
-                                                    }
-                                                });
+                        [](void* u, uint8_t idx, const char* path) {
+                            auto* pc = static_cast<PickCtx*>(u);
+                            if (static_cast<int16_t>(idx) == pc->target) {
+                                std::snprintf(pc->out, pc->cap, "%s", path);
+                            }
+                        }, &pctx);
                     if (picked[0] != '\0' && std::strcmp(targetPath, picked) != 0) {
                         std::snprintf(targetPath, targetCap, "%s", picked);
                         save();
@@ -592,61 +675,23 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             case kDlgFullCleanEvery:
                 if (v >= 1 && v <= 100) {
                     ctx.config.fullCleanIntervalPages = static_cast<uint16_t>(v);
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
-                }
-                break;
-            case kDlgStandby:
-                if (v >= 0 && v <= 3) {
-                    ctx.config.standbyMode = static_cast<uint8_t>(v);
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                    save();
                 }
                 break;
             case kDlgAutoSleep:
                 ctx.config.autoSleepMinutes = static_cast<uint16_t>(v >= 0 ? v : 0);
-                ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                save();
                 break;
             case kDlgTimeZone:
                 if (v >= -720 && v <= 840) {
                     ctx.config.utcOffsetMinutes = v;
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
-                }
-                break;
-            case kDlgQuickHold:
-                if (v >= 0 && v <= 2) {
-                    ctx.config.quickHoldAction = static_cast<uint8_t>(v);
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
-                }
-                break;
-            case kDlgRightKeyPin:
-                if (v >= 0 && v <= 2) {
-                    ctx.config.rightKeyPin = static_cast<uint8_t>(v);
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
-                }
-                break;
-            case kDlgSdMaxFreq:
-                if (v >= 0 && v <= 2) {
-                    ctx.config.sdMaxFrequency = static_cast<uint8_t>(v);
                     save();
-                }
-                break;
-            case kDlgFileManagerMode:
-                if (v >= 0 && v <= 1) {
-                    ctx.config.fileManagerMode = static_cast<uint8_t>(v);
-                    save();
-                }
-                break;
-            case kDlgBatteryDisplay:
-                if (v >= 0 && v < 4 && v != ctx.config.batteryDisplay) {
-                    ctx.config.batteryDisplay = static_cast<uint8_t>(v);
-                    if (!ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig))) {
-                        ctx.compositor.showToast(tr(lang, StrId::kErrorSaveFailed), ctx.state.nowMs);
-                    }
                 }
                 break;
             case kDlgBatteryCal:
                 if (v >= -500 && v <= 500) {
                     ctx.config.batteryCalibrationMv = v;
-                    ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                    save();
                 }
                 break;
             case kDlgClockClean:
@@ -741,6 +786,16 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 ctx.compositor.invalidateFull(false);
                 break;
             }
+            {
+                const SettingId sid = settingAt(list_.selected());
+                BoolSettingDef boolDef{};
+                if (findBoolSetting(sid, boolDef)) {
+                    toggleBoolSetting(ctx, lang, list_,
+                                      *reinterpret_cast<bool*>(
+                                          reinterpret_cast<uint8_t*>(&ctx.config) + boolDef.cfgOffset));
+                    break;
+                }
+            }
             switch (settingAt(list_.selected())) {
                 case SettingId::kLanguage: {
                     const uint8_t count = static_cast<uint8_t>(services::i18n::Lang::kCount);
@@ -748,9 +803,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     for (uint8_t i = 0; i < count && i < 4u; ++i) {
                         langs[i] = services::i18n::localeNativeName(static_cast<services::i18n::Lang>(i));
                     }
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgLanguage, tr(lang, StrId::kSettingsLanguage), langs, count,
-                        ctx.config.locale < count ? ctx.config.locale : 0u));
+                    openPickerDlg(ctx, lang, kDlgLanguage, StrId::kSettingsLanguage, langs, count,
+                                  ctx.config.locale);
                     break;
                 }
                 case SettingId::kFontSize: {
@@ -759,8 +813,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     for (uint8_t i = 0; i < services::kReaderFontSizeCount; ++i) {
                         if (services::kReaderFontSizes[i] == ctx.config.readingFontSizePx) cur = i;
                     }
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgFontSize, tr(lang, StrId::kSettingsFontSize), sizes, 6u, cur));
+                    openPickerDlg(ctx, lang, kDlgFontSize, StrId::kSettingsFontSize, sizes, 6u, cur);
                     break;
                 }
                 case SettingId::kExternalFont:
@@ -772,33 +825,35 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     gfx::copyUtf8Truncated(optBuf[0], sizeof(optBuf[0]),
                                            tr(lang, StrId::kSettingsFontDefault));
                     opts[0] = optBuf[0];
-                    uint8_t count = 1u;
-                    uint8_t cur = 0u;
+                    struct ListCtx {
+                        char (*buf)[20];
+                        const char** opts;
+                        const char* activePath;
+                        uint8_t count;
+                        uint8_t cur;
+                    } lctx{optBuf, opts, activePath, 1u, 0u};
                     visitExternalFontCandidates(ctx.vfs, ctx.sdStorage, activePath,
-                                                [&](uint8_t idx, const char* path) {
-                                                    if (idx < uikit::OptionPicker::kMaxOptions) {
-                                                        gfx::copyUtf8Truncated(optBuf[idx], sizeof(optBuf[idx]),
-                                                                               vfs::baseName(path));
-                                                        opts[idx] = optBuf[idx];
-                                                        if (activePath[0] != '\0' &&
-                                                            std::strcmp(activePath, path) == 0) {
-                                                            cur = idx;
-                                                        }
-                                                        if (idx + 1u > count) count = static_cast<uint8_t>(idx + 1u);
-                                                    }
-                                                });
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        isReading ? kDlgExternalFont : kDlgUiFont,
-                        tr(lang, isReading ? StrId::kSettingsFont : StrId::kSettingsUiFont),
-                        opts, count, cur));
+                        [](void* u, uint8_t idx, const char* path) {
+                            auto* lc = static_cast<ListCtx*>(u);
+                            if (idx < uikit::OptionPicker::kMaxOptions) {
+                                gfx::copyUtf8Truncated(lc->buf[idx], 20u, vfs::baseName(path));
+                                lc->opts[idx] = lc->buf[idx];
+                                if (lc->activePath[0] != '\0' && std::strcmp(lc->activePath, path) == 0) {
+                                    lc->cur = idx;
+                                }
+                                if (idx + 1u > lc->count) lc->count = static_cast<uint8_t>(idx + 1u);
+                            }
+                        }, &lctx);
+                    openPickerDlg(ctx, lang, isReading ? kDlgExternalFont : kDlgUiFont,
+                                  isReading ? StrId::kSettingsFont : StrId::kSettingsUiFont,
+                                  opts, lctx.count, lctx.cur);
                     break;
                 }
                 case SettingId::kLayout: {
                     const char* labels[4];
                     for (uint8_t i = 0; i < 4u; ++i) labels[i] = settingsLayoutLabel(i, lang);
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgLayout, tr(lang, StrId::kSettingsLayout), labels, 4u,
-                        ctx.config.readingLayout < 4u ? ctx.config.readingLayout : 0u));
+                    openPickerDlg(ctx, lang, kDlgLayout, StrId::kSettingsLayout, labels, 4u,
+                                  ctx.config.readingLayout);
                     break;
                 }
                 case SettingId::kOrientation: {
@@ -806,42 +861,22 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         tr(lang, StrId::kSettingsOrientLand),
                         tr(lang, StrId::kSettingsOrientPort),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgOrientation, tr(lang, StrId::kSettingsOrientation), labels, 2u,
-                        ctx.config.readingOrientation < 2u ? ctx.config.readingOrientation : 0u));
+                    openPickerDlg(ctx, lang, kDlgOrientation, StrId::kSettingsOrientation, labels, 2u,
+                                  ctx.config.readingOrientation);
                     break;
                 }
-                case SettingId::kSystemBar:
-                    ctx.config.readerStatusBarEnabled = !ctx.config.readerStatusBarEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
-                case SettingId::kKinsoku:
-                    ctx.config.kinsokuEnabled = !ctx.config.kinsokuEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
                 case SettingId::kWordWrap:
-                    ctx.config.asciiWordWrapEnabled = !ctx.config.asciiWordWrapEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+                    toggleBoolSetting(ctx, lang, list_, ctx.config.asciiWordWrapEnabled);
                     break;
                 case SettingId::kFullCleanEvery:
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::StepperDialog>(
-                        kDlgFullCleanEvery, tr(lang, StrId::kSettingsFullClean),
-                        static_cast<int16_t>(ctx.config.fullCleanIntervalPages), 1, 100, 5, "p"));
-                    break;
-                case SettingId::kInvertDisplay:
-                    ctx.config.invertDisplayEnabled = !ctx.config.invertDisplayEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+                    openStepperDlg(ctx, lang, kDlgFullCleanEvery, StrId::kSettingsFullClean,
+                                   static_cast<int16_t>(ctx.config.fullCleanIntervalPages), 1, 100, 5, "p");
                     break;
                 case SettingId::kBatteryDisplay: {
                     const char* labels[4];
                     for (uint8_t i = 0; i < 4; ++i) labels[i] = batteryDisplayLabel(i, lang);
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgBatteryDisplay, tr(lang, StrId::kSettingsBatteryDisplay),
-                        labels, 4u, ctx.config.batteryDisplay));
+                    openPickerDlg(ctx, lang, kDlgBatteryDisplay, StrId::kSettingsBatteryDisplay,
+                                  labels, 4u, ctx.config.batteryDisplay);
                     break;
                 }
                 case SettingId::kSleepNow:
@@ -861,25 +896,18 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         tr(lang, StrId::kSettingsStandbyMemo),
                         tr(lang, StrId::kSettingsStandbyWallpaper),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgStandby, tr(lang, StrId::kSettingsStandbyMode), modes, 4u, ctx.config.standbyMode));
+                    openPickerDlg(ctx, lang, kDlgStandby, StrId::kSettingsStandbyMode, modes, 4u,
+                                  ctx.config.standbyMode);
                     break;
                 }
                 case SettingId::kAutoSleep:
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::StepperDialog>(
-                        kDlgAutoSleep, tr(lang, StrId::kSettingsAutoSleep),
-                        static_cast<int16_t>(ctx.config.autoSleepMinutes), 0, 120, 5, "min"));
-                    break;
-                case SettingId::kLowPowerIdle:
-                    ctx.config.lowPowerIdleEnabled = !ctx.config.lowPowerIdleEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+                    openStepperDlg(ctx, lang, kDlgAutoSleep, StrId::kSettingsAutoSleep,
+                                   static_cast<int16_t>(ctx.config.autoSleepMinutes), 0, 120, 5, "min");
                     break;
                 case SettingId::kTimeZone:
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::StepperDialog>(
-                        kDlgTimeZone, tr(lang, StrId::kSettingsTimeZone),
-                        ctx.config.utcOffsetMinutes, -720, 840, 30, "",
-                        uikit::StepperFormat::kUtcOffset));
+                    openStepperDlg(ctx, lang, kDlgTimeZone, StrId::kSettingsTimeZone,
+                                   ctx.config.utcOffsetMinutes, -720, 840, 30, "",
+                                   uikit::StepperFormat::kUtcOffset);
                     break;
                 case SettingId::kQuickHold: {
                     const char* actions[] = {
@@ -887,43 +915,30 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         tr(lang, StrId::kSettingsQuickTransfer),
                         tr(lang, StrId::kSettingsQuickClean),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgQuickHold, tr(lang, StrId::kSettingsQuickHold), actions, 3u,
-                        ctx.config.quickHoldAction < 3u ? ctx.config.quickHoldAction : 0u));
+                    openPickerDlg(ctx, lang, kDlgQuickHold, StrId::kSettingsQuickHold, actions, 3u,
+                                  ctx.config.quickHoldAction);
                     break;
                 }
                 case SettingId::kRightKeyPin: {
-                    const char* pins[] = {
-                        tr(lang, StrId::kCommonAuto),
-                        "GPIO3",
-                        "GPIO5",
-                    };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgRightKeyPin, tr(lang, StrId::kSettingsRightKeyPin), pins, 3u,
-                        ctx.config.rightKeyPin < 3u ? ctx.config.rightKeyPin : 0u));
+                    const char* pins[] = {tr(lang, StrId::kCommonAuto), "GPIO3", "GPIO5"};
+                    openPickerDlg(ctx, lang, kDlgRightKeyPin, StrId::kSettingsRightKeyPin, pins, 3u,
+                                  ctx.config.rightKeyPin);
                     break;
                 }
                 case SettingId::kRtcChip: {
                     const char* chips[2] = {"BL8025T", "RX8025T"};
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgRtcChip, tr(lang, StrId::kSettingsRtcChip), chips, 2u,
-                        ctx.config.rtcChip < 2u ? ctx.config.rtcChip : 0u));
+                    openPickerDlg(ctx, lang, kDlgRtcChip, StrId::kSettingsRtcChip, chips, 2u,
+                                  ctx.config.rtcChip);
                     break;
                 }
-                case SettingId::kSdEnabled:
-                    ctx.config.sdEnabled = !ctx.config.sdEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
                 case SettingId::kSdMaxFreq: {
                     const char* freqs[] = {
                         tr(lang, StrId::kSettingsSdFreq4MHz),
                         tr(lang, StrId::kSettingsSdFreq1MHz),
                         tr(lang, StrId::kSettingsSdFreq400kHz),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgSdMaxFreq, tr(lang, StrId::kSettingsSdMaxFreq), freqs, 3u,
-                        ctx.config.sdMaxFrequency < 3u ? ctx.config.sdMaxFrequency : 0u));
+                    openPickerDlg(ctx, lang, kDlgSdMaxFreq, StrId::kSettingsSdMaxFreq, freqs, 3u,
+                                  ctx.config.sdMaxFrequency);
                     break;
                 }
                 case SettingId::kWifiNetwork:
@@ -957,11 +972,6 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         (void)ctx.commands.push(core::Command::simple(core::CommandType::kConnectWifi));
                     }
                     ctx.compositor.invalidate(ctx.compositor.contentRect());
-                    break;
-                case SettingId::kWifiAutoConnect:
-                    ctx.config.wifiAutoConnectEnabled = !ctx.config.wifiAutoConnectEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
                     break;
                 case SettingId::kWifiForget: {
                     if (ctx.config.wifiSsid[0] == '\0') {
@@ -997,75 +1007,29 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         tr(lang, StrId::kSettingsFmDirectory),
                         tr(lang, StrId::kSettingsFmSimple),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgFileManagerMode, tr(lang, StrId::kSettingsFileManagerMode), modes, 2u,
-                        ctx.config.fileManagerMode < 2u
-                            ? ctx.config.fileManagerMode
-                            : static_cast<uint8_t>(services::FileManagerMode::kSimple)));
+                    openPickerDlg(ctx, lang, kDlgFileManagerMode, StrId::kSettingsFileManagerMode, modes, 2u,
+                                  ctx.config.fileManagerMode < 2u
+                                      ? ctx.config.fileManagerMode
+                                      : static_cast<uint8_t>(services::FileManagerMode::kSimple));
                     break;
                 }
-                case SettingId::kShowSystemFiles:
-                    ctx.config.showSystemFilesEnabled = !ctx.config.showSystemFilesEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
                 case SettingId::kBatteryCal:
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::StepperDialog>(
-                        kDlgBatteryCal, tr(lang, StrId::kSettingsBatteryCal),
-                        ctx.config.batteryCalibrationMv, -500, 500, 10, "mV",
-                        uikit::StepperFormat::kSigned));
-                    break;
-                case SettingId::kBarClock:
-                    ctx.config.systemBarClockEnabled = !ctx.config.systemBarClockEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
-                case SettingId::kBarStorage:
-                    ctx.config.systemBarSdEnabled = !ctx.config.systemBarSdEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
-                case SettingId::kBarNetwork:
-                    ctx.config.systemBarNetworkEnabled = !ctx.config.systemBarNetworkEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
-                case SettingId::kBarBattery:
-                    ctx.config.systemBarBatteryEnabled = !ctx.config.systemBarBatteryEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
+                    openStepperDlg(ctx, lang, kDlgBatteryCal, StrId::kSettingsBatteryCal,
+                                   ctx.config.batteryCalibrationMv, -500, 500, 10, "mV",
+                                   uikit::StepperFormat::kSigned);
                     break;
                 case SettingId::kClockFormat: {
                     const char* formats[2] = {"24h", "12h"};
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgClockFormat, tr(lang, StrId::kSettingsClockFormat), formats, 2u,
-                        ctx.config.clock12HourEnabled ? 1u : 0u));
+                    openPickerDlg(ctx, lang, kDlgClockFormat, StrId::kSettingsClockFormat, formats, 2u,
+                                  ctx.config.clock12HourEnabled ? 1u : 0u);
                     break;
                 }
-                case SettingId::kClockMinimal:
-                    ctx.config.clockMinimalEnabled = !ctx.config.clockMinimalEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
-                case SettingId::kAutoSync:
-                    ctx.config.autoTimeSyncEnabled = !ctx.config.autoTimeSyncEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
-                case SettingId::kWeatherSync:
-                    ctx.config.weatherSyncEnabled = !ctx.config.weatherSyncEnabled;
-                    save();
-                    ctx.compositor.invalidate(list_.rowRect(list_.selected()));
-                    break;
                 case SettingId::kWeatherInterval: {
                     const char* opts[4] = {"30m", "60m", "180m", "360m"};
-                    uint8_t cur = 1u;
-                    if (ctx.config.weatherSyncMinutes <= 30u) cur = 0u;
-                    else if (ctx.config.weatherSyncMinutes <= 60u) cur = 1u;
-                    else if (ctx.config.weatherSyncMinutes <= 180u) cur = 2u;
-                    else cur = 3u;
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgWeatherInterval, tr(lang, StrId::kWeatherTitle), opts, 4u, cur));
+                    uint8_t cur = ctx.config.weatherSyncMinutes <= 30u ? 0u
+                                  : (ctx.config.weatherSyncMinutes <= 60u ? 1u
+                                     : (ctx.config.weatherSyncMinutes <= 180u ? 2u : 3u));
+                    openPickerDlg(ctx, lang, kDlgWeatherInterval, StrId::kWeatherTitle, opts, 4u, cur);
                     break;
                 }
                 case SettingId::kWeatherStatus:
@@ -1093,9 +1057,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         tr(lang, StrId::kSettingsShanghai),
                         tr(lang, StrId::kSettingsBerlin),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgRegion, tr(lang, StrId::kSettingsRegion), regions, 3u,
-                        ctx.config.timeRegion < 3u ? ctx.config.timeRegion : 0u));
+                    openPickerDlg(ctx, lang, kDlgRegion, StrId::kSettingsRegion, regions, 3u,
+                                  ctx.config.timeRegion < 3u ? ctx.config.timeRegion : 0u);
                     break;
                 }
                 case SettingId::kStartupScreen: {
@@ -1104,9 +1067,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         tr(lang, StrId::kSettingsStartupReader),
                         tr(lang, StrId::kSettingsStartupLast),
                     };
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgStartupScreen, tr(lang, StrId::kSettingsStartupScreen), modes, 3u,
-                        ctx.config.startupScreen < 3u ? ctx.config.startupScreen : 0u));
+                    openPickerDlg(ctx, lang, kDlgStartupScreen, StrId::kSettingsStartupScreen, modes, 3u,
+                                  ctx.config.startupScreen < 3u ? ctx.config.startupScreen : 0u);
                     break;
                 }
                 case SettingId::kAutoTurn: {
@@ -1125,9 +1087,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         opts[i] = optBuf[i];
                         if (sec == curSec) cur = static_cast<uint8_t>(i);
                     }
-                    ctx.compositor.setOverlay(ctx.overlaySlot.emplace<uikit::OptionPicker>(
-                        kDlgAutoTurn, tr(lang, StrId::kSettingsAutoTurn), opts,
-                        static_cast<uint8_t>(services::AutoTurnController::kPresetCount), cur));
+                    openPickerDlg(ctx, lang, kDlgAutoTurn, StrId::kSettingsAutoTurn, opts,
+                                  static_cast<uint8_t>(services::AutoTurnController::kPresetCount), cur);
                     break;
                 }
                 case SettingId::kClearCache:
@@ -1151,6 +1112,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     break;
                 case SettingId::kSoftwareInfo:
                     enterInfoPage(2u, ctx);
+                    break;
+                default:
                     break;
             }
             break;
@@ -1244,7 +1207,14 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
 
     list_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
         valBuf[0] = '\0';
-        switch (settingAt(idx)) {
+        const SettingId sid = settingAt(idx);
+        BoolSettingDef boolDef{};
+        if (findBoolSetting(sid, boolDef)) {
+            const bool on = cfg_ && *reinterpret_cast<const bool*>(
+                                        reinterpret_cast<const uint8_t*>(cfg_) + boolDef.cfgOffset);
+            return uikit::ListItemView::toggle(tr(lang, boolDef.label), on, boolDef.icon16);
+        }
+        switch (sid) {
             case SettingId::kLanguage:
                 return uikit::ListItemView::selector(tr(lang, StrId::kSettingsLanguage),
                                                      services::i18n::localeNativeName(lang),
@@ -1281,14 +1251,6 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     (cfg_ && cfg_->readingOrientation == 1u) ? tr(lang, StrId::kSettingsOrientPort)
                                                              : tr(lang, StrId::kSettingsOrientLand),
                     gfx::icons::kRotateCcw16);
-            case SettingId::kSystemBar:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsSystemBar),
-                                                   cfg_ && cfg_->readerStatusBarEnabled,
-                                                   gfx::icons::kList16);
-            case SettingId::kKinsoku:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsKinsoku),
-                                                   cfg_ && cfg_->kinsokuEnabled,
-                                                   gfx::icons::kType16);
             case SettingId::kWordWrap: {
                 const bool keep = cfg_ && cfg_->asciiWordWrapEnabled;
                 return uikit::ListItemView::toggle(
@@ -1301,10 +1263,6 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                               static_cast<unsigned>(cfg_ ? cfg_->fullCleanIntervalPages : 10u));
                 return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsFullClean), valBuf,
                                                     gfx::icons::kRefreshCw16);
-            case SettingId::kInvertDisplay:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsInvertDisplay),
-                                                   cfg_ && cfg_->invertDisplayEnabled,
-                                                   gfx::icons::kMoon16);
             case SettingId::kManualClean:
                 return uikit::ListItemView::action(tr(lang, StrId::kSettingsManualClean),
                                                    tr(lang, StrId::kCommonRun),
@@ -1339,10 +1297,6 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsAutoSleep), valBuf,
                                                     gfx::icons::kClock16);
             }
-            case SettingId::kLowPowerIdle:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsLowPowerIdle),
-                                                   cfg_ && cfg_->lowPowerIdleEnabled,
-                                                   gfx::icons::kPower16);
             case SettingId::kTimeZone:
                 formatUtcZone(valBuf, sizeof(valBuf), cfg_ ? cfg_->utcOffsetMinutes : 0);
                 return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsTimeZone), valBuf,
@@ -1362,10 +1316,6 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     tr(lang, StrId::kSettingsRtcChip),
                     (cfg_ && cfg_->rtcChip == 1u) ? "RX8025T" : "BL8025T",
                     gfx::icons::kClock16);
-            case SettingId::kSdEnabled:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsSdEnabled),
-                                                   cfg_ && cfg_->sdEnabled,
-                                                   gfx::icons::kHardDrive16);
             case SettingId::kSdMaxFreq:
                 return uikit::ListItemView::selector(
                     tr(lang, StrId::kSettingsSdMaxFreq),
@@ -1403,10 +1353,6 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 return uikit::ListItemView::action(tr(lang, StrId::kSettingsWifiConnect),
                                                    tr(lang, StrId::kCommonRun),
                                                    gfx::icons::kWifi16);
-            case SettingId::kWifiAutoConnect:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsWifiAutoConnect),
-                                                   cfg_ && cfg_->wifiAutoConnectEnabled,
-                                                   gfx::icons::kRefreshCw16);
             case SettingId::kWifiForget:
                 return uikit::ListItemView::action(
                     tr(lang, StrId::kSettingsWifiForget),
@@ -1423,49 +1369,17 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                              : static_cast<uint8_t>(services::FileManagerMode::kSimple),
                         lang),
                     gfx::icons::kFolder16);
-            case SettingId::kShowSystemFiles:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsShowSystemFiles),
-                                                   cfg_ && cfg_->showSystemFilesEnabled,
-                                                   gfx::icons::kFolder16);
             case SettingId::kBatteryCal: {
                 const int16_t mv = cfg_ ? cfg_->batteryCalibrationMv : 0;
                 std::snprintf(valBuf, sizeof(valBuf), mv > 0 ? "+%d mV" : "%d mV", static_cast<int>(mv));
                 return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsBatteryCal), valBuf,
                                                     gfx::icons::kBattery16);
             }
-            case SettingId::kBarClock:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarClock),
-                                                   cfg_ && cfg_->systemBarClockEnabled,
-                                                   gfx::icons::kClock16);
-            case SettingId::kBarStorage:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarStorage),
-                                                   cfg_ && cfg_->systemBarSdEnabled,
-                                                   gfx::icons::kHardDrive16);
-            case SettingId::kBarNetwork:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarNetwork),
-                                                   cfg_ && cfg_->systemBarNetworkEnabled,
-                                                   gfx::icons::kWifi16);
-            case SettingId::kBarBattery:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsBarBattery),
-                                                   cfg_ && cfg_->systemBarBatteryEnabled,
-                                                   gfx::icons::kBattery16);
             case SettingId::kClockFormat:
                 return uikit::ListItemView::selector(
                     tr(lang, StrId::kSettingsClockFormat),
                     (cfg_ && cfg_->clock12HourEnabled) ? "12h" : "24h",
                     gfx::icons::kClock16);
-            case SettingId::kClockMinimal:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsClockMinimal),
-                                                   cfg_ && cfg_->clockMinimalEnabled,
-                                                   gfx::icons::kClock16);
-            case SettingId::kAutoSync:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsAutoSync),
-                                                   cfg_ && cfg_->autoTimeSyncEnabled,
-                                                   gfx::icons::kRefreshCw16);
-            case SettingId::kWeatherSync:
-                return uikit::ListItemView::toggle(tr(lang, StrId::kSettingsWeatherAuto),
-                                                   cfg_ && cfg_->weatherSyncEnabled,
-                                                   gfx::icons::kCloud16);
             case SettingId::kWeatherInterval: {
                 const uint16_t mins = cfg_ ? cfg_->weatherSyncMinutes : 60u;
                 std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonMinutesFmt),

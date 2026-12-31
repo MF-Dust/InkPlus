@@ -10,6 +10,7 @@ public:
     core::AppId appId() const override { return core::AppId::kClock; }
     core::SleepPolicy sleepPolicy() const override { return core::SleepPolicy::kDesk; }
     bool wantsSystemBarClock() const override { return false; }
+    bool wantsIndoorSensor() const override { return !config_ || !config_->clockMinimalEnabled; }
     const char* barTitle() const override;
 
     void onEnter(runtime::ScreenContext& ctx) override;
@@ -27,6 +28,9 @@ private:
     uint32_t lastCleanMinute_ = 0;
     uint16_t lastIndoorGen_ = 0;
     uint16_t lastWeatherGen_ = 0;
+    int16_t lastIndoorTempTenths_ = -32768;
+    uint8_t lastIndoorHumiPct_ = 255u;
+    bool lastIndoorValid_ = false;
     bool validTime_ = false;
     bool lastStale_ = false;
     uint8_t lastDay_ = 0;
@@ -38,6 +42,7 @@ class WeatherScreen final : public runtime::IScreen {
 public:
     core::AppId appId() const override { return core::AppId::kWeather; }
     core::SleepPolicy sleepPolicy() const override { return core::SleepPolicy::kDesk; }
+    bool wantsIndoorSensor() const override { return true; }
     const char* barTitle() const override;
     void formatBarTitle(char* out, size_t cap) const override;
 

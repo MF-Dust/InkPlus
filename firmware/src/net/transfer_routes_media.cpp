@@ -323,13 +323,15 @@ void TransferServer::handleWeatherCities() {
     filter->reset();
     TcpClient client;
     client.setTimeout(3000u);
-    const char* host = "weatherapi.market.xiaomi.com";
+    char host[32]{};
+    INKSLIP_PGM_STRNCPY(host, INKSLIP_PSTR("weatherapi.market.xiaomi.com"), sizeof(host) - 1u);
     bool ok = false;
     if (client.connect(host, 80u)) {
         client.print(F("GET "));
         client.print(path);
-        client.print(F(" HTTP/1.0\r\nHost: weatherapi.market.xiaomi.com\r\n"
-                       "User-Agent: InkSlip/2\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"));
+        client.print(F(" HTTP/1.0\r\nHost: "));
+        client.print(host);
+        client.print(F("\r\nUser-Agent: InkSlip/2\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"));
         const uint32_t deadline = millis() + 6500u;
         bool inBody = false;
         bool statusLineDone = false;

@@ -103,8 +103,7 @@ void releaseSession() {
     }
     gSync.phase = Phase::kIdle;
     if (gSync.ownsWifi && !gSync.time.pending()) {
-        radio.disconnect(true);
-        radio.mode(WIFI_OFF);
+        sleepRadio();
         gSync.ownsWifi = false;
     }
 }

@@ -31,7 +31,8 @@ class DriverTests(unittest.TestCase):
             subprocess.run([
                 os.environ.get("CXX", "g++"), "-std=c++17", "-DFIRMWARE_TARGET_ESP8266",
                 f"-I{test}", "-Isrc", *[f"-I{d}" for d in (fw / "lib").iterdir() if d.is_dir()],
-                "src/net/rss_sync.cpp", "lib/services/rss.cpp", "lib/services/weather_provider.cpp",
+                "src/net/rss_sync.cpp", "lib/services/rss.cpp", "lib/services/api_codecs.cpp",
+                "lib/services/weather_provider.cpp",
                 "lib/services/weather_cache.cpp", "lib/vfs/mount_table.cpp", "lib/vfs/record_store.cpp",
                 "lib/gfx/utf8.cpp", "lib/gfx/stream_rfnt_font.cpp", "lib/gfx/emergency_font.cpp",
                 "lib/gfx/bmp_preview.cpp", "lib/gfx/jpeg_preview.cpp", "lib/gfx/thumbnail.cpp",

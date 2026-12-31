@@ -115,12 +115,24 @@ void testPanel() {
                 assert(panel.pollComplete() && SPI.ram == expected);
                 assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kPartialRect,
                                    {int16_t(x), int16_t(y), 1, 1}));
-                if (!portrait) expected = {expected[py * 16 + px / 8]};
+                expected = {expected[py * 16 + px / 8]};
                 assert(SPI.ram == expected);
                 assert(panel.pollComplete() && SPI.ram == expected);
             }
         }
     }
+    // Verify idle charge-pump power-off after 2500 ms (Option A), safely deferred while key held.
+    assert(panel.boosterActive());
+    SPI.updateCtrl = 0;
+    panel.tickIdle(now + 2499u);
+    assert(panel.boosterActive() && SPI.updateCtrl == 0);
+    held[0] = true;
+    panel.tickIdle(now + 2600u);
+    assert(panel.boosterActive() && SPI.updateCtrl == 0);
+    held[0] = false;
+    panel.tickIdle(now + 2600u);
+    assert(!panel.boosterActive() && SPI.updateCtrl == 0x83);
+
     assert(SPI.border == 0x33);
     canvas.clear(true);
     panel.setInverted(true);

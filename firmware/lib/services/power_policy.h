@@ -50,15 +50,18 @@ struct IdlePowerPlan {
 
 constexpr IdlePowerPlan computeIdlePowerPlan(core::SleepPolicy policy, uint32_t idleMs,
                                              bool lowPowerEnabled, bool wifiActive,
-                                             bool bgWorkPending, bool keyDown) {
+                                             bool bgWorkPending, bool keyDown,
+                                             bool batteryHealthy = true) {
     if (!lowPowerEnabled || wifiActive || bgWorkPending || keyDown || idleMs < 2000u) {
         return {};
     }
+    const uint32_t batInterval =
+        idleMs >= 10000u ? (batteryHealthy ? 60000u : 10000u) : 3000u;
     if (policy == core::SleepPolicy::kDesk) {
         return {
             true,
             25u,
-            idleMs >= 10000u ? 15000u : 3000u,
+            batInterval,
             idleMs >= 5000u ? 3000u : 1000u,
             idleMs >= 60000u ? 60000u : 30000u,
         };
@@ -66,7 +69,7 @@ constexpr IdlePowerPlan computeIdlePowerPlan(core::SleepPolicy policy, uint32_t 
     return {
         true,
         20u,
-        idleMs >= 10000u ? 15000u : 3000u,
+        batInterval,
         idleMs >= 5000u ? 3000u : 1000u,
         30000u,
     };

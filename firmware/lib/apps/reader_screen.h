@@ -143,6 +143,7 @@ private:
     int16_t lastChapter_ = -1;
     uint16_t jumpPage_ = 0; // one-based; zero cancels
     uint32_t jumpHintMs_ = 0;
+    uint32_t lastTurnMs_ = 0;
     uint8_t unsavedTurns_ = 0u;
     core::Rect lastViewport_{};
     reader::PageLayout page_{};

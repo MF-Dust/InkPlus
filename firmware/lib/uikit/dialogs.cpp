@@ -96,27 +96,16 @@ struct ModalListLayout {
 
 // Shared scrollable modal chrome used by ActionSheet and OptionPicker.
 // Aligns row content and scrollbar right edge with the dialog header's kDialogPadX vertical grid.
-ModalListLayout prepareModalList(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                                 core::Rect outer, const char* title, const uint8_t* titleIcon,
-                                 int16_t rowH, uint8_t count, uint8_t selected, uint8_t& scrollTop,
-                                 bool preserveTitleExt = false) {
+ModalListLayout computeModalListLayout(core::Rect outer, int16_t rowH, uint8_t count,
+                                       uint8_t selected, uint8_t scrollTop) {
     ModalListLayout ml{};
-    const core::Rect innerPreview = outer.inset(kModalMoat);
-    ml.bodyY = static_cast<int16_t>(innerPreview.y + kHeaderDivY + 4);
-    const int16_t availH = static_cast<int16_t>(innerPreview.bottom() - 4 - ml.bodyY);
+    ml.frame = outer.inset(kModalMoat);
+    ml.bodyY = static_cast<int16_t>(ml.frame.y + kHeaderDivY + 4);
+    const int16_t availH = static_cast<int16_t>(ml.frame.bottom() - 4 - ml.bodyY);
     ml.maxVis = static_cast<uint8_t>(availH / rowH > 0 ? availH / rowH : 1);
     ml.showScroll = count > ml.maxVis;
-
-    char countTag[12]{};
-    if (ml.showScroll) {
-        std::snprintf(countTag, sizeof(countTag), "%u/%u",
-                      static_cast<unsigned>(selected + 1u), static_cast<unsigned>(count));
-    }
-    ml.frame = drawDialogFrame(canvas, font, outer, title, titleIcon,
-                               ml.showScroll ? countTag : nullptr, preserveTitleExt);
-
-    if (selected < scrollTop) scrollTop = selected;
-    if (selected >= scrollTop + ml.maxVis) scrollTop = static_cast<uint8_t>(selected - ml.maxVis + 1u);
+    (void)selected;
+    (void)scrollTop;
 
     ml.rowX = static_cast<int16_t>(ml.frame.x + kRowFrameInset);
     ml.contentLeft = static_cast<int16_t>(ml.frame.x + kDialogPadX);
@@ -131,6 +120,60 @@ ModalListLayout prepareModalList(gfx::Canvas& canvas, const gfx::FontRenderer& f
         const int16_t rowRight = static_cast<int16_t>(ml.frame.right() - kRowFrameInset);
         ml.rowW = static_cast<int16_t>(rowRight > ml.rowX ? rowRight - ml.rowX : 1);
         ml.contentRight = static_cast<int16_t>(ml.frame.right() - kDialogPadX);
+    }
+    return ml;
+}
+
+core::Rect modalHeaderTagRect(core::Rect frame) {
+    return {static_cast<int16_t>(frame.x + 36), static_cast<int16_t>(frame.y + 4),
+            static_cast<int16_t>(frame.w > 36 + kDialogPadX ? frame.w - 36 - kDialogPadX : 1),
+            static_cast<int16_t>(kHeaderDivY - 4)};
+}
+
+core::Rect modalListActionDamage(core::Rect outer, int16_t rowH, uint8_t count,
+                                 uint8_t prevSelected, uint8_t selected, uint8_t scrollTop) {
+    if (count == 0u) return outer;
+    const ModalListLayout ml = computeModalListLayout(outer, rowH, count, selected, scrollTop);
+    uint8_t nextTop = scrollTop;
+    if (selected < nextTop) nextTop = selected;
+    if (selected >= nextTop + ml.maxVis) nextTop = static_cast<uint8_t>(selected - ml.maxVis + 1u);
+    if (nextTop != scrollTop) {
+        const core::Rect listArea{ml.rowX, ml.bodyY,
+                                  static_cast<int16_t>(ml.frame.right() - kDialogPadX - ml.rowX),
+                                  static_cast<int16_t>(ml.maxVis * rowH)};
+        return ml.showScroll ? listArea.unite(modalHeaderTagRect(ml.frame)) : listArea;
+    }
+    auto rowAt = [&](uint8_t idx) -> core::Rect {
+        if (idx < nextTop || idx >= nextTop + ml.maxVis) return {};
+        return {ml.rowX, static_cast<int16_t>(ml.bodyY + (idx - nextTop) * rowH), ml.rowW, rowH};
+    };
+    core::Rect d = rowAt(prevSelected).unite(rowAt(selected));
+    if (ml.showScroll) {
+        d = d.unite(modalHeaderTagRect(ml.frame));
+    }
+    return d.empty() ? outer : d;
+}
+
+ModalListLayout prepareModalList(gfx::Canvas& canvas, const gfx::FontRenderer& font,
+                                 core::Rect outer, const char* title, const uint8_t* titleIcon,
+                                 int16_t rowH, uint8_t count, uint8_t selected, uint8_t& scrollTop,
+                                 core::Rect damage, bool preserveTitleExt = false) {
+    ModalListLayout ml = computeModalListLayout(outer, rowH, count, selected, scrollTop);
+    if (selected < scrollTop) scrollTop = selected;
+    if (selected >= scrollTop + ml.maxVis) scrollTop = static_cast<uint8_t>(selected - ml.maxVis + 1u);
+
+    const int16_t listBottom = static_cast<int16_t>(ml.bodyY + ml.maxVis * rowH);
+    const bool insideRowsOnly =
+        damage.x >= ml.rowX && damage.right() <= ml.rowX + ml.rowW &&
+        damage.y >= ml.bodyY && damage.bottom() <= listBottom;
+    if (!insideRowsOnly) {
+        char countTag[12]{};
+        if (ml.showScroll) {
+            std::snprintf(countTag, sizeof(countTag), "%u/%u",
+                          static_cast<unsigned>(selected + 1u), static_cast<unsigned>(count));
+        }
+        ml.frame = drawDialogFrame(canvas, font, outer, title, titleIcon,
+                                   ml.showScroll ? countTag : nullptr, preserveTitleExt);
     }
     return ml;
 }
@@ -165,22 +208,43 @@ core::Rect ConfirmDialog::bounds(core::Rect viewport) const {
     return centeredDialogBox(viewport, 224, viewport.h >= 200 ? 112 : 92);
 }
 
-void ConfirmDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                           core::Rect viewport, core::Rect /*damage*/) {
-    const core::Rect frame = drawDialogFrame(canvas, font, bounds(viewport), title_, titleIcon_);
+core::Rect ConfirmDialog::actionDamage(core::Rect viewport) const {
+    const core::Rect frame = bounds(viewport).inset(kModalMoat);
     const bool large = viewport.h >= 200;
     const int16_t btnH = large ? 22 : 18;
     const int16_t btnBottomPad = large ? 8 : 6;
     const int16_t btnY = static_cast<int16_t>(frame.bottom() - btnBottomPad - btnH);
+    return {static_cast<int16_t>(frame.x + kDialogPadX), btnY,
+            static_cast<int16_t>(frame.w - kDialogPadX * 2), btnH};
+}
 
-    const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
-    const core::Rect body{static_cast<int16_t>(frame.x + 8),
-                          static_cast<int16_t>(frame.y + kHeaderDivY + (large ? 8 : 5)),
-                          static_cast<int16_t>(frame.w - 16),
-                          static_cast<int16_t>(btnY - (frame.y + kHeaderDivY + (large ? 12 : 8)))};
-    drawTextBlock(canvas, font, body, message_, true, large ? 4 : 3);
-    font.setTargetPixelSize(prevPx);
+void ConfirmDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
+                           core::Rect viewport, core::Rect damage) {
+    const core::Rect outer = bounds(viewport);
+    const core::Rect frame = outer.inset(kModalMoat);
+    const bool large = viewport.h >= 200;
+    const int16_t btnH = large ? 22 : 18;
+    const int16_t btnBottomPad = large ? 8 : 6;
+    const int16_t btnY = static_cast<int16_t>(frame.bottom() - btnBottomPad - btnH);
+    const core::Rect btnStrip{static_cast<int16_t>(frame.x + kDialogPadX), btnY,
+                              static_cast<int16_t>(frame.w - kDialogPadX * 2), btnH};
+    const bool buttonsOnly = damage.intersect(btnStrip) == damage;
+
+    if (!buttonsOnly) {
+        drawDialogFrame(canvas, font, outer, title_, titleIcon_);
+        const uint8_t prevPx = font.pixelSize();
+        font.setTargetPixelSize(12);
+        const core::Rect body{static_cast<int16_t>(frame.x + 8),
+                              static_cast<int16_t>(frame.y + kHeaderDivY + (large ? 8 : 5)),
+                              static_cast<int16_t>(frame.w - 16),
+                              static_cast<int16_t>(btnY - (frame.y + kHeaderDivY + (large ? 12 : 8)))};
+        if (body.intersects(damage)) {
+            drawTextBlock(canvas, font, body, message_, true, large ? 4 : 3);
+        }
+        font.setTargetPixelSize(prevPx);
+    } else {
+        canvas.fillRect(btnStrip, false);
+    }
 
     const int16_t btnW = static_cast<int16_t>((frame.w - kDialogPadX * 3) / 2);
     drawButton(canvas, font, {static_cast<int16_t>(frame.x + kDialogPadX), btnY, btnW, btnH},
@@ -240,17 +304,23 @@ core::Rect ActionSheet::bounds(core::Rect viewport) const {
     return centeredDialogBox(viewport, 212, h);
 }
 
+core::Rect ActionSheet::actionDamage(core::Rect viewport) const {
+    const int16_t rowH = viewport.h >= 200 ? 22 : 20;
+    return modalListActionDamage(bounds(viewport), rowH, count_, prevSelected_, selected_, scrollTop_);
+}
+
 void ActionSheet::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                         core::Rect viewport, core::Rect /*damage*/) {
+                         core::Rect viewport, core::Rect damage) {
     const int16_t rowH = viewport.h >= 200 ? 22 : 20;
     const ModalListLayout ml = prepareModalList(canvas, font, bounds(viewport), title_, titleIcon_,
-                                                rowH, count_, selected_, scrollTop_, preserveTitleExt_);
+                                                rowH, count_, selected_, scrollTop_, damage, preserveTitleExt_);
 
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
     for (uint8_t row = 0; row < ml.maxVis && (scrollTop_ + row) < count_; ++row) {
         const uint8_t idx = static_cast<uint8_t>(scrollTop_ + row);
         const core::Rect rr{ml.rowX, static_cast<int16_t>(ml.bodyY + row * rowH), ml.rowW, rowH};
+        if (!rr.intersects(damage)) continue;
         const bool focused = (idx == selected_);
         const bool ink = !focused;
         canvas.fillRect(rr, focused);
@@ -276,7 +346,7 @@ void ActionSheet::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                   items_[idx], ink);
         }
     }
-    if (ml.showScroll) {
+    if (ml.showScroll && ml.scrollTrack.intersects(damage)) {
         uikit::drawScrollbar(canvas, ml.scrollTrack, count_, ml.maxVis, scrollTop_, 8);
     }
     font.setTargetPixelSize(prevPx);
@@ -289,6 +359,7 @@ bool ActionSheet::onAction(core::Action action, core::DialogResultData& outResul
         outResult = {requestId_, -1, false};
         return true;
     }
+    prevSelected_ = selected_;
     switch (action) {
         case core::Action::kPrev:
             selected_ = static_cast<uint8_t>((selected_ + count_ - 1u) % count_);
@@ -332,17 +403,23 @@ core::Rect OptionPicker::bounds(core::Rect viewport) const {
     return centeredDialogBox(viewport, wide_ ? 276 : 212, h);
 }
 
+core::Rect OptionPicker::actionDamage(core::Rect viewport) const {
+    const int16_t rowH = viewport.h >= 200 ? 20 : 18;
+    return modalListActionDamage(bounds(viewport), rowH, count_, prevSelected_, selected_, scrollTop_);
+}
+
 void OptionPicker::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                          core::Rect viewport, core::Rect /*damage*/) {
+                          core::Rect viewport, core::Rect damage) {
     const int16_t rowH = viewport.h >= 200 ? 20 : 18;
     const ModalListLayout ml = prepareModalList(canvas, font, bounds(viewport), title_, nullptr,
-                                                rowH, count_, selected_, scrollTop_);
+                                                rowH, count_, selected_, scrollTop_, damage);
 
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
     for (uint8_t row = 0; row < ml.maxVis && (scrollTop_ + row) < count_; ++row) {
         const uint8_t idx = static_cast<uint8_t>(scrollTop_ + row);
         const core::Rect rr{ml.rowX, static_cast<int16_t>(ml.bodyY + row * rowH), ml.rowW, rowH};
+        if (!rr.intersects(damage)) continue;
         const bool focused = (idx == selected_);
         const bool ink = !focused;
         canvas.fillRect(rr, focused);
@@ -363,7 +440,7 @@ void OptionPicker::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                   static_cast<uint16_t>(maxW), options_[idx], ink);
         }
     }
-    if (ml.showScroll) {
+    if (ml.showScroll && ml.scrollTrack.intersects(damage)) {
         uikit::drawScrollbar(canvas, ml.scrollTrack, count_, ml.maxVis, scrollTop_, 8);
     }
     font.setTargetPixelSize(prevPx);
@@ -376,6 +453,7 @@ bool OptionPicker::onAction(core::Action action, core::DialogResultData& outResu
         outResult = {requestId_, -1, false};
         return true;
     }
+    prevSelected_ = selected_;
     switch (action) {
         case core::Action::kPrev:
             selected_ = static_cast<uint8_t>((selected_ + count_ - 1u) % count_);
@@ -424,6 +502,7 @@ StepperDialog::StepperDialog(uint16_t requestId, const char* title,
       min_(minVal),
       max_(maxVal >= minVal ? maxVal : minVal),
       step_(step > 0 ? step : 1),
+      prevStep_(step > 0 ? step : 1),
       baseStep_(step > 0 ? step : 1),
       format_(format) {
     if (value_ < min_) value_ = min_;
@@ -436,13 +515,36 @@ core::Rect StepperDialog::bounds(core::Rect viewport) const {
     return centeredDialogBox(viewport, 212, viewport.h >= 200 ? 104 : 90);
 }
 
-void StepperDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                           core::Rect viewport, core::Rect /*damage*/) {
-    char stepLabel[8]{};
-    if (format_ == StepperFormat::kPageNumber || step_ != baseStep_) {
-        std::snprintf(stepLabel, sizeof(stepLabel), "x%d", static_cast<int>(step_));
+core::Rect StepperDialog::actionDamage(core::Rect viewport) const {
+    const core::Rect frame = bounds(viewport).inset(kModalMoat);
+    if (step_ != prevStep_) {
+        return modalHeaderTagRect(frame);
     }
-    const core::Rect frame = drawDialogFrame(canvas, font, bounds(viewport), title_, nullptr, stepLabel);
+    return {static_cast<int16_t>(frame.x + 2),
+            static_cast<int16_t>(frame.y + kHeaderDivY + 1),
+            static_cast<int16_t>(frame.w - 4),
+            static_cast<int16_t>(frame.bottom() - 2 - (frame.y + kHeaderDivY + 1))};
+}
+
+void StepperDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
+                           core::Rect viewport, core::Rect damage) {
+    const core::Rect outer = bounds(viewport);
+    const core::Rect frame = outer.inset(kModalMoat);
+    const core::Rect innerZone{static_cast<int16_t>(frame.x + 2),
+                               static_cast<int16_t>(frame.y + kHeaderDivY + 1),
+                               static_cast<int16_t>(frame.w - 4),
+                               static_cast<int16_t>(frame.bottom() - 2 - (frame.y + kHeaderDivY + 1))};
+    const bool bodyOnly = damage.intersect(innerZone) == damage;
+    if (!bodyOnly) {
+        char stepLabel[8]{};
+        if (format_ == StepperFormat::kPageNumber || step_ != baseStep_) {
+            std::snprintf(stepLabel, sizeof(stepLabel), "x%d", static_cast<int>(step_));
+        }
+        drawDialogFrame(canvas, font, outer, title_, nullptr, stepLabel);
+    } else {
+        canvas.fillRect(innerZone, false);
+    }
+    if (!innerZone.intersects(damage)) return;
     const bool large = viewport.h >= 200;
 
     char numBuf[16];
@@ -504,6 +606,7 @@ void StepperDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
 
 bool StepperDialog::onAction(core::Action action, core::DialogResultData& outResult, bool& outDismissed) {
     outDismissed = false;
+    prevStep_ = step_;
     switch (action) {
         case core::Action::kQuickHold: {
             if (format_ == StepperFormat::kPageNumber) {

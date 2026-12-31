@@ -13,6 +13,7 @@
 #include "jpeg_preview.h"
 #include "qr_code.h"
 #include "stream_rfnt_font.h"
+#include "thumbnail.h"
 #include "utf8.h"
 #include "../fixtures/jpeg_sample.h"
 
@@ -837,6 +838,51 @@ void test_copy_utf8_truncated_preserves_multibyte_boundaries() {
     TEST_ASSERT_TRUE(gfx::isValidUtf8(dst, 5u));
 }
 
+void test_font_renderer_clip_culling_and_blue_noise_dither() {
+    struct CountingFont final : gfx::IFontSource {
+        uint8_t pixelSize() const override { return 12u; }
+        uint8_t lineHeight() const override { return 14u; }
+        bool hasFastMeasure() const override { return true; }
+        bool measureAdvance(uint32_t, uint8_t& out) const override {
+            out = 6u;
+            return true;
+        }
+        bool loadGlyph(uint32_t, gfx::GlyphMetrics& out, uint8_t*, size_t) const override {
+            ++loads;
+            out = {6u, 10u, 6u, 0, nullptr};
+            return true;
+        }
+        mutable uint32_t loads = 0u;
+    };
+    CountingFont src;
+    gfx::FontRenderer font(&src);
+    static gfx::StaticFramebuffer<128, 64> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    canvas.clear(true);
+
+    // Entire line below clip: 0 loadGlyph() calls, exact width returned.
+    canvas.setClip({0, 0, 128, 16});
+    TEST_ASSERT_EQUAL_UINT16(60u, font.drawText(canvas, 0, 32, "0123456789", 10u, true));
+    TEST_ASSERT_EQUAL_UINT32(0u, src.loads);
+
+    // Horizontal clip in middle of line: only overlapping characters trigger loadGlyph().
+    canvas.setClip({30, 0, 18, 16});
+    TEST_ASSERT_EQUAL_UINT16(60u, font.drawText(canvas, 0, 0, "0123456789", 10u, true));
+    TEST_ASSERT_LESS_THAN_UINT32(10u, src.loads);
+    TEST_ASSERT_GREATER_THAN_UINT32(0u, src.loads);
+
+    // 8x8 blue-noise dithering boundaries and exact 50% balance.
+    uint32_t midInk = 0u;
+    for (uint16_t y = 0; y < 8; ++y) {
+        for (uint16_t x = 0; x < 8; ++x) {
+            TEST_ASSERT_TRUE(gfx::ditherBlack(0u, x, y));
+            TEST_ASSERT_FALSE(gfx::ditherBlack(255u, x, y));
+            if (gfx::ditherBlack(128u, x, y)) ++midInk;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(32u, midInk);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_canvas_dual_viewports_and_clipping);
@@ -855,6 +901,7 @@ int main() {
     RUN_TEST(test_stream_rfnt_lookup_reads_and_no_double_search_on_missing);
     RUN_TEST(test_font_renderer_fffd_draws_hollow_box_not_font_glyph);
     RUN_TEST(test_copy_utf8_truncated_preserves_multibyte_boundaries);
+    RUN_TEST(test_font_renderer_clip_culling_and_blue_noise_dither);
     RUN_TEST(test_lucide_icons_and_qr_and_utf8);
     RUN_TEST(test_draw_text_ellipsis_keep_ext);
     return UNITY_END();

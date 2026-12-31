@@ -951,8 +951,10 @@ services::IdlePowerPlan AppRuntime::computePowerPlan(uint32_t nowMs, bool keyDow
     IScreen* top = topScreen();
     const core::SleepPolicy policy = top ? top->sleepPolicy() : core::SleepPolicy::kMenu;
     const uint32_t idleMs = nowMs - lastInteractionMs_;
+    const bool batteryHealthy = !state_.batteryValid || state_.batteryVolts > 3.55f;
     return services::computeIdlePowerPlan(policy, idleMs, config_.lowPowerIdleEnabled,
-                                          state_.transferActive, tasks_.hasPendingWork(), keyDown);
+                                          state_.transferActive, tasks_.hasPendingWork(), keyDown,
+                                          batteryHealthy);
 }
 
 bool AppRuntime::prepareForSleep(core::SleepReason reason) {

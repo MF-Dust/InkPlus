@@ -174,6 +174,15 @@ void ClockScreen::onEnter(runtime::ScreenContext& ctx) {
     validTime_ = ctx.state.timeValid;
     lastCleanMinute_ = lastMinute_ = static_cast<uint32_t>(ctx.state.utcSeconds / 60ULL);
     lastIndoorGen_ = ctx.state.indoorSampleGen;
+    lastIndoorValid_ = ctx.state.indoorValid;
+    lastIndoorTempTenths_ = ctx.state.indoorValid
+                                ? static_cast<int16_t>(ctx.state.indoorTempC >= 0.0f
+                                                           ? ctx.state.indoorTempC * 10.0f + 0.5f
+                                                           : ctx.state.indoorTempC * 10.0f - 0.5f)
+                                : static_cast<int16_t>(-32768);
+    lastIndoorHumiPct_ = ctx.state.indoorValid
+                             ? static_cast<uint8_t>(detail::roundedHumidityPct(ctx.state.indoorHumiPct))
+                             : 255u;
     lastWeatherGen_ = ctx.state.weatherGen;
     lastStale_ = staleWeather(ctx.state);
     refreshCalendar();
@@ -215,7 +224,27 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
             }
         }
         if (layout.side && indoorChanged && (state.boardCaps & core::kCapTempHumi)) {
-            ctx.compositor.invalidate({face.x, face.y, face.w, static_cast<int16_t>(face.h * 2 / 3)});
+            const int16_t curT = state.indoorValid
+                                     ? static_cast<int16_t>(state.indoorTempC >= 0.0f
+                                                                ? state.indoorTempC * 10.0f + 0.5f
+                                                                : state.indoorTempC * 10.0f - 0.5f)
+                                     : static_cast<int16_t>(-32768);
+            const uint8_t curH = state.indoorValid
+                                     ? static_cast<uint8_t>(detail::roundedHumidityPct(state.indoorHumiPct))
+                                     : 255u;
+            const bool tempChanged = (state.indoorValid != lastIndoorValid_) || (curT != lastIndoorTempTenths_);
+            const bool humiChanged = (state.indoorValid != lastIndoorValid_) || (curH != lastIndoorHumiPct_);
+            const int16_t sideH = static_cast<int16_t>(face.h * 2 / 3);
+            if (tempChanged) {
+                ctx.compositor.invalidate({face.x, face.y, layout.side, sideH});
+            }
+            if (humiChanged) {
+                ctx.compositor.invalidate({static_cast<int16_t>(face.right() - layout.side), face.y,
+                                           layout.side, sideH});
+            }
+            lastIndoorValid_ = state.indoorValid;
+            lastIndoorTempTenths_ = curT;
+            lastIndoorHumiPct_ = curH;
         }
         if (layout.side && weatherChanged) ctx.compositor.invalidate(layout.footer);
         lastIndoorGen_ = state.indoorSampleGen;
@@ -270,31 +299,45 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
         drawTime(canvas, face, time, face.y + (face.h - gfx::displayNumeralsHeight(size)) / 2, size);
     } else if (paintFace) {
-        const auto size = large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge;
-        const int16_t height = gfx::displayNumeralsHeight(size);
-        const int16_t gap = large ? 12 : 2;
-        const int16_t y = static_cast<int16_t>(face.y + (face.h - 2 * height - gap) / 2);
-        time[2] = '\0';
-        drawTime(canvas, face, time, y, size);
-        drawTime(canvas, face, time + 3, y + height + gap, size);
-
         const int16_t side = layout.side;
+        const core::Rect centerRect{static_cast<int16_t>(face.x + side), face.y,
+                                    static_cast<int16_t>(face.w - side * 2), face.h};
+        const core::Rect leftRect{face.x, face.y, side, face.h};
+        const core::Rect rightRect{static_cast<int16_t>(face.right() - side), face.y, side, face.h};
         const int16_t inset = large ? 16 : 4;
-        canvas.drawVLine(face.x + side, face.y + inset, face.h - 2 * inset, true);
-        canvas.drawVLine(face.right() - side - 1, face.y + inset, face.h - 2 * inset, true);
-        const bool sensor = (state_->boardCaps & core::kCapTempHumi) != 0;
-        const bool valid = sensor && state_->indoorValid;
-        char temp[detail::kTempDigitsCapacity] = "--";
-        char humidity[sizeof("100")] = "--";
-        if (valid) {
-            formatTempDigits(state_->indoorTempC, temp, sizeof(temp));
-            INKSLIP_SNPRINTF_P(humidity, sizeof(humidity), INKSLIP_PSTR("%u"),
-                               detail::roundedHumidityPct(state_->indoorHumiPct));
+        const bool paintCenter = centerRect.intersects(damage);
+        const bool paintLeft = leftRect.intersects(damage);
+        const bool paintRight = rightRect.intersects(damage);
+        if (paintCenter) {
+            const auto size = large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge;
+            const int16_t height = gfx::displayNumeralsHeight(size);
+            const int16_t gap = large ? 12 : 2;
+            const int16_t y = static_cast<int16_t>(face.y + (face.h - 2 * height - gap) / 2);
+            time[2] = '\0';
+            drawTime(canvas, face, time, y, size);
+            drawTime(canvas, face, time + 3, y + height + gap, size);
+            canvas.drawVLine(face.x + side, face.y + inset, face.h - 2 * inset, true);
+            canvas.drawVLine(face.right() - side - 1, face.y + inset, face.h - 2 * inset, true);
         }
-        drawSide(canvas, font, {face.x, face.y, side, face.h}, weekday,
-                 gfx::icons::kThermometer16, sensor ? temp : nullptr, valid ? uikit::kUnitCelsius : "");
-        drawSide(canvas, font, {static_cast<int16_t>(face.right() - side), face.y, side, face.h}, date,
-                 gfx::icons::kDroplet16, sensor ? humidity : nullptr, valid ? "%" : "");
+        if (paintLeft || paintRight) {
+            const bool sensor = (state_->boardCaps & core::kCapTempHumi) != 0;
+            const bool valid = sensor && state_->indoorValid;
+            if (paintLeft) {
+                char temp[detail::kTempDigitsCapacity] = "--";
+                if (valid) formatTempDigits(state_->indoorTempC, temp, sizeof(temp));
+                drawSide(canvas, font, leftRect, weekday,
+                         gfx::icons::kThermometer16, sensor ? temp : nullptr, valid ? uikit::kUnitCelsius : "");
+            }
+            if (paintRight) {
+                char humidity[sizeof("100")] = "--";
+                if (valid) {
+                    INKSLIP_SNPRINTF_P(humidity, sizeof(humidity), INKSLIP_PSTR("%u"),
+                                       detail::roundedHumidityPct(state_->indoorHumiPct));
+                }
+                drawSide(canvas, font, rightRect, date,
+                         gfx::icons::kDroplet16, sensor ? humidity : nullptr, valid ? "%" : "");
+            }
+        }
     }
     if (paintFooter) drawFooter(canvas, font, layout.footer, *state_, lang, lunar_, date, weekday, minimal);
     font.setTargetPixelSize(prevPx);

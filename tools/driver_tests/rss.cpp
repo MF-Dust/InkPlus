@@ -7,6 +7,15 @@
 #include "config_generated.h"
 #include "work_arena.h"
 
+namespace platform {
+unsigned stopNetworkCalls = 0;
+void stopNetwork() {
+    ++stopNetworkCalls;
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+}
+}  // namespace platform
+
 namespace {
 struct Storage final : core::IVfsBackend, core::IStreamWriter {
     std::map<std::string, std::string> files;

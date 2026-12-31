@@ -51,20 +51,12 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
     switch (action) {
         case core::Action::kPrev: {
             const auto d = subList_.moveFocus(-1);
-            if (d.changed) {
-                const core::Rect vp = ctx.compositor.viewport();
-                const core::Rect hdr{0, 0, vp.w, compositor::SystemBar::heightFor(vp)};
-                ctx.compositor.invalidate(d.damage.unite(hdr));
-            }
+            if (d.changed) ctx.compositor.invalidate(d.damage);
             break;
         }
         case core::Action::kNext: {
             const auto d = subList_.moveFocus(1);
-            if (d.changed) {
-                const core::Rect vp = ctx.compositor.viewport();
-                const core::Rect hdr{0, 0, vp.w, compositor::SystemBar::heightFor(vp)};
-                ctx.compositor.invalidate(d.damage.unite(hdr));
-            }
+            if (d.changed) ctx.compositor.invalidate(d.damage);
             break;
         }
         case core::Action::kBack:
@@ -193,8 +185,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
         if (ws && ws->chapters.count() > 0u) {
             const bool limited = ws->chapters.count() == reader::ChapterScanner::kMaxChapters &&
                                  ws->chapters.cursor() < ws->doc.size();
-            std::snprintf(countTag, sizeof(countTag), "%u/%u%s",
-                          static_cast<unsigned>(subList_.selected() + 1u),
+            std::snprintf(countTag, sizeof(countTag), "%u%s",
                           static_cast<unsigned>(ws->chapters.count()), limited ? "+" : "");
         }
         uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderChaptersTitle), countTag);
@@ -224,11 +215,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
     }
 
     if (subView_ == SubView::kLayout) {
-        char countTag[16]{};
-        std::snprintf(countTag, sizeof(countTag), "%u/%u",
-                      static_cast<unsigned>(subList_.selected() + 1u),
-                      static_cast<unsigned>(kLayoutItemCount));
-        uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderType), countTag);
+        uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderType), nullptr);
         char valBuf[24]{};
         subList_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
             valBuf[0] = '\0';

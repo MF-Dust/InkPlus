@@ -287,8 +287,10 @@ public:
         return false;
     }
 
-    template <typename Fn>
-    bool forEachObject(Fn&& fn) {
+    using ObjFn = bool (*)(const char* key, FlexJson& c, void* user);
+    using ArrFn = bool (*)(uint8_t idx, FlexJson& c, void* user);
+
+    bool forEachObject(ObjFn fn, void* user) {
         if (!consume('{')) return false;
         if (peek() == '}') {
             ++p_;
@@ -298,7 +300,7 @@ public:
         for (;;) {
             if (!readString(key, sizeof(key))) return false;
             if (!consume(':')) return false;
-            if (!fn(key, *this)) return false;
+            if (!fn(key, *this, user)) return false;
             if (peek() == ',') {
                 ++p_;
                 continue;
@@ -307,8 +309,7 @@ public:
         }
     }
 
-    template <typename Fn>
-    bool forEachArray(Fn&& fn) {
+    bool forEachArray(ArrFn fn, void* user) {
         if (!consume('[')) return false;
         if (peek() == ']') {
             ++p_;
@@ -316,7 +317,7 @@ public:
         }
         uint8_t idx = 0u;
         for (;;) {
-            if (!fn(idx++, *this)) return false;
+            if (!fn(idx++, *this, user)) return false;
             if (peek() == ',') {
                 ++p_;
                 continue;
@@ -872,156 +873,224 @@ bool XiaomiWeatherFilter::feed(const char* data, size_t len) {
     return true;
 }
 
-bool XiaomiWeatherFilter::feed(char ch) {
-    if (failed_) return false;
-    if (bytesRead_ >= kMaxStreamBytes) {
-        failed_ = true;
+namespace {
+
+bool isJsonWs(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+enum class JsonLexerState : uint8_t {
+    kValueStart = 0,
+    kInKey = 1,
+    kAfterKey = 2,
+    kInString = 3,
+    kInScalar = 4,
+    kAfterValue = 5,
+};
+
+struct StreamJsonLexer {
+    uint8_t* state;
+    uint8_t* depth;
+    bool* inEscape;
+    uint8_t* unicodeSkip;
+    bool* expectingKey;
+    bool* failed;
+    size_t* bytesRead;
+    size_t maxBytes;
+    char* key;
+    uint8_t keyCap;
+    uint8_t* keyLen;
+    char* val;
+    uint8_t valCap;
+    uint8_t* valLen;
+    bool captureScalar;
+    void* user;
+    bool (*shouldCaptureKey)(void* user);
+    bool (*shouldCaptureVal)(void* user);
+    bool (*onLeaf)(void* user, const char* text);
+    bool (*onComma)(void* user);
+    bool (*onContainer)(void* user, bool open, bool isArray);
+};
+
+bool stepStreamJson(const StreamJsonLexer& j, char ch) {
+    if (*j.failed || *j.bytesRead >= j.maxBytes) {
+        *j.failed = true;
         return false;
     }
-    ++bytesRead_;
+    ++(*j.bytesRead);
     const unsigned char u = static_cast<unsigned char>(ch);
-    const auto isWs = [](unsigned char c) {
-        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-    };
+    auto st = static_cast<JsonLexerState>(*j.state);
 
-    if (state_ == State::kInScalar) {
-        if (isWs(u) || u == ',' || u == '}' || u == ']') {
-            val_[valLen_] = '\0';
-            if (isTrackedLeaf()) applyLeaf(val_);
-            valLen_ = 0u;
-            (void)closeValue();
-            if (isWs(u)) return true;
-            // Fall through to handle delimiter in kAfterValue.
+    if (st == JsonLexerState::kInScalar) {
+        if (isJsonWs(u) || u == ',' || u == '}' || u == ']') {
+            if (j.captureScalar) {
+                j.val[*j.valLen] = '\0';
+                if (j.shouldCaptureVal(j.user)) (void)j.onLeaf(j.user, j.val);
+            }
+            *j.valLen = 0u;
+            *j.state = static_cast<uint8_t>(JsonLexerState::kAfterValue);
+            if (isJsonWs(u)) return true;
+            st = JsonLexerState::kAfterValue;
         } else {
-            if (isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) {
-                val_[valLen_++] = ch;
+            if (j.captureScalar && j.shouldCaptureVal(j.user) && *j.valLen + 1u < j.valCap) {
+                j.val[(*j.valLen)++] = ch;
             }
             return true;
         }
     }
 
-    if (state_ == State::kInKey || state_ == State::kInString) {
+    if (st == JsonLexerState::kInKey || st == JsonLexerState::kInString) {
         if (u == '\0' || u < 0x20u) {
-            failed_ = true;
+            *j.failed = true;
             return false;
         }
-        if (unicodeSkip_ > 0u) {
-            --unicodeSkip_;
+        if (*j.unicodeSkip > 0u) {
+            --(*j.unicodeSkip);
             return true;
         }
-        if (inEscape_) {
-            inEscape_ = false;
+        if (*j.inEscape) {
+            *j.inEscape = false;
             if (ch == 'u') {
-                unicodeSkip_ = 4u;
-            } else if (state_ == State::kInString && isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) {
-                val_[valLen_++] = ch;
+                *j.unicodeSkip = 4u;
+            } else if (st == JsonLexerState::kInString && j.shouldCaptureVal(j.user) &&
+                       *j.valLen + 1u < j.valCap) {
+                j.val[(*j.valLen)++] = ch;
             }
             return true;
         }
         if (ch == '\\') {
-            inEscape_ = true;
+            *j.inEscape = true;
             return true;
         }
         if (ch == '"') {
-            if (state_ == State::kInKey) {
-                key_[keyLen_] = '\0';
-                state_ = State::kAfterKey;
+            if (st == JsonLexerState::kInKey) {
+                j.key[*j.keyLen] = '\0';
+                *j.state = static_cast<uint8_t>(JsonLexerState::kAfterKey);
             } else {
-                val_[valLen_] = '\0';
-                if (isTrackedLeaf()) applyLeaf(val_);
-                valLen_ = 0u;
-                state_ = State::kAfterValue;
+                j.val[*j.valLen] = '\0';
+                if (j.shouldCaptureVal(j.user)) (void)j.onLeaf(j.user, j.val);
+                *j.valLen = 0u;
+                *j.state = static_cast<uint8_t>(JsonLexerState::kAfterValue);
             }
             return true;
         }
-        if (state_ == State::kInKey) {
-            // Only collect keys for tracked parent objects.
-            const Node parent = depth_ > 0u ? nodes_[depth_ - 1u] : Node::kIgnore;
-            if (parent != Node::kIgnore && keyLen_ + 1u < sizeof(key_)) {
-                key_[keyLen_++] = ch;
+        if (st == JsonLexerState::kInKey) {
+            if (j.shouldCaptureKey(j.user) && *j.keyLen + 1u < j.keyCap) {
+                j.key[(*j.keyLen)++] = ch;
             }
-        } else if (isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) {
-            val_[valLen_++] = ch;
+        } else if (j.shouldCaptureVal(j.user) && *j.valLen + 1u < j.valCap) {
+            j.val[(*j.valLen)++] = ch;
         }
         return true;
     }
 
-    if (isWs(u)) return true;
+    if (isJsonWs(u)) return true;
 
-    if (state_ == State::kAfterKey) {
+    if (st == JsonLexerState::kAfterKey) {
         if (ch != ':') {
-            failed_ = true;
+            *j.failed = true;
             return false;
         }
-        expectingKey_ = false;
-        state_ = State::kValueStart;
+        *j.expectingKey = false;
+        *j.state = static_cast<uint8_t>(JsonLexerState::kValueStart);
         return true;
     }
 
-    if (state_ == State::kAfterValue) {
-        if (depth_ == 0u) {
-            failed_ = true;
+    if (st == JsonLexerState::kAfterValue) {
+        if (*j.depth == 0u) {
+            *j.failed = true;
             return false;
         }
-        const uint8_t top = static_cast<uint8_t>(depth_ - 1u);
-        const bool topIsArray = (arrDepthMask_[top >> 3u] & (1u << (top & 7u))) != 0u;
         if (ch == ',') {
-            if (topIsArray) {
-                (void)advanceArrayItem();
-                expectingKey_ = false;
-                state_ = State::kValueStart;
-            } else {
-                keyLen_ = 0u;
-                key_[0] = '\0';
-                expectingKey_ = true;
-                state_ = State::kValueStart;
-            }
-            return true;
+            return j.onComma(j.user);
         }
         if (ch == '}' || ch == ']') {
-            if (!endContainer(ch == ']')) {
-                failed_ = true;
+            if (!j.onContainer(j.user, false, ch == ']')) {
+                *j.failed = true;
                 return false;
             }
             return true;
         }
-        failed_ = true;
+        *j.failed = true;
         return false;
     }
 
-    // State::kValueStart
+    // kValueStart
     if (ch == '{' || ch == '[') {
-        if (!beginContainer(ch == '[')) {
-            failed_ = true;
+        if (!j.onContainer(j.user, true, ch == '[')) {
+            *j.failed = true;
             return false;
         }
         return true;
     }
     if (ch == '}' || ch == ']') {
-        if (!endContainer(ch == ']')) {
-            failed_ = true;
+        if (!j.onContainer(j.user, false, ch == ']')) {
+            *j.failed = true;
             return false;
         }
         return true;
     }
     if (ch == '"') {
-        if (expectingKey_) {
-            state_ = State::kInKey;
+        if (*j.expectingKey) {
+            *j.state = static_cast<uint8_t>(JsonLexerState::kInKey);
         } else {
-            valLen_ = 0u;
-            val_[0] = '\0';
-            state_ = State::kInString;
+            *j.valLen = 0u;
+            j.val[0] = '\0';
+            *j.state = static_cast<uint8_t>(JsonLexerState::kInString);
         }
         return true;
     }
     if (ch == '-' || (ch >= '0' && ch <= '9') || ch == 't' || ch == 'f' || ch == 'n') {
-        valLen_ = 0u;
-        if (isTrackedLeaf() && valLen_ + 1u < sizeof(val_)) val_[valLen_++] = ch;
-        state_ = State::kInScalar;
+        if (j.captureScalar) {
+            *j.valLen = 0u;
+            if (j.shouldCaptureVal(j.user) && j.valCap > 1u) j.val[(*j.valLen)++] = ch;
+        }
+        *j.state = static_cast<uint8_t>(JsonLexerState::kInScalar);
         return true;
     }
-    failed_ = true;
+    *j.failed = true;
     return false;
+}
+
+}  // namespace
+
+bool XiaomiWeatherFilter::feed(char ch) {
+    auto shouldKey = [](void* u) -> bool {
+        const auto* f = static_cast<XiaomiWeatherFilter*>(u);
+        return f->depth_ > 0u && f->nodes_[f->depth_ - 1u] != Node::kIgnore;
+    };
+    auto shouldVal = [](void* u) -> bool {
+        return static_cast<XiaomiWeatherFilter*>(u)->isTrackedLeaf();
+    };
+    auto onLeaf = [](void* u, const char* text) -> bool {
+        static_cast<XiaomiWeatherFilter*>(u)->applyLeaf(text);
+        return true;
+    };
+    auto onComma = [](void* u) -> bool {
+        auto* f = static_cast<XiaomiWeatherFilter*>(u);
+        const uint8_t top = static_cast<uint8_t>(f->depth_ - 1u);
+        const bool topIsArray = (f->arrDepthMask_[top >> 3u] & (1u << (top & 7u))) != 0u;
+        if (topIsArray) {
+            (void)f->advanceArrayItem();
+            f->expectingKey_ = false;
+        } else {
+            f->keyLen_ = 0u;
+            f->key_[0] = '\0';
+            f->expectingKey_ = true;
+        }
+        f->state_ = State::kValueStart;
+        return true;
+    };
+    auto onContainer = [](void* u, bool open, bool isArray) -> bool {
+        auto* f = static_cast<XiaomiWeatherFilter*>(u);
+        return open ? f->beginContainer(isArray) : f->endContainer(isArray);
+    };
+    const StreamJsonLexer lex{
+        reinterpret_cast<uint8_t*>(&state_), &depth_, &inEscape_, &unicodeSkip_, &expectingKey_,
+        &failed_, &bytesRead_, kMaxStreamBytes, key_, sizeof(key_), &keyLen_, val_, sizeof(val_),
+        &valLen_, true, this, shouldKey, shouldVal, onLeaf, onComma, onContainer,
+    };
+    return stepStreamJson(lex, ch);
 }
 
 bool XiaomiWeatherFilter::finish(WeatherSnapshot& inout) {
@@ -1086,170 +1155,67 @@ bool XiaomiCityFilter::feed(const char* data, size_t len) {
 }
 
 bool XiaomiCityFilter::feed(char ch) {
-    if (failed_ || bytesRead_ >= kMaxStreamBytes) {
-        failed_ = true;
-        return false;
-    }
-    ++bytesRead_;
-    const unsigned char u = static_cast<unsigned char>(ch);
-    const auto isWs = [](unsigned char c) {
-        return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    auto shouldKey = [](void* u) -> bool {
+        return static_cast<XiaomiCityFilter*>(u)->depth_ == 2u;
     };
-
-    if (state_ == State::kInScalar) {
-        if (isWs(u) || u == ',' || u == '}' || u == ']') {
-            valLen_ = 0u;
-            state_ = State::kAfterValue;
-            if (isWs(u)) return true;
-        } else {
-            return true;
-        }
-    }
-
-    if (state_ == State::kInKey || state_ == State::kInString) {
-        if (u == '\0' || u < 0x20u) {
-            failed_ = true;
-            return false;
-        }
-        if (unicodeSkip_ > 0u) {
-            --unicodeSkip_;
-            return true;
-        }
-        if (inEscape_) {
-            inEscape_ = false;
-            if (ch == 'u') unicodeSkip_ = 4u;
-            else if (state_ == State::kInString && depth_ == 2u && count_ < kMaxCities &&
-                     valLen_ + 1u < sizeof(val_)) {
-                val_[valLen_++] = ch;
-            }
-            return true;
-        }
-        if (ch == '\\') {
-            inEscape_ = true;
-            return true;
-        }
-        if (ch == '"') {
-            if (state_ == State::kInKey) {
-                key_[keyLen_] = '\0';
-                state_ = State::kAfterKey;
-            } else {
-                val_[valLen_] = '\0';
-                if (depth_ == 2u && count_ < kMaxCities) {
-                    if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("name")) == 0) {
-                        copyTruncUtf8(cur_.name, sizeof(cur_.name), val_);
-                    } else if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("affiliation")) == 0) {
-                        copyTruncUtf8(cur_.affiliation, sizeof(cur_.affiliation), val_);
-                    } else if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("locationKey")) == 0) {
-                        copyTruncUtf8(cur_.locationKey, sizeof(cur_.locationKey), val_);
-                    }
-                }
-                valLen_ = 0u;
-                state_ = State::kAfterValue;
-            }
-            return true;
-        }
-        if (state_ == State::kInKey) {
-            if (depth_ == 2u && keyLen_ + 1u < sizeof(key_)) key_[keyLen_++] = ch;
-        } else if (depth_ == 2u && count_ < kMaxCities && valLen_ + 1u < sizeof(val_)) {
-            val_[valLen_++] = ch;
+    auto shouldVal = [](void* u) -> bool {
+        const auto* f = static_cast<XiaomiCityFilter*>(u);
+        return f->depth_ == 2u && f->count_ < kMaxCities;
+    };
+    auto onLeaf = [](void* u, const char* text) -> bool {
+        auto* f = static_cast<XiaomiCityFilter*>(u);
+        if (INKSLIP_PGM_STRCMP(f->key_, INKSLIP_PSTR("name")) == 0) {
+            copyTruncUtf8(f->cur_.name, sizeof(f->cur_.name), text);
+        } else if (INKSLIP_PGM_STRCMP(f->key_, INKSLIP_PSTR("affiliation")) == 0) {
+            copyTruncUtf8(f->cur_.affiliation, sizeof(f->cur_.affiliation), text);
+        } else if (INKSLIP_PGM_STRCMP(f->key_, INKSLIP_PSTR("locationKey")) == 0) {
+            copyTruncUtf8(f->cur_.locationKey, sizeof(f->cur_.locationKey), text);
         }
         return true;
-    }
-
-    if (isWs(u)) return true;
-
-    if (state_ == State::kAfterKey) {
-        if (ch != ':') {
-            failed_ = true;
-            return false;
-        }
-        expectingKey_ = false;
-        state_ = State::kValueStart;
+    };
+    auto onComma = [](void* u) -> bool {
+        auto* f = static_cast<XiaomiCityFilter*>(u);
+        const bool topIsArray = (f->arrDepthMask_ & (1u << (f->depth_ - 1u))) != 0u;
+        f->key_[0] = '\0';
+        f->keyLen_ = 0u;
+        f->expectingKey_ = !topIsArray;
+        f->state_ = State::kValueStart;
         return true;
-    }
-
-    if (state_ == State::kAfterValue) {
-        if (depth_ == 0u) {
-            failed_ = true;
-            return false;
-        }
-        const bool topIsArray = (arrDepthMask_ & (1u << (depth_ - 1u))) != 0u;
-        if (ch == ',') {
-            key_[0] = '\0';
-            keyLen_ = 0u;
-            expectingKey_ = !topIsArray;
-            state_ = State::kValueStart;
+    };
+    auto onContainer = [](void* u, bool open, bool isArray) -> bool {
+        auto* f = static_cast<XiaomiCityFilter*>(u);
+        if (open) {
+            if (f->depth_ >= 8u || (f->depth_ == 0u && !isArray)) return false;
+            if (isArray) f->arrDepthMask_ |= static_cast<uint8_t>(1u << f->depth_);
+            else f->arrDepthMask_ &= static_cast<uint8_t>(~(1u << f->depth_));
+            ++f->depth_;
+            if (!isArray && f->depth_ == 2u) f->cur_ = XiaomiCity{};
+            f->key_[0] = '\0';
+            f->keyLen_ = 0u;
+            f->expectingKey_ = !isArray;
+            f->state_ = State::kValueStart;
             return true;
         }
-        if (ch == '}' || ch == ']') {
-            const bool isArray = (ch == ']');
-            if (topIsArray != isArray) {
-                failed_ = true;
-                return false;
-            }
-            if (!isArray && depth_ == 2u && count_ < kMaxCities &&
-                cur_.name[0] != '\0' && cur_.locationKey[0] != '\0') {
-                cities_[count_++] = cur_;
-            }
-            --depth_;
-            key_[0] = '\0';
-            keyLen_ = 0u;
-            expectingKey_ = false;
-            state_ = State::kAfterValue;
-            return true;
+        if (f->depth_ == 0u) return false;
+        const bool topIsArray = (f->arrDepthMask_ & (1u << (f->depth_ - 1u))) != 0u;
+        if (topIsArray != isArray) return false;
+        if (f->state_ == State::kAfterValue && !isArray && f->depth_ == 2u &&
+            f->count_ < kMaxCities && f->cur_.name[0] != '\0' && f->cur_.locationKey[0] != '\0') {
+            f->cities_[f->count_++] = f->cur_;
         }
-        failed_ = true;
-        return false;
-    }
-
-    // kValueStart
-    if (ch == '{' || ch == '[') {
-        const bool isArray = (ch == '[');
-        if (depth_ >= 8u || (depth_ == 0u && !isArray)) {
-            failed_ = true;
-            return false;
-        }
-        if (isArray) arrDepthMask_ |= static_cast<uint8_t>(1u << depth_);
-        else arrDepthMask_ &= static_cast<uint8_t>(~(1u << depth_));
-        ++depth_;
-        if (!isArray && depth_ == 2u) cur_ = XiaomiCity{};
-        key_[0] = '\0';
-        keyLen_ = 0u;
-        expectingKey_ = !isArray;
-        state_ = State::kValueStart;
+        --f->depth_;
+        f->key_[0] = '\0';
+        f->keyLen_ = 0u;
+        f->expectingKey_ = false;
+        f->state_ = State::kAfterValue;
         return true;
-    }
-    if (ch == '}' || ch == ']') {
-        if (depth_ == 0u) {
-            failed_ = true;
-            return false;
-        }
-        const bool topIsArray = (arrDepthMask_ & (1u << (depth_ - 1u))) != 0u;
-        const bool isArray = (ch == ']');
-        if (topIsArray != isArray) {
-            failed_ = true;
-            return false;
-        }
-        --depth_;
-        expectingKey_ = false;
-        state_ = State::kAfterValue;
-        return true;
-    }
-    if (ch == '"') {
-        if (expectingKey_) state_ = State::kInKey;
-        else {
-            valLen_ = 0u;
-            val_[0] = '\0';
-            state_ = State::kInString;
-        }
-        return true;
-    }
-    if (ch == '-' || (ch >= '0' && ch <= '9') || ch == 't' || ch == 'f' || ch == 'n') {
-        state_ = State::kInScalar;
-        return true;
-    }
-    failed_ = true;
-    return false;
+    };
+    const StreamJsonLexer lex{
+        reinterpret_cast<uint8_t*>(&state_), &depth_, &inEscape_, &unicodeSkip_, &expectingKey_,
+        &failed_, &bytesRead_, kMaxStreamBytes, key_, sizeof(key_), &keyLen_, val_, sizeof(val_),
+        &valLen_, false, this, shouldKey, shouldVal, onLeaf, onComma, onContainer,
+    };
+    return stepStreamJson(lex, ch);
 }
 
 WeatherCondCode mapChineseWeatherText(const char* text) {
@@ -1302,82 +1268,148 @@ bool parseWindScaleText(const char* text, int& out) {
     return true;
 }
 
+bool readOptionalInt(FlexJson& c, int minVal, int maxVal, int& out, bool& got) {
+    char val[28];
+    bool isNull = false;
+    if (!c.readOptionalScalarText(val, sizeof(val), isNull)) return false;
+    int tmp = 0;
+    if (!isNull && parseIntRange(val, minVal, maxVal, tmp)) {
+        out = tmp;
+        got = true;
+    }
+    return true;
+}
+
+bool readOptionalWind(FlexJson& c, int& out, bool& got) {
+    char val[28];
+    bool isNull = false;
+    if (!c.readOptionalScalarText(val, sizeof(val), isNull)) return false;
+    int tmp = -1;
+    if (!isNull && parseWindScaleText(val, tmp)) {
+        out = tmp;
+        got = true;
+    }
+    return true;
+}
+
+void storeForecastDay(WeatherSnapshot& inout, uint8_t& count, WeatherForecastDay day,
+                      uint8_t condCode, int dayPop) {
+    if (day.lowC > day.highC) {
+        const int8_t tmp = day.lowC;
+        day.lowC = day.highC;
+        day.highC = tmp;
+    }
+    inout.days[count] = day;
+    inout.dayCondCodes[count] = condCode;
+    inout.dayPopPct[count] =
+        dayPop >= 0 ? static_cast<uint8_t>(dayPop) : WeatherSnapshot::kMetricUnknown;
+    inout.dayLabelSlots[count] = static_cast<uint8_t>(
+        count == 0u ? WeatherDaySlot::kToday
+                    : (count == 1u ? WeatherDaySlot::kTomorrow : WeatherDaySlot::kDay3));
+    if (count == 0u) {
+        inout.minTenths = static_cast<int16_t>(day.lowC * 10);
+        inout.maxTenths = static_cast<int16_t>(day.highC * 10);
+    }
+    ++count;
+}
+
 bool parseSeniverseNow(const char* json, WeatherSnapshot& inout) {
     if (!json) return false;
+    struct Ctx {
+        WeatherSnapshot* snap;
+        bool gotTemp;
+        bool gotCond;
+    } ctx{&inout, false, false};
+
+    auto onLoc = [](const char* lk, FlexJson& c, void* u) -> bool {
+        auto* x = static_cast<Ctx*>(u);
+        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("name")) == 0) {
+            char buf[32];
+            if (!c.readString(buf, sizeof(buf))) return false;
+            copyTruncUtf8(x->snap->city, sizeof(x->snap->city), buf);
+            return true;
+        }
+        return c.skipValue();
+    };
+    auto onNow = [](const char* nk, FlexJson& c, void* u) -> bool {
+        auto* x = static_cast<Ctx*>(u);
+        char val[28];
+        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("text")) == 0) {
+            if (!c.readString(val, sizeof(val))) return false;
+            copyTruncUtf8(x->snap->condition, sizeof(x->snap->condition), val);
+            x->gotCond = val[0] != '\0';
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("code")) == 0) {
+            int code = -1;
+            bool got = false;
+            if (!readOptionalInt(c, 0, 99, code, got)) return false;
+            if (got) {
+                x->snap->condCode = static_cast<uint8_t>(mapSeniverseCode(code));
+                if (x->snap->condCode != 0u) x->gotCond = true;
+            }
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("temperature")) == 0) {
+            if (!c.readScalarText(val, sizeof(val))) return false;
+            int16_t t = 0;
+            if (!WeatherStore::parseTenths(val, t)) return false;
+            x->snap->tempTenths = t;
+            x->gotTemp = true;
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("humidity")) == 0) {
+            int h = 0;
+            bool got = false;
+            if (!readOptionalInt(c, 0, 100, h, got)) return false;
+            if (got) x->snap->humidityPct = static_cast<uint8_t>(h);
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("wind_scale")) == 0) {
+            int ws = -1;
+            bool got = false;
+            if (!readOptionalWind(c, ws, got)) return false;
+            if (got) x->snap->windScale = static_cast<uint8_t>(ws);
+            return true;
+        }
+        return c.skipValue();
+    };
+    struct Handlers {
+        FlexJson::ObjFn loc;
+        FlexJson::ObjFn now;
+    } h{onLoc, onNow};
+    struct Wrap {
+        Ctx* ctx;
+        Handlers* h;
+    } wrap{&ctx, &h};
+
+    auto onResult = [](const char* rk, FlexJson& c, void* u) -> bool {
+        auto* w = static_cast<Wrap*>(u);
+        if (INKSLIP_PGM_STRCMP(rk, INKSLIP_PSTR("location")) == 0) return c.forEachObject(w->h->loc, w->ctx);
+        if (INKSLIP_PGM_STRCMP(rk, INKSLIP_PSTR("now")) == 0) return c.forEachObject(w->h->now, w->ctx);
+        return c.skipValue();
+    };
+    struct ArrWrap {
+        Wrap* wrap;
+        FlexJson::ObjFn resFn;
+    } aw{&wrap, onResult};
+    auto onArr = [](uint8_t idx, FlexJson& c, void* u) -> bool {
+        auto* a = static_cast<ArrWrap*>(u);
+        return idx == 0u ? c.forEachObject(a->resFn, a->wrap) : c.skipValue();
+    };
+    struct RootWrap {
+        ArrWrap* aw;
+        FlexJson::ArrFn arrFn;
+    } rw{&aw, onArr};
+    auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
+        auto* r = static_cast<RootWrap*>(u);
+        return INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("results")) == 0 ? c.forEachArray(r->arrFn, r->aw)
+                                                                     : c.skipValue();
+    };
+
     FlexJson cur(json);
-    bool gotTemp = false;
-    bool gotCond = false;
-
-    const bool ok = cur.forEachObject([&](const char* key, FlexJson& c) -> bool {
-        if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("results")) != 0) return c.skipValue();
-        return c.forEachArray([&](uint8_t idx, FlexJson& c2) -> bool {
-            if (idx != 0u) return c2.skipValue();
-            return c2.forEachObject([&](const char* rk, FlexJson& c3) -> bool {
-                if (INKSLIP_PGM_STRCMP(rk, INKSLIP_PSTR("location")) == 0) {
-                    return c3.forEachObject([&](const char* lk, FlexJson& c4) -> bool {
-                        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("name")) == 0) {
-                            char buf[32];
-                            if (!c4.readString(buf, sizeof(buf))) return false;
-                            copyTruncUtf8(inout.city, sizeof(inout.city), buf);
-                            return true;
-                        }
-                        return c4.skipValue();
-                    });
-                }
-                if (INKSLIP_PGM_STRCMP(rk, INKSLIP_PSTR("now")) == 0) {
-                    return c3.forEachObject([&](const char* nk, FlexJson& c4) -> bool {
-                        char val[28];
-                        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("text")) == 0) {
-                            if (!c4.readString(val, sizeof(val))) return false;
-                            copyTruncUtf8(inout.condition, sizeof(inout.condition), val);
-                            gotCond = val[0] != '\0';
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("code")) == 0) {
-                            bool isNull = false;
-                            if (!c4.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int code = -1;
-                            if (!isNull && parseIntRange(val, 0, 99, code)) {
-                                inout.condCode = static_cast<uint8_t>(mapSeniverseCode(code));
-                                if (inout.condCode != 0u) gotCond = true;
-                            }
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("temperature")) == 0) {
-                            if (!c4.readScalarText(val, sizeof(val))) return false;
-                            int16_t t = 0;
-                            if (!WeatherStore::parseTenths(val, t)) return false;
-                            inout.tempTenths = t;
-                            gotTemp = true;
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("humidity")) == 0) {
-                            bool isNull = false;
-                            if (!c4.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int h = 0;
-                            if (!isNull && parseIntRange(val, 0, 100, h)) {
-                                inout.humidityPct = static_cast<uint8_t>(h);
-                            }
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("wind_scale")) == 0) {
-                            bool isNull = false;
-                            if (!c4.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int ws = -1;
-                            if (!isNull && parseWindScaleText(val, ws)) {
-                                inout.windScale = static_cast<uint8_t>(ws);
-                            }
-                            return true;
-                        }
-                        return c4.skipValue();
-                    });
-                }
-                return c3.skipValue();
-            });
-        });
-    });
-
-    if (!ok || !gotTemp || !gotCond) return false;
+    const bool ok = cur.forEachObject(onRoot, &rw);
+    if (!ok || !ctx.gotTemp || !ctx.gotCond) return false;
     if (inout.condCode == 0u && inout.condition[0] != '\0') {
         inout.condCode = static_cast<uint8_t>(mapChineseWeatherText(inout.condition));
     }
@@ -1386,276 +1418,288 @@ bool parseSeniverseNow(const char* json, WeatherSnapshot& inout) {
 
 bool parseSeniverseDaily(const char* json, WeatherSnapshot& inout) {
     if (!json) return false;
+    struct Ctx {
+        WeatherSnapshot* snap;
+        uint8_t count;
+    } ctx{&inout, 0u};
+
+    struct DayCtx {
+        WeatherForecastDay day{};
+        uint8_t condCode = 0u;
+        bool hasLow = false;
+        bool hasHigh = false;
+        int dayHumi = -1;
+        int dayWind = -1;
+        int dayPop = -1;
+    };
+    auto onDayField = [](const char* dk, FlexJson& c, void* u) -> bool {
+        auto* d = static_cast<DayCtx*>(u);
+        char val[28];
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("text_day")) == 0) {
+            if (!c.readString(val, sizeof(val))) return false;
+            copyTruncUtf8(d->day.cond, sizeof(d->day.cond), val);
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("code_day")) == 0) {
+            int code = -1;
+            bool got = false;
+            if (!readOptionalInt(c, 0, 99, code, got)) return false;
+            if (got) d->condCode = static_cast<uint8_t>(mapSeniverseCode(code));
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("low")) == 0 ||
+            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("high")) == 0) {
+            const bool isLow = (dk[0] == 'l');
+            if (!c.readScalarText(val, sizeof(val))) return false;
+            int v = 0;
+            if (!parseIntRange(val, -60, 70, v)) return false;
+            if (isLow) { d->day.lowC = static_cast<int8_t>(v); d->hasLow = true; }
+            else { d->day.highC = static_cast<int8_t>(v); d->hasHigh = true; }
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("humidity")) == 0) {
+            bool got = false;
+            return readOptionalInt(c, 0, 100, d->dayHumi, got);
+        }
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("wind_scale")) == 0) {
+            bool got = false;
+            return readOptionalWind(c, d->dayWind, got);
+        }
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("precip")) == 0 ||
+            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("pop")) == 0) {
+            bool got = false;
+            return readOptionalInt(c, 0, 100, d->dayPop, got);
+        }
+        return c.skipValue();
+    };
+    struct DailyWrap {
+        Ctx* ctx;
+        FlexJson::ObjFn dayFn;
+    } dw{&ctx, onDayField};
+    auto onDailyItem = [](uint8_t di, FlexJson& c, void* u) -> bool {
+        if (di >= 3u) return c.skipValue();
+        auto* w = static_cast<DailyWrap*>(u);
+        DayCtx d{};
+        if (!c.forEachObject(w->dayFn, &d) || !d.hasLow || !d.hasHigh) return false;
+        if (d.condCode == 0u && d.day.cond[0] != '\0') {
+            d.condCode = static_cast<uint8_t>(mapChineseWeatherText(d.day.cond));
+        }
+        const bool first = (w->ctx->count == 0u);
+        storeForecastDay(*w->ctx->snap, w->ctx->count, d.day, d.condCode, d.dayPop);
+        if (first) {
+            if (w->ctx->snap->humidityPct == WeatherSnapshot::kMetricUnknown && d.dayHumi >= 0) {
+                w->ctx->snap->humidityPct = static_cast<uint8_t>(d.dayHumi);
+            }
+            if (w->ctx->snap->windScale == WeatherSnapshot::kMetricUnknown && d.dayWind >= 0) {
+                w->ctx->snap->windScale = static_cast<uint8_t>(d.dayWind);
+            }
+        }
+        return true;
+    };
+    struct ResWrap {
+        DailyWrap* dw;
+        FlexJson::ArrFn dailyFn;
+    } rw{&dw, onDailyItem};
+    auto onResult = [](const char* rk, FlexJson& c, void* u) -> bool {
+        auto* r = static_cast<ResWrap*>(u);
+        return INKSLIP_PGM_STRCMP(rk, INKSLIP_PSTR("daily")) == 0 ? c.forEachArray(r->dailyFn, r->dw)
+                                                                  : c.skipValue();
+    };
+    struct ArrWrap {
+        ResWrap* rw;
+        FlexJson::ObjFn resFn;
+    } aw{&rw, onResult};
+    auto onArr = [](uint8_t idx, FlexJson& c, void* u) -> bool {
+        auto* a = static_cast<ArrWrap*>(u);
+        return idx == 0u ? c.forEachObject(a->resFn, a->rw) : c.skipValue();
+    };
+    struct RootWrap {
+        ArrWrap* aw;
+        FlexJson::ArrFn arrFn;
+    } rootW{&aw, onArr};
+    auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
+        auto* r = static_cast<RootWrap*>(u);
+        return INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("results")) == 0 ? c.forEachArray(r->arrFn, r->aw)
+                                                                     : c.skipValue();
+    };
+
     FlexJson cur(json);
-    uint8_t count = 0u;
-
-    const bool ok = cur.forEachObject([&](const char* key, FlexJson& c) -> bool {
-        if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("results")) != 0) return c.skipValue();
-        return c.forEachArray([&](uint8_t idx, FlexJson& c2) -> bool {
-            if (idx != 0u) return c2.skipValue();
-            return c2.forEachObject([&](const char* rk, FlexJson& c3) -> bool {
-                if (INKSLIP_PGM_STRCMP(rk, INKSLIP_PSTR("daily")) != 0) return c3.skipValue();
-                return c3.forEachArray([&](uint8_t di, FlexJson& c4) -> bool {
-                    if (di >= 3u) return c4.skipValue();
-                    WeatherForecastDay day{};
-                    uint8_t condCode = 0u;
-                    bool hasLow = false;
-                    bool hasHigh = false;
-                    int dayHumi = -1;
-                    int dayWind = -1;
-                    int dayPop = -1;
-                    const bool dayOk = c4.forEachObject([&](const char* dk, FlexJson& c5) -> bool {
-                        char val[28];
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("text_day")) == 0) {
-                            if (!c5.readString(val, sizeof(val))) return false;
-                            copyTruncUtf8(day.cond, sizeof(day.cond), val);
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("code_day")) == 0) {
-                            bool isNull = false;
-                            if (!c5.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int code = -1;
-                            if (!isNull && parseIntRange(val, 0, 99, code)) {
-                                condCode = static_cast<uint8_t>(mapSeniverseCode(code));
-                            }
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("low")) == 0) {
-                            if (!c5.readScalarText(val, sizeof(val))) return false;
-                            int v = 0;
-                            if (!parseIntRange(val, -60, 70, v)) return false;
-                            day.lowC = static_cast<int8_t>(v);
-                            hasLow = true;
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("high")) == 0) {
-                            if (!c5.readScalarText(val, sizeof(val))) return false;
-                            int v = 0;
-                            if (!parseIntRange(val, -60, 70, v)) return false;
-                            day.highC = static_cast<int8_t>(v);
-                            hasHigh = true;
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("humidity")) == 0) {
-                            bool isNull = false;
-                            if (!c5.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int h = 0;
-                            if (!isNull && parseIntRange(val, 0, 100, h)) dayHumi = h;
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("wind_scale")) == 0) {
-                            bool isNull = false;
-                            if (!c5.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int ws = -1;
-                            if (!isNull && parseWindScaleText(val, ws)) dayWind = ws;
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("precip")) == 0 ||
-                            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("pop")) == 0) {
-                            bool isNull = false;
-                            if (!c5.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int p = -1;
-                            if (!isNull && parseIntRange(val, 0, 100, p)) dayPop = p;
-                            return true;
-                        }
-                        return c5.skipValue();
-                    });
-                    if (!dayOk || !hasLow || !hasHigh) return false;
-                    if (day.lowC > day.highC) {
-                        const int8_t tmp = day.lowC;
-                        day.lowC = day.highC;
-                        day.highC = tmp;
-                    }
-                    if (condCode == 0u && day.cond[0] != '\0') {
-                        condCode = static_cast<uint8_t>(mapChineseWeatherText(day.cond));
-                    }
-                    inout.days[count] = day;
-                    inout.dayCondCodes[count] = condCode;
-                    inout.dayPopPct[count] =
-                        dayPop >= 0 ? static_cast<uint8_t>(dayPop) : WeatherSnapshot::kMetricUnknown;
-                    inout.dayLabelSlots[count] = static_cast<uint8_t>(
-                        count == 0u ? WeatherDaySlot::kToday
-                                    : (count == 1u ? WeatherDaySlot::kTomorrow
-                                                   : WeatherDaySlot::kDay3));
-                    if (count == 0u) {
-                        inout.minTenths = static_cast<int16_t>(day.lowC * 10);
-                        inout.maxTenths = static_cast<int16_t>(day.highC * 10);
-                        if (inout.humidityPct == WeatherSnapshot::kMetricUnknown && dayHumi >= 0) {
-                            inout.humidityPct = static_cast<uint8_t>(dayHumi);
-                        }
-                        if (inout.windScale == WeatherSnapshot::kMetricUnknown && dayWind >= 0) {
-                            inout.windScale = static_cast<uint8_t>(dayWind);
-                        }
-                    }
-                    ++count;
-                    return true;
-                });
-            });
-        });
-    });
-
-    if (!ok || count == 0u) return false;
-    inout.forecastCount = count;
+    const bool ok = cur.forEachObject(onRoot, &rootW);
+    if (!ok || ctx.count == 0u) return false;
+    inout.forecastCount = ctx.count;
     return true;
 }
 
 bool parseAmapLive(const char* json, WeatherSnapshot& inout) {
     if (!json) return false;
-    FlexJson cur(json);
-    bool statusOk = false;
-    bool gotTemp = false;
-    bool gotCond = false;
+    struct Ctx {
+        WeatherSnapshot* snap;
+        bool statusOk;
+        bool gotTemp;
+        bool gotCond;
+    } ctx{&inout, false, false, false};
 
-    const bool ok = cur.forEachObject([&](const char* key, FlexJson& c) -> bool {
+    auto onLive = [](const char* lk, FlexJson& c, void* u) -> bool {
+        auto* x = static_cast<Ctx*>(u);
+        char val[32];
+        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("city")) == 0) {
+            if (!c.readString(val, sizeof(val))) return false;
+            copyTruncUtf8(x->snap->city, sizeof(x->snap->city), val);
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("weather")) == 0) {
+            if (!c.readString(val, sizeof(val))) return false;
+            copyTruncUtf8(x->snap->condition, sizeof(x->snap->condition), val);
+            x->snap->condCode = static_cast<uint8_t>(mapChineseWeatherText(val));
+            x->gotCond = val[0] != '\0';
+            return true;
+        }
+        const bool isTempFloat = (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("temperature_float")) == 0);
+        if (isTempFloat || INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("temperature")) == 0) {
+            if (!c.readScalarText(val, sizeof(val))) return false;
+            int16_t t = 0;
+            if (WeatherStore::parseTenths(val, t) && (!x->gotTemp || isTempFloat)) {
+                x->snap->tempTenths = t;
+                x->gotTemp = true;
+            }
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("humidity_float")) == 0 ||
+            INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("humidity")) == 0) {
+            int h = 0;
+            bool got = false;
+            if (!readOptionalInt(c, 0, 100, h, got)) return false;
+            if (got) x->snap->humidityPct = static_cast<uint8_t>(h);
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("windpower")) == 0) {
+            int ws = -1;
+            bool got = false;
+            if (!readOptionalWind(c, ws, got)) return false;
+            if (got) x->snap->windScale = static_cast<uint8_t>(ws);
+            return true;
+        }
+        return c.skipValue();
+    };
+    struct ArrWrap {
+        Ctx* ctx;
+        FlexJson::ObjFn liveFn;
+    } aw{&ctx, onLive};
+    auto onArr = [](uint8_t idx, FlexJson& c, void* u) -> bool {
+        auto* a = static_cast<ArrWrap*>(u);
+        return idx == 0u ? c.forEachObject(a->liveFn, a->ctx) : c.skipValue();
+    };
+    struct RootWrap {
+        ArrWrap* aw;
+        FlexJson::ArrFn arrFn;
+    } rw{&aw, onArr};
+    auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
+        auto* r = static_cast<RootWrap*>(u);
         if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("status")) == 0) {
             char val[8];
             if (!c.readScalarText(val, sizeof(val))) return false;
-            statusOk = (val[0] == '1' && val[1] == '\0');
+            r->aw->ctx->statusOk = (val[0] == '1' && val[1] == '\0');
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("lives")) != 0) return c.skipValue();
-        return c.forEachArray([&](uint8_t idx, FlexJson& c2) -> bool {
-            if (idx != 0u) return c2.skipValue();
-            return c2.forEachObject([&](const char* lk, FlexJson& c3) -> bool {
-                char val[32];
-                if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("city")) == 0) {
-                    if (!c3.readString(val, sizeof(val))) return false;
-                    copyTruncUtf8(inout.city, sizeof(inout.city), val);
-                    return true;
-                }
-                if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("weather")) == 0) {
-                    if (!c3.readString(val, sizeof(val))) return false;
-                    copyTruncUtf8(inout.condition, sizeof(inout.condition), val);
-                    inout.condCode = static_cast<uint8_t>(mapChineseWeatherText(val));
-                    gotCond = val[0] != '\0';
-                    return true;
-                }
-                const bool isTempFloat = (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("temperature_float")) == 0);
-                if (isTempFloat || INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("temperature")) == 0) {
-                    if (!c3.readScalarText(val, sizeof(val))) return false;
-                    int16_t t = 0;
-                    if (WeatherStore::parseTenths(val, t)) {
-                        if (!gotTemp || isTempFloat) {
-                            inout.tempTenths = t;
-                            gotTemp = true;
-                        }
-                    }
-                    return true;
-                }
-                if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("humidity_float")) == 0 ||
-                    INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("humidity")) == 0) {
-                    bool isNull = false;
-                    if (!c3.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                    int h = 0;
-                    if (!isNull && parseIntRange(val, 0, 100, h)) {
-                        inout.humidityPct = static_cast<uint8_t>(h);
-                    }
-                    return true;
-                }
-                if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("windpower")) == 0) {
-                    bool isNull = false;
-                    if (!c3.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                    int ws = -1;
-                    if (!isNull && parseWindScaleText(val, ws)) {
-                        inout.windScale = static_cast<uint8_t>(ws);
-                    }
-                    return true;
-                }
-                return c3.skipValue();
-            });
-        });
-    });
+        return INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("lives")) == 0 ? c.forEachArray(r->arrFn, r->aw)
+                                                                   : c.skipValue();
+    };
 
-    return ok && statusOk && gotTemp && gotCond;
+    FlexJson cur(json);
+    const bool ok = cur.forEachObject(onRoot, &rw);
+    return ok && ctx.statusOk && ctx.gotTemp && ctx.gotCond;
 }
 
 bool parseAmapForecast(const char* json, WeatherSnapshot& inout) {
     if (!json) return false;
-    FlexJson cur(json);
-    bool statusOk = false;
-    uint8_t count = 0u;
+    struct Ctx {
+        WeatherSnapshot* snap;
+        bool statusOk;
+        uint8_t count;
+    } ctx{&inout, false, 0u};
 
-    const bool ok = cur.forEachObject([&](const char* key, FlexJson& c) -> bool {
+    struct CastCtx {
+        WeatherForecastDay day{};
+        bool hasLow = false;
+        bool hasHigh = false;
+        int dayPop = -1;
+    };
+    auto onCastField = [](const char* dk, FlexJson& c, void* u) -> bool {
+        auto* d = static_cast<CastCtx*>(u);
+        char val[28];
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("dayweather")) == 0) {
+            if (!c.readString(val, sizeof(val))) return false;
+            copyTruncUtf8(d->day.cond, sizeof(d->day.cond), val);
+            return true;
+        }
+        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("pop")) == 0) {
+            bool got = false;
+            return readOptionalInt(c, 0, 100, d->dayPop, got);
+        }
+        const bool isNight = (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("nighttemp")) == 0 ||
+                              INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("nighttemp_float")) == 0);
+        if (isNight || INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("daytemp")) == 0 ||
+            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("daytemp_float")) == 0) {
+            if (!c.readScalarText(val, sizeof(val))) return false;
+            int v = 0;
+            if (parseIntRange(val, -60, 70, v)) {
+                if (isNight) { d->day.lowC = static_cast<int8_t>(v); d->hasLow = true; }
+                else { d->day.highC = static_cast<int8_t>(v); d->hasHigh = true; }
+            }
+            return true;
+        }
+        return c.skipValue();
+    };
+    struct CastWrap {
+        Ctx* ctx;
+        FlexJson::ObjFn castFn;
+    } cw{&ctx, onCastField};
+    auto onCastItem = [](uint8_t ci, FlexJson& c, void* u) -> bool {
+        if (ci >= 3u) return c.skipValue();
+        auto* w = static_cast<CastWrap*>(u);
+        CastCtx d{};
+        if (!c.forEachObject(w->castFn, &d) || !d.hasLow || !d.hasHigh) return false;
+        storeForecastDay(*w->ctx->snap, w->ctx->count, d.day,
+                         static_cast<uint8_t>(mapChineseWeatherText(d.day.cond)), d.dayPop);
+        return true;
+    };
+    struct FWrap {
+        CastWrap* cw;
+        FlexJson::ArrFn castArrFn;
+    } fw{&cw, onCastItem};
+    auto onForecastObj = [](const char* fk, FlexJson& c, void* u) -> bool {
+        auto* f = static_cast<FWrap*>(u);
+        return INKSLIP_PGM_STRCMP(fk, INKSLIP_PSTR("casts")) == 0 ? c.forEachArray(f->castArrFn, f->cw)
+                                                                  : c.skipValue();
+    };
+    struct ArrWrap {
+        FWrap* fw;
+        FlexJson::ObjFn fObjFn;
+    } aw{&fw, onForecastObj};
+    auto onArr = [](uint8_t idx, FlexJson& c, void* u) -> bool {
+        auto* a = static_cast<ArrWrap*>(u);
+        return idx == 0u ? c.forEachObject(a->fObjFn, a->fw) : c.skipValue();
+    };
+    struct RootWrap {
+        ArrWrap* aw;
+        FlexJson::ArrFn arrFn;
+    } rw{&aw, onArr};
+    auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
+        auto* r = static_cast<RootWrap*>(u);
         if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("status")) == 0) {
             char val[8];
             if (!c.readScalarText(val, sizeof(val))) return false;
-            statusOk = (val[0] == '1' && val[1] == '\0');
+            r->aw->fw->cw->ctx->statusOk = (val[0] == '1' && val[1] == '\0');
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("forecasts")) != 0) return c.skipValue();
-        return c.forEachArray([&](uint8_t idx, FlexJson& c2) -> bool {
-            if (idx != 0u) return c2.skipValue();
-            return c2.forEachObject([&](const char* fk, FlexJson& c3) -> bool {
-                if (INKSLIP_PGM_STRCMP(fk, INKSLIP_PSTR("casts")) != 0) return c3.skipValue();
-                return c3.forEachArray([&](uint8_t ci, FlexJson& c4) -> bool {
-                    if (ci >= 3u) return c4.skipValue();
-                    WeatherForecastDay day{};
-                    bool hasLow = false;
-                    bool hasHigh = false;
-                    int dayPop = -1;
-                    const bool dayOk = c4.forEachObject([&](const char* dk, FlexJson& c5) -> bool {
-                        char val[28];
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("dayweather")) == 0) {
-                            if (!c5.readString(val, sizeof(val))) return false;
-                            copyTruncUtf8(day.cond, sizeof(day.cond), val);
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("pop")) == 0) {
-                            bool isNull = false;
-                            if (!c5.readOptionalScalarText(val, sizeof(val), isNull)) return false;
-                            int p = -1;
-                            if (!isNull && parseIntRange(val, 0, 100, p)) dayPop = p;
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("nighttemp")) == 0 ||
-                            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("nighttemp_float")) == 0) {
-                            if (!c5.readScalarText(val, sizeof(val))) return false;
-                            int v = 0;
-                            if (parseIntRange(val, -60, 70, v)) {
-                                day.lowC = static_cast<int8_t>(v);
-                                hasLow = true;
-                            }
-                            return true;
-                        }
-                        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("daytemp")) == 0 ||
-                            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("daytemp_float")) == 0) {
-                            if (!c5.readScalarText(val, sizeof(val))) return false;
-                            int v = 0;
-                            if (parseIntRange(val, -60, 70, v)) {
-                                day.highC = static_cast<int8_t>(v);
-                                hasHigh = true;
-                            }
-                            return true;
-                        }
-                        return c5.skipValue();
-                    });
-                    if (!dayOk || !hasLow || !hasHigh) return false;
-                    if (day.lowC > day.highC) {
-                        const int8_t tmp = day.lowC;
-                        day.lowC = day.highC;
-                        day.highC = tmp;
-                    }
-                    inout.days[count] = day;
-                    inout.dayCondCodes[count] = static_cast<uint8_t>(mapChineseWeatherText(day.cond));
-                    inout.dayPopPct[count] =
-                        dayPop >= 0 ? static_cast<uint8_t>(dayPop) : WeatherSnapshot::kMetricUnknown;
-                    inout.dayLabelSlots[count] = static_cast<uint8_t>(
-                        count == 0u ? WeatherDaySlot::kToday
-                                    : (count == 1u ? WeatherDaySlot::kTomorrow
-                                                   : WeatherDaySlot::kDay3));
-                    if (count == 0u) {
-                        inout.minTenths = static_cast<int16_t>(day.lowC * 10);
-                        inout.maxTenths = static_cast<int16_t>(day.highC * 10);
-                    }
-                    ++count;
-                    return true;
-                });
-            });
-        });
-    });
+        return INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("forecasts")) == 0 ? c.forEachArray(r->arrFn, r->aw)
+                                                                       : c.skipValue();
+    };
 
-    if (!ok || !statusOk || count == 0u) return false;
-    inout.forecastCount = count;
+    FlexJson cur(json);
+    const bool ok = cur.forEachObject(onRoot, &rw);
+    if (!ok || !ctx.statusOk || ctx.count == 0u) return false;
+    inout.forecastCount = ctx.count;
     return true;
 }
 

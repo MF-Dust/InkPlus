@@ -8,6 +8,7 @@ inline struct FakeSpi {
     bool present = true;
     uint8_t command = 0;
     uint8_t border = 0;
+    uint8_t updateCtrl = 0;
     std::vector<uint8_t> data;
     std::vector<uint8_t> ram;
     void beginTransaction(SPISettings) {}
@@ -22,8 +23,12 @@ inline struct FakeSpi {
             ram.push_back(b);
         } else {
             if (command == 0x3C) border = b;
+            if (command == 0x22) updateCtrl = b;
             data.push_back(b);
         }
         return 0;
+    }
+    void writeBytes(const uint8_t* buf, uint32_t len) {
+        for (uint32_t i = 0; i < len; ++i) (void)transfer(buf[i]);
     }
 } SPI;

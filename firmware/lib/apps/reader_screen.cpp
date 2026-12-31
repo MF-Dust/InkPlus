@@ -180,6 +180,7 @@ void ReaderScreen::onEnter(runtime::ScreenContext& ctx) {
     bookPath_[0] = '\0';
     currentOffset_ = 0u;
     currentPage_ = 0u;
+    lastTurnMs_ = 0u;
     progressDirty_ = false;
     unsavedTurns_ = 0u;
     mountWorkspaceAndBook(ctx, bookPath, false);
@@ -236,6 +237,7 @@ void ReaderScreen::turnTo(runtime::ScreenContext& ctx, uint32_t offset, uint32_t
     using services::i18n::StrId;
     currentOffset_ = offset;
     currentPage_ = page;
+    lastTurnMs_ = ctx.state.nowMs;
     progressDirty_ = layoutDirty_ = true;
     ctx.readingRun.onPageTurn(ctx.state.nowMs, 1u);
     if (++unsavedTurns_ >= 5u && !persistProgress(ctx)) {
@@ -388,6 +390,8 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
 
         if (layoutDirty_ || !ws->doc.isOpen() || page_.readError || ws->pageIndex.isComplete() ||
             (!jumpPage_ && ws->pageIndex.nextOffset() > currentOffset_)) return;
+        // Yield CPU and SPI/SD bandwidth during rapid consecutive page turns.
+        if (!jumpPage_ && lastTurnMs_ > 0u && (ev.timestampMs - lastTurnMs_) < 250u) return;
         gfx::EmergencyFont fallback;
         gfx::FontRenderer font(ws->externalFont.isOpen()
                                    ? static_cast<const gfx::IFontSource*>(&ws->externalFont)

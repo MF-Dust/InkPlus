@@ -88,16 +88,30 @@ void test_refresh_scheduler_keeps_partial_damage_and_periodic_clean() {
     TEST_ASSERT_EQUAL_INT16(296, forced.w);
     TEST_ASSERT_EQUAL_UINT16(0u, scheduler.partialCount());
 
-    // Periodic full clean remains independent of damage size.
+    // Area-weighted periodic full clean: full-page turns count as 1 page each;
+    // small focus/row updates count as 1/4 page each so browsing lists does not flash prematurely.
     scheduler.resetPartialCount();
     scheduler.setFullCleanInterval(2);
-    core::Rect row{0, 32, 296, 16};
+    core::Rect pageRect = viewport;
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kPartialRect),
-                            static_cast<uint8_t>(scheduler.plan(row, viewport, false)));
+                            static_cast<uint8_t>(scheduler.plan(pageRect, viewport, false)));
     TEST_ASSERT_EQUAL_UINT16(1u, scheduler.partialCount());
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kFullClean),
-                            static_cast<uint8_t>(scheduler.plan(row, viewport, false)));
+                            static_cast<uint8_t>(scheduler.plan(pageRect, viewport, false)));
     TEST_ASSERT_EQUAL_UINT16(0u, scheduler.partialCount());
+
+    core::Rect row{0, 32, 296, 16};
+    for (int i = 0; i < 7; ++i) {
+        core::Rect r = row;
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kPartialRect),
+                                static_cast<uint8_t>(scheduler.plan(r, viewport, false)));
+    }
+    TEST_ASSERT_EQUAL_UINT16(7u, scheduler.partialWeight());
+    TEST_ASSERT_EQUAL_UINT16(1u, scheduler.partialCount());
+    core::Rect r8 = row;
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kFullClean),
+                            static_cast<uint8_t>(scheduler.plan(r8, viewport, false)));
+    TEST_ASSERT_EQUAL_UINT16(0u, scheduler.partialWeight());
 }
 
 void test_compositor_4layer_damage_and_overlay_recovery() {
@@ -213,6 +227,14 @@ void test_list_scroll_below_system_bar_keeps_partial_window() {
     TEST_ASSERT_TRUE(delta.changed);
     TEST_ASSERT_TRUE(delta.scrolled);
 
+    // Unchanged damage is skipped without flushing or incrementing partial count.
+    comp.invalidate(delta.damage);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kNone),
+                            static_cast<uint8_t>(comp.commit(canvas, font, panel)));
+    TEST_ASSERT_EQUAL_UINT32(0u, comp.partialRefreshCount());
+
+    // Mutate pixels inside delta.damage to verify partial window remains below SystemBar.
+    canvas.fillRect(0, 24, 16, 16, true);
     comp.invalidate(delta.damage);
     const core::RefreshMode mode = comp.commit(canvas, font, panel);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::RefreshMode::kPartialRect),
@@ -546,6 +568,7 @@ void test_async_panel_busy_completion_and_timeout_recovery() {
     TEST_ASSERT_FALSE(panel.isBusy());
 
     // 4. Async completion timeout -> restores submitted damage and records kTimeout cleanly
+    canvas.fillRect(0, 0, 16, 16, true);
     comp.invalidate({0, 0, 64, 16});
     panel.remainingPolls = 1u;
     panel.failOnComplete = true;
@@ -820,6 +843,81 @@ void test_listview_option_kinds_and_partial_focus_redraw() {
     TEST_ASSERT_EQUAL_INT(0, std::memcmp(cPart.data(), cFull.data(), cFull.bufferBytes()));
 }
 
+template <uint16_t W, uint16_t H>
+static void verify_opaque_dialogs_partial_parity() {
+    struct CountingScreen final : compositor::ILayer {
+        core::Rect bounds(core::Rect vp) const override { return vp; }
+        void render(gfx::Canvas& canvas, const gfx::FontRenderer&, core::Rect vp, core::Rect) override {
+            ++renderCalls;
+            canvas.fillRect(vp, true);  // Dark background to verify opaque() hides it completely
+        }
+        uint32_t renderCalls = 0u;
+    };
+    static gfx::StaticFramebuffer<W, H> fbPart, fbFull;
+    gfx::Canvas cPart = fbPart.makeCanvas();
+    gfx::Canvas cFull = fbFull.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    SpyPanel panel;
+    CountingScreen bg;
+    compositor::Compositor comp;
+    uikit::OverlaySlot slot;
+
+    comp.setViewport(cPart.bounds());
+    comp.setSystemBarEnabled(false);
+    comp.scheduler().setPeriodicFullCleanEnabled(false);
+    comp.setScreen(&bg, true);
+    comp.commit(cPart, font, panel);
+
+    auto checkOverlay = [&](compositor::IOverlay* ov, std::initializer_list<core::Action> actions) {
+        TEST_ASSERT_TRUE(ov->opaque());
+        comp.setOverlay(ov);
+        comp.commit(cPart, font, panel);
+        for (core::Action a : actions) {
+            core::DialogResultData res{};
+            bool dismissed = false;
+            TEST_ASSERT_TRUE(ov->onAction(a, res, dismissed));
+            TEST_ASSERT_FALSE(dismissed);
+            const core::Rect dmg = ov->actionDamage(cPart.bounds());
+            const uint32_t callsBefore = bg.renderCalls;
+            comp.invalidate(dmg);
+            comp.commit(cPart, font, panel);
+            // Because opaque() == true and actionDamage stays inside bounds(), L0 must NOT render.
+            TEST_ASSERT_EQUAL_UINT32(callsBefore, bg.renderCalls);
+            cFull.clear(true);
+            bg.render(cFull, font, cFull.bounds(), cFull.bounds());
+            ov->render(cFull, font, cFull.bounds(), cFull.bounds());
+            TEST_ASSERT_EQUAL_INT(0, std::memcmp(cFull.data(), cPart.data(), cPart.bufferBytes()));
+        }
+        comp.setOverlay(nullptr);
+        comp.commit(cPart, font, panel);
+        slot.dismiss();
+    };
+
+    checkOverlay(slot.emplace<uikit::ConfirmDialog>(1u, "Sleep", "Save and sleep?", "Cancel", "OK", false),
+                 {core::Action::kNext, core::Action::kPrev});
+    const char* items[6] = {"One", "Two", "Three", "Four", "Five", "Six"};
+    checkOverlay(slot.emplace<uikit::ActionSheet>(2u, "Actions", items, 6u, 0u),
+                 {core::Action::kNext, core::Action::kNext, core::Action::kNext,
+                  core::Action::kNext, core::Action::kPrev});
+    const char* opts[8] = {"A", "B", "C", "D", "E", "F", "G", "H"};
+    checkOverlay(slot.emplace<uikit::OptionPicker>(3u, "Pick", opts, 8u, 2u),
+                 {core::Action::kNext, core::Action::kNext, core::Action::kNext,
+                  core::Action::kPrev, core::Action::kNext});
+    checkOverlay(slot.emplace<uikit::StepperDialog>(4u, "Page", 10, 1, 500, 1, "",
+                                                    uikit::StepperFormat::kPageNumber),
+                 {core::Action::kNext, core::Action::kQuickHold, core::Action::kNext,
+                  core::Action::kQuickHold, core::Action::kPrev});
+    auto* msg = slot.emplace<uikit::MessageBox>(5u, "Info", "Opaque message body");
+    TEST_ASSERT_TRUE(msg->opaque());
+    slot.dismiss();
+}
+
+void test_all_dialogs_opaque_and_action_damage_parity() {
+    verify_opaque_dialogs_partial_parity<296, 128>();
+    verify_opaque_dialogs_partial_parity<400, 300>();
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_refresh_scheduler_keeps_partial_damage_and_periodic_clean);
@@ -836,6 +934,7 @@ int main() {
     RUN_TEST(test_listview_and_actionsheet_preserve_file_extension);
     RUN_TEST(test_listview_option_kinds_and_partial_focus_redraw);
     RUN_TEST(test_standard_dialogs_and_overlay_slot_budget);
+    RUN_TEST(test_all_dialogs_opaque_and_action_damage_parity);
     RUN_TEST(test_partial_redraw_matches_full_redraw_byte_for_byte_and_flush_recovery);
     RUN_TEST(test_async_panel_busy_completion_and_timeout_recovery);
     return UNITY_END();

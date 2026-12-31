@@ -136,8 +136,7 @@ void stopRssSync() {
     session->client.stop();
     delete session;
     session = nullptr;
-    radio.disconnect(true);
-    radio.mode(WIFI_OFF);
+    sleepRadio();
 }
 
 bool tickRssSync(runtime::WorkArena& arena, vfs::MountTable& fs, const services::Config& cfg, uint32_t now) {

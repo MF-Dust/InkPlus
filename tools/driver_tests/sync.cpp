@@ -8,6 +8,15 @@
 #include "net/transfer_server.h"
 #include "net/weather_sync.h"
 
+namespace platform {
+unsigned stopNetworkCalls = 0;
+void stopNetwork() {
+    ++stopNetworkCalls;
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+}
+}  // namespace platform
+
 namespace net {
 static bool transferSta = false;
 bool transferActive() { return transferSta; }

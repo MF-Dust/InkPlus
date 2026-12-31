@@ -185,13 +185,24 @@ uint16_t FontRenderer::measureText(const char* utf8) const {
 uint16_t FontRenderer::drawText(Canvas& canvas, int16_t x, int16_t y,
                                 const char* utf8, size_t len, bool black) const {
     if (!utf8 || len == 0) return 0;
+    const core::Rect clip = canvas.clipRect();
     const uint8_t eff = pixelSize();
+    const int16_t lh = static_cast<int16_t>(lineHeight());
+    const int16_t padY = static_cast<int16_t>(lh > eff ? lh : eff);
+    // Skip all glyph loads when the entire text line lies outside the active clip rect.
+    if (clip.empty() || y >= clip.bottom() || static_cast<int16_t>(y + padY) <= clip.y) {
+        return measureText(utf8, len);
+    }
     int16_t cx = x;
     size_t pos = 0;
     while (pos < len) {
         const Utf8Result r = decodeUtf8(utf8 + pos, len - pos);
         if (r.bytesConsumed == 0) break;
-        cx = static_cast<int16_t>(cx + drawCodepoint(canvas, cx, y, r.codepoint, eff, black));
+        const bool offClip = cx >= clip.right() ||
+                             static_cast<int16_t>(cx + static_cast<int16_t>(eff) * 2) <= clip.x;
+        const uint8_t adv = offClip ? measureCodepoint(r.codepoint, eff)
+                                    : drawCodepoint(canvas, cx, y, r.codepoint, eff, black);
+        cx = static_cast<int16_t>(cx + adv);
         pos += r.bytesConsumed;
     }
     return static_cast<uint16_t>(cx - x);
@@ -268,6 +279,11 @@ uint16_t FontRenderer::drawTextJustified(Canvas& canvas, int16_t x, int16_t y,
     const uint16_t remExtra = static_cast<uint16_t>(slack % gapCount);
     uint16_t errAcc = 0;
 
+    const core::Rect clip = canvas.clipRect();
+    const int16_t lh = static_cast<int16_t>(lineHeight());
+    const int16_t padY = static_cast<int16_t>(lh > eff ? lh : eff);
+    const bool lineCulled = clip.empty() || y >= clip.bottom() || static_cast<int16_t>(y + padY) <= clip.y;
+
     int16_t cx = x;
     pastIndent = false;
     hasPrev = false;
@@ -294,7 +310,11 @@ uint16_t FontRenderer::drawTextJustified(Canvas& canvas, int16_t x, int16_t y,
                 prevCp = r.codepoint;
             }
         }
-        cx = static_cast<int16_t>(cx + drawCodepoint(canvas, cx, y, r.codepoint, eff, black));
+        const bool offClip = lineCulled || cx >= clip.right() ||
+                             static_cast<int16_t>(cx + static_cast<int16_t>(eff) * 2) <= clip.x;
+        const uint8_t adv = offClip ? measureCodepoint(r.codepoint, eff)
+                                    : drawCodepoint(canvas, cx, y, r.codepoint, eff, black);
+        cx = static_cast<int16_t>(cx + adv);
         pos += r.bytesConsumed;
     }
     return static_cast<uint16_t>(cx - x);

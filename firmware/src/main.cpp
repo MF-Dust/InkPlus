@@ -1013,6 +1013,13 @@ core::Status prepareStandby(core::SleepReason reason, bool clearScreen) {
     // A long press can still be holding GPIO5 when it requests sleep.
     if (!gBus.waitSharedKeysReleased(1500u)) return core::Status::Fail(core::ErrorCode::kBusy);
     if (!gPanel.waitIdle(4500u)) return core::Status::Fail(core::ErrorCode::kTimeout);
+    const bool freezeClean =
+        !clearScreen && reason != core::SleepReason::kLowBattery &&
+        gRuntime.config().standbyMode == static_cast<uint8_t>(services::StandbyMode::kFreezePage) &&
+        gRuntime.compositor().scheduler().partialCount() == 0u;
+    if (freezeClean) {
+        return gPanel.hibernate();
+    }
     gfx::Canvas canvas = gFb.makeCanvas();
     if (clearScreen) {
         canvas.clear(true);
@@ -1279,7 +1286,13 @@ void loop() {
             }
         }
     }
-    if (!panelBusy && nowMs - gLastSensorMs >= plan.sensorIntervalMs) {
+    static bool prevNeedIndoor = false;
+    const bool needIndoor = gRuntime.topScreen() && gRuntime.topScreen()->wantsIndoorSensor();
+    const bool enteredIndoor = needIndoor && !prevNeedIndoor;
+    prevNeedIndoor = needIndoor;
+    if (!panelBusy && needIndoor &&
+        ((enteredIndoor && nowMs - gLastSensorMs >= 30000u) ||
+         nowMs - gLastSensorMs >= plan.sensorIntervalMs)) {
         gLastSensorMs = nowMs;
         float t = 0.0f, h = 0.0f;
         const bool ok = gSensors.readIndoor(t, h);
@@ -1299,6 +1312,9 @@ void loop() {
         refresh = gRuntime.render(canvas, font, gPanel);
         retryPending = failures != gRuntime.compositor().flushFailureCount();
         if (retryPending) failedAt = millis();
+    }
+    if (!keyDown && !gPanel.isBusy()) {
+        gPanel.tickIdle(nowMs);
     }
     const bool busyDone = wasBusy && !gPanel.isBusy();
     const bool changed = refresh != core::RefreshMode::kNone || act != core::Action::kNone || busyDone;

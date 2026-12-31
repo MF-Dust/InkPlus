@@ -90,6 +90,7 @@ public:
     virtual core::SleepPolicy sleepPolicy() const = 0;
     virtual bool wantsSystemBar() const { return true; }
     virtual bool wantsSystemBarClock() const { return true; }
+    virtual bool wantsIndoorSensor() const { return false; }
     virtual bool wantsPortrait() const { return false; }
     virtual const char* barTitle() const { return "InkSlip"; }
     // Writes the SystemBar title into a caller-owned stack buffer (default: barTitle()).
