@@ -3430,8 +3430,88 @@ void test_ux_bookmarks_clock_rss_portrait_and_single_image() {
     TEST_ASSERT_FALSE(rt.topScreen()->wantsPortrait());
 }
 
+void test_toc_fast_paging_and_window_navigation() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    static char book[3072];
+    size_t len = 0u;
+    uint32_t offsets[136]{};
+    for (int i = 1; i <= 135; ++i) {
+        offsets[i] = static_cast<uint32_t>(len);
+        len += static_cast<size_t>(std::snprintf(book + len, sizeof(book) - len, "Chapter %d\nbody\n", i));
+    }
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/many.txt", reinterpret_cast<const uint8_t*>(book), len));
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t t = 1000;
+    rt.start(canvas.bounds(), t);
+    rt.commands().push(core::Command::openBook("/books/many.txt"));
+    rt.processCommands();
+    auto* rdr = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    auto& ws = *rt.arena().reader();
+    for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+    TEST_ASSERT_EQUAL_UINT16(64u, ws.chapters.count());
+    TEST_ASSERT_TRUE(ws.chapters.hasMoreAfter(ws.doc.size()));
+
+    using A = core::Action;
+    auto act = [&](A a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++t));
+        rt.render(canvas, font, panel);
+    };
+    // Open TOC (item 0 of Reader menu)
+    act(A::kConfirm);
+    act(A::kConfirm);
+    // Toggle page-step mode with kQuickHold and advance down to bottom "Next Chapters" row
+    act(A::kQuickHold);
+    // 64 chapters + 1 "Next Chapters" row = 65 rows; stepping by 4 hits row 64 in 16 presses
+    for (int i = 0; i < 18; ++i) act(A::kNext);
+    // Toggle back to single-step mode and press Confirm on "Next Chapters"
+    act(A::kQuickHold);
+    act(A::kConfirm);
+    for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+    TEST_ASSERT_EQUAL_UINT16(64u, ws.chapters.count());
+    TEST_ASSERT_TRUE(ws.chapters.hasPrevWindow());
+    TEST_ASSERT_EQUAL_STRING("Chapter 65", ws.chapters.entry(0).title);
+    TEST_ASSERT_EQUAL_STRING("Chapter 128", ws.chapters.entry(63).title);
+
+    // Row 0 is now "Previous Chapters" -> Confirm returns to chapters 1..64
+    act(A::kConfirm);
+    for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+    TEST_ASSERT_FALSE(ws.chapters.hasPrevWindow());
+    TEST_ASSERT_EQUAL_STRING("Chapter 1", ws.chapters.entry(0).title);
+
+    // Confirm Chapter 1, jump by percent to ~75% (past chapter 64), open TOC -> "Scan From Here" is row 0
+    act(A::kConfirm);
+    act(A::kConfirm); // reader menu
+    act(A::kNext);    // Jump
+    act(A::kConfirm); // Jump menu
+    act(A::kConfirm); // Jump by percent
+    for (int i = 0; i < 15; ++i) act(A::kNext); // 0% -> 75%
+    act(A::kConfirm);
+    const uint32_t deepOff = rdr->currentOffset();
+    TEST_ASSERT_TRUE(deepOff > ws.chapters.cursor());
+
+    // Open TOC -> row 0 is auto-selected "Scan From Here" -> Confirm scans around deepOff
+    act(A::kConfirm);
+    act(A::kConfirm);
+    act(A::kConfirm);
+    for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+    TEST_ASSERT_TRUE(ws.chapters.startOffset() > 0u);
+    TEST_ASSERT_TRUE(ws.chapters.count() > 0u);
+    TEST_ASSERT_TRUE(ws.chapters.entry(0).byteOffset >= offsets[90]);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_toc_fast_paging_and_window_navigation);
     RUN_TEST(test_ux_bookmarks_clock_rss_portrait_and_single_image);
     RUN_TEST(test_rss_offline_reading_navigation_and_redraw);
     RUN_TEST(test_rss_download_shares_writer_with_deferred_last_app_and_sleep);

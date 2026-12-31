@@ -97,7 +97,7 @@
         "autoTurnStopped": "自动翻页已关闭",
         "autoTurnCapReached": "自动翻页满 30 分钟，已暂停",
         "readingTimeLabel": "本次阅读",
-        "limit": "目录仅收录前 64 章",
+        "limit": "超出当前目录，进目录切换",
         "noAdjacent": "已到章节边界",
         "jumpWaitFmt": "索引 %u / %u  返回取消",
         "jumpPastEnd": "目标页超出全书范围",
@@ -105,7 +105,12 @@
         "prevChapter": "上一章",
         "nextChapter": "下一章",
         "chapterScanBusy": "目录仍在扫描，请稍候",
-        "returnPrev": "返回上次位置"
+        "returnPrev": "返回上次位置",
+        "tocPrevGroup": "加载前面章节",
+        "tocNextGroup": "加载后续章节",
+        "tocScanHere": "从当前位置扫描",
+        "tocPageModeFmt": "翻页步进 x%u",
+        "tocSingleMode": "逐条步进 x1"
       },
       "files": {
         "title": "文件",

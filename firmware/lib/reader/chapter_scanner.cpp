@@ -254,13 +254,58 @@ bool isChapterHeadingTrimmed(const char* line, size_t len) {
 }  // namespace
 
 void ChapterScanner::reset(TextEncoding encoding) {
+    prevCount_ = 0;
+    resetFrom(encoding, 0u, false);
+}
+
+void ChapterScanner::resetFrom(TextEncoding encoding, uint32_t startOffset, bool skipPartialLine) {
     encoding_ = encoding;
+    startOffset_ = startOffset;
     count_ = 0;
-    cursor_ = 0;
+    cursor_ = startOffset;
     complete_ = false;
     lineLen_ = 0;
-    lineStart_ = 0;
+    lineStart_ = startOffset;
     lineTruncated_ = false;
+    skipPartialLine_ = skipPartialLine;
+}
+
+void ChapterScanner::pushPrevStart(uint32_t offset) {
+    if (prevCount_ < kMaxPrevWindows) {
+        prevStarts_[prevCount_++] = offset;
+    } else {
+        for (uint8_t i = 1u; i < kMaxPrevWindows; ++i) {
+            prevStarts_[i - 1u] = prevStarts_[i];
+        }
+        prevStarts_[kMaxPrevWindows - 1u] = offset;
+    }
+}
+
+bool ChapterScanner::loadNextWindow(TextEncoding encoding, uint32_t fileSize) {
+    if (!hasMoreAfter(fileSize)) return false;
+    pushPrevStart(startOffset_);
+    resetFrom(encoding, cursor_, false);
+    return true;
+}
+
+bool ChapterScanner::loadPrevWindow(TextEncoding encoding) {
+    if (!hasPrevWindow()) return false;
+    const uint32_t target = prevCount_ > 0u ? prevStarts_[--prevCount_] : 0u;
+    resetFrom(encoding, target, false);
+    return true;
+}
+
+bool ChapterScanner::jumpWindowTo(TextEncoding encoding, uint32_t targetOffset) {
+    if (targetOffset == startOffset_) return false;
+    if (targetOffset == 0u) {
+        reset(encoding);
+        return true;
+    }
+    const uint32_t back = isUtf16(encoding) ? 2u : 1u;
+    const uint32_t probe = targetOffset >= back ? (targetOffset - back) : 0u;
+    pushPrevStart(startOffset_);
+    resetFrom(encoding, probe, probe > 0u);
+    return true;
 }
 
 bool ChapterScanner::isChapterHeading(const char* line, size_t len) {
@@ -296,6 +341,14 @@ bool ChapterScanner::scanStep(const core::IReadStream& stream, uint32_t maxBytes
         DecodedChar ch;
         if (!decoder.next(ch)) return false;
         cursor_ = ch.end;
+        if (skipPartialLine_) {
+            if (ch.codepoint == '\n') {
+                skipPartialLine_ = false;
+                lineLen_ = 0;
+                lineTruncated_ = false;
+            }
+            continue;
+        }
         if (ch.codepoint == '\n') {
             flushCurrentLine();
         } else if (!lineTruncated_) {
@@ -312,7 +365,7 @@ bool ChapterScanner::scanStep(const core::IReadStream& stream, uint32_t maxBytes
     }
 
     if (cursor_ >= total || count_ >= kMaxChapters) {
-        if ((lineLen_ > 0 || lineTruncated_) && count_ < kMaxChapters) {
+        if (!skipPartialLine_ && (lineLen_ > 0 || lineTruncated_) && count_ < kMaxChapters) {
             flushCurrentLine();
         }
         complete_ = true;

@@ -24,7 +24,7 @@ void ReaderScreen::syncSubList(core::Rect viewport) {
     uint16_t count = 0u;
     if (subView_ == SubView::kToc) {
         if (const auto* ws = workspace()) {
-            count = static_cast<uint16_t>(ws->chapters.count());
+            count = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_).totalRows();
         }
     } else if (subView_ == SubView::kBookmarks) {
         if (const auto* ws = workspace()) {
@@ -38,12 +38,20 @@ void ReaderScreen::syncSubList(core::Rect viewport) {
 
 void ReaderScreen::enterSubView(SubView view, runtime::ScreenContext& ctx) {
     subView_ = view;
+    tocPageMode_ = false;
     syncSubList(ctx.compositor.viewport());
     const auto* ws = workspace();
     uint16_t initialSel = 0u;
     if (view == SubView::kToc && ws) {
+        lastTocChapters_ = ws->chapters.count();
+        lastTocComplete_ = ws->chapters.isComplete();
+        const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
         const auto idx = chapterAt(ws->chapters, currentOffset_);
-        if (idx >= 0) initialSel = static_cast<uint16_t>(idx);
+        if (idx >= 0) {
+            initialSel = static_cast<uint16_t>(rows.headerRows() + static_cast<uint16_t>(idx));
+        } else if (!rows.showScanHere && rows.chapterCount > 0u) {
+            initialSel = rows.headerRows();
+        }
     } else if (view == SubView::kBookmarks && ws) {
         const uint8_t cnt = ws->state.bookmarkCount();
         for (uint8_t i = 0u; i < cnt; ++i) {
@@ -64,27 +72,105 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
     using services::i18n::StrId;
     using services::i18n::tr;
 
+    const int16_t pageStep = subList_.visibleRows() > 0u ? static_cast<int16_t>(subList_.visibleRows()) : 1;
+    const auto vp = ctx.compositor.viewport();
+    const int16_t headerH = compositor::SystemBar::heightFor(vp);
+    auto applyMove = [&](int16_t delta, bool wrap) {
+        const auto d = subList_.moveFocus(delta, wrap);
+        if (d.changed) {
+            ctx.compositor.invalidate(d.damage);
+            if (subView_ == SubView::kToc) {
+                ctx.compositor.invalidate({0, 0, vp.w, headerH});
+            }
+        }
+    };
+
     switch (action) {
         case core::Action::kPrev: {
-            const auto d = subList_.moveFocus(-1);
-            if (d.changed) ctx.compositor.invalidate(d.damage);
+            if (subView_ == SubView::kToc && tocPageMode_) {
+                applyMove(static_cast<int16_t>(-pageStep), false);
+            } else {
+                applyMove(-1, true);
+            }
             break;
         }
         case core::Action::kNext: {
-            const auto d = subList_.moveFocus(1);
-            if (d.changed) ctx.compositor.invalidate(d.damage);
+            if (subView_ == SubView::kToc && tocPageMode_) {
+                applyMove(pageStep, false);
+            } else {
+                applyMove(1, true);
+            }
+            break;
+        }
+        case core::Action::kPagePrev: {
+            if (subView_ == SubView::kToc) {
+                applyMove(static_cast<int16_t>(-pageStep), false);
+            }
+            break;
+        }
+        case core::Action::kPageNext: {
+            if (subView_ == SubView::kToc) {
+                applyMove(pageStep, false);
+            }
+            break;
+        }
+        case core::Action::kQuickHold: {
+            if (subView_ == SubView::kToc && subList_.count() > subList_.visibleRows()) {
+                tocPageMode_ = !tocPageMode_;
+                if (tocPageMode_) {
+                    char msg[24]{};
+                    std::snprintf(msg, sizeof(msg), tr(lang, StrId::kReaderTocPageModeFmt),
+                                  static_cast<unsigned>(pageStep));
+                    ctx.compositor.showToast(msg, ctx.state.nowMs, 1500u);
+                } else {
+                    ctx.compositor.showToast(tr(lang, StrId::kReaderTocSingleMode), ctx.state.nowMs, 1500u);
+                }
+                ctx.compositor.invalidate({0, 0, vp.w, headerH});
+            }
             break;
         }
         case core::Action::kBack:
+            tocPageMode_ = false;
             subView_ = SubView::kBody;
             ctx.compositor.invalidateFull(false);
             break;
         case core::Action::kConfirm: {
             const uint16_t sel = subList_.selected();
             if (subView_ == SubView::kToc) {
-                if (sel < ws->chapters.count()) {
-                    jumpToOffset(ctx, ws->chapters.entry(sel).byteOffset, true);
+                const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
+                if (rows.isScanHereRow(sel)) {
+                    const uint32_t target = currentOffset_ > ws->doc.bomBytes() ? currentOffset_ : 0u;
+                    if (ws->chapters.jumpWindowTo(ws->doc.encoding(), target)) {
+                        restartChapterScan(ctx, *ws);
+                        syncSubList(vp);
+                        subList_.setSelected(0u);
+                        ctx.compositor.invalidateFull(false);
+                    }
+                    break;
                 }
+                if (rows.isPrevRow(sel)) {
+                    if (ws->chapters.loadPrevWindow(ws->doc.encoding())) {
+                        restartChapterScan(ctx, *ws);
+                        syncSubList(vp);
+                        subList_.setSelected(0u);
+                        ctx.compositor.invalidateFull(false);
+                    }
+                    break;
+                }
+                if (rows.isNextRow(sel)) {
+                    if (ws->chapters.loadNextWindow(ws->doc.encoding(), ws->doc.size())) {
+                        restartChapterScan(ctx, *ws);
+                        syncSubList(vp);
+                        subList_.setSelected(0u);
+                        ctx.compositor.invalidateFull(false);
+                    }
+                    break;
+                }
+                const int32_t chIdx = rows.chapterIndexForRow(sel);
+                if (chIdx >= 0 && chIdx < ws->chapters.count()) {
+                    jumpToOffset(ctx, ws->chapters.entry(static_cast<uint16_t>(chIdx)).byteOffset, true);
+                }
+                tocPageMode_ = false;
                 subView_ = SubView::kBody;
                 ctx.compositor.invalidateFull(false);
             } else if (subView_ == SubView::kBookmarks) {
@@ -199,31 +285,71 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
     const runtime::ReaderWorkspace* ws = workspace();
 
     if (subView_ == SubView::kToc) {
-        char countTag[16]{};
+        char countTag[24]{};
         const auto activeChap = ws ? chapterAt(ws->chapters, currentOffset_) : kNoChapter;
-        if (ws && ws->chapters.count() > 0u) {
-            const bool limited = ws->chapters.count() == reader::ChapterScanner::kMaxChapters &&
-                                 ws->chapters.cursor() < ws->doc.size();
-            std::snprintf(countTag, sizeof(countTag), "%u%s",
-                          static_cast<unsigned>(ws->chapters.count()), limited ? "+" : "");
+        const auto rows = ws ? buildTocRows(ws->chapters, ws->doc.size(), currentOffset_) : TocRows{};
+        if (ws) {
+            const bool limited = rows.showNext || rows.showPrev || !ws->chapters.isComplete();
+            const int32_t selCh = rows.chapterIndexForRow(subList_.selected());
+            size_t pos = 0u;
+            if (ws->chapters.count() > 0u) {
+                if (selCh >= 0) {
+                    pos = static_cast<size_t>(std::snprintf(
+                        countTag, sizeof(countTag), "%u/%u%s",
+                        static_cast<unsigned>(selCh + 1),
+                        static_cast<unsigned>(ws->chapters.count()), limited ? "+" : ""));
+                } else {
+                    pos = static_cast<size_t>(std::snprintf(
+                        countTag, sizeof(countTag), "%u%s",
+                        static_cast<unsigned>(ws->chapters.count()), limited ? "+" : ""));
+                }
+            } else if (!ws->chapters.isComplete() && ws->doc.size() > 0u) {
+                const unsigned pct = static_cast<unsigned>(
+                    (static_cast<uint64_t>(ws->chapters.cursor()) * 100u) / ws->doc.size());
+                pos = static_cast<size_t>(std::snprintf(countTag, sizeof(countTag), "%u%%", pct));
+            }
+            if (tocPageMode_ && pos + 4u < sizeof(countTag)) {
+                std::snprintf(countTag + pos, sizeof(countTag) - pos, " x%u",
+                              static_cast<unsigned>(subList_.visibleRows() > 0u ? subList_.visibleRows() : 1u));
+            }
         }
         uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderChaptersTitle), countTag);
-        if (ws && ws->chapters.count() > 0u) {
+        if (ws && rows.totalRows() > 0u) {
             const gfx::IFontSource* fallback = readerFallbackSource(font);
             const gfx::FontRenderer tocFont(
                 ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
                                           : fallback,
                 fallback);
             char pctBuf[8]{};
-            subList_.render(canvas, tocFont, damage, [&](uint16_t idx) -> uikit::ListItemView {
-                const auto& ch = ws->chapters.entry(idx);
+            subList_.render(canvas, tocFont, damage, [&](uint16_t row) -> uikit::ListItemView {
+                if (rows.isScanHereRow(row)) {
+                    pctBuf[0] = '\0';
+                    if (ws->doc.size() > 0u) {
+                        const unsigned pct = static_cast<unsigned>(
+                            (static_cast<uint64_t>(currentOffset_) * 100u) / ws->doc.size());
+                        std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
+                    }
+                    return uikit::ListItemView::navigation(tr(lang, StrId::kReaderTocScanHere),
+                                                           pctBuf[0] ? pctBuf : nullptr,
+                                                           gfx::icons::kJump16);
+                }
+                if (rows.isPrevRow(row)) {
+                    return uikit::ListItemView::navigation(tr(lang, StrId::kReaderTocPrevGroup),
+                                                           nullptr, gfx::icons::kRotateCcw16);
+                }
+                if (rows.isNextRow(row)) {
+                    return uikit::ListItemView::navigation(tr(lang, StrId::kReaderTocNextGroup),
+                                                           nullptr, gfx::icons::kList16);
+                }
+                const int32_t chIdx = rows.chapterIndexForRow(row);
+                const auto& ch = ws->chapters.entry(static_cast<uint16_t>(chIdx));
                 pctBuf[0] = '\0';
                 if (ws->doc.size() > 0u) {
                     const unsigned pct = static_cast<unsigned>(
                         (static_cast<uint64_t>(ch.byteOffset) * 100u) / ws->doc.size());
                     std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
                 }
-                const bool isCurrent = activeChap >= 0 && idx == activeChap;
+                const bool isCurrent = activeChap >= 0 && chIdx == activeChap;
                 if (isCurrent) {
                     if (pctBuf[0]) {
                         return uikit::ListItemView::statusBadge(ch.title, pctBuf,

@@ -482,6 +482,77 @@ void test_book_identity_move_replace_utf_boundaries_and_9_factor_index_invalidat
     TEST_ASSERT_EQUAL_UINT32(10u, checkSt.resumeOffset());
 }
 
+void test_chapter_scanner_paged_windows_and_jump() {
+    MemBackend mem;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &mem, false));
+
+    char book[3072]{};
+    size_t len = 0u;
+    uint32_t offsets[141]{};
+    for (int i = 1; i <= 140; ++i) {
+        offsets[i] = static_cast<uint32_t>(len);
+        len += static_cast<size_t>(std::snprintf(book + len, sizeof(book) - len, "Chapter %d\nbody line\n", i));
+    }
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/long.txt", reinterpret_cast<const uint8_t*>(book), len));
+    vfs::VfsReadStream s;
+    TEST_ASSERT_TRUE(s.open(vfs, "/books/long.txt"));
+
+    auto finishScan = [&](reader::ChapterScanner& sc) {
+        for (int i = 0; i < 64 && !sc.isComplete(); ++i) {
+            sc.scanStep(s, 512u);
+        }
+        TEST_ASSERT_TRUE(sc.isComplete());
+    };
+
+    reader::ChapterScanner sc;
+    sc.reset(reader::TextEncoding::kUtf8);
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_UINT16(64u, sc.count());
+    TEST_ASSERT_FALSE(sc.hasPrevWindow());
+    TEST_ASSERT_TRUE(sc.hasMoreAfter(s.size()));
+    TEST_ASSERT_EQUAL_STRING("Chapter 1", sc.entry(0).title);
+    TEST_ASSERT_EQUAL_STRING("Chapter 64", sc.entry(63).title);
+
+    // Window 2: 65..128 (zero skip, zero duplicate)
+    TEST_ASSERT_TRUE(sc.loadNextWindow(reader::TextEncoding::kUtf8, s.size()));
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_UINT16(64u, sc.count());
+    TEST_ASSERT_TRUE(sc.hasPrevWindow());
+    TEST_ASSERT_TRUE(sc.hasMoreAfter(s.size()));
+    TEST_ASSERT_EQUAL_STRING("Chapter 65", sc.entry(0).title);
+    TEST_ASSERT_EQUAL_STRING("Chapter 128", sc.entry(63).title);
+
+    // Window 3: 129..140
+    TEST_ASSERT_TRUE(sc.loadNextWindow(reader::TextEncoding::kUtf8, s.size()));
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_UINT16(12u, sc.count());
+    TEST_ASSERT_TRUE(sc.hasPrevWindow());
+    TEST_ASSERT_FALSE(sc.hasMoreAfter(s.size()));
+    TEST_ASSERT_EQUAL_STRING("Chapter 129", sc.entry(0).title);
+    TEST_ASSERT_EQUAL_STRING("Chapter 140", sc.entry(11).title);
+
+    // Retreat back to window 2 and window 1
+    TEST_ASSERT_TRUE(sc.loadPrevWindow(reader::TextEncoding::kUtf8));
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_STRING("Chapter 65", sc.entry(0).title);
+    TEST_ASSERT_TRUE(sc.loadPrevWindow(reader::TextEncoding::kUtf8));
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_STRING("Chapter 1", sc.entry(0).title);
+    TEST_ASSERT_FALSE(sc.hasPrevWindow());
+
+    // Jump straight to Chapter 100 exact start -> includes Chapter 100
+    TEST_ASSERT_TRUE(sc.jumpWindowTo(reader::TextEncoding::kUtf8, offsets[100]));
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_STRING("Chapter 100", sc.entry(0).title);
+    TEST_ASSERT_EQUAL_UINT32(offsets[100], sc.entry(0).byteOffset);
+
+    // Jump mid-line inside Chapter 100 -> skips partial heading, starts at Chapter 101
+    TEST_ASSERT_TRUE(sc.jumpWindowTo(reader::TextEncoding::kUtf8, offsets[100] + 5u));
+    finishScan(sc);
+    TEST_ASSERT_EQUAL_STRING("Chapter 101", sc.entry(0).title);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_txt_document_utf16le_detection_and_pagination);
@@ -491,5 +562,6 @@ int main() {
     RUN_TEST(test_page_index_keeps_all_recent_offsets_across_wraps);
     RUN_TEST(test_middle_replacement_and_sampling_limit);
     RUN_TEST(test_book_identity_move_replace_utf_boundaries_and_9_factor_index_invalidation);
+    RUN_TEST(test_chapter_scanner_paged_windows_and_jump);
     return UNITY_END();
 }

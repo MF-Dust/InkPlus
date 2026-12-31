@@ -15,6 +15,9 @@ public:
     // ReaderScreen disables global L1 SystemBar and owns bottom ReaderStatusBar (ADR-0022).
     bool wantsSystemBar() const override { return false; }
     bool wantsPortrait() const override { return portrait_; }
+    bool wantsQuickHold() const override {
+        return subView_ == SubView::kToc && subList_.count() > subList_.visibleRows();
+    }
     const char* barTitle() const override;
 
     void onEnter(runtime::ScreenContext& ctx) override;
@@ -95,6 +98,7 @@ private:
     void advancePageJump(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws, bool started);
     void turnTo(runtime::ScreenContext& ctx, uint32_t offset, uint32_t page);
     void jumpToOffset(runtime::ScreenContext& ctx, uint32_t targetOffset, bool recordReturn = true);
+    void restartChapterScan(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws);
     void applyEncodingPreference(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws,
                                  reader::EncodingPreference pref);
 
@@ -140,6 +144,9 @@ private:
     bool layoutDirty_ = true;
     bool progressDirty_ = false;
     bool notifiedAutoTurnCap_ = false;
+    bool tocPageMode_ = false;
+    bool lastTocComplete_ = false;
+    uint16_t lastTocChapters_ = 0u;
     uint32_t currentOffset_ = 0u;
     uint32_t currentPage_ = 0u;
     uint32_t returnOffset_ = kNoReturnOffset;

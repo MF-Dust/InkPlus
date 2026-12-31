@@ -97,7 +97,7 @@
         "autoTurnStopped": "Auto turn off",
         "autoTurnCapReached": "Auto turn paused after 30 min",
         "readingTimeLabel": "Session",
-        "limit": "Only first 64 chapters indexed",
+        "limit": "Outside TOC window",
         "noAdjacent": "At chapter boundary",
         "jumpWaitFmt": "Index %u / %u  Back cancels",
         "jumpPastEnd": "Target page past end",
@@ -105,7 +105,12 @@
         "prevChapter": "Prev Chapter",
         "nextChapter": "Next Chapter",
         "chapterScanBusy": "Scanning TOC, retry soon",
-        "returnPrev": "Return to Previous"
+        "returnPrev": "Return to Previous",
+        "tocPrevGroup": "Previous Chapters",
+        "tocNextGroup": "Next Chapters",
+        "tocScanHere": "Scan From Here",
+        "tocPageModeFmt": "Page step x%u",
+        "tocSingleMode": "Single step x1"
       },
       "files": {
         "title": "Files",

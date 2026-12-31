@@ -587,8 +587,10 @@ void AppRuntime::dispatchEvent(const core::Event& ev) {
             return;
         }
 
-        // Global shortcuts when no modal overlay is active.
-        if (ev.data.action == core::Action::kQuickHold || ev.data.action == core::Action::kHome) {
+        // Global shortcuts when no modal overlay is active (Screens may claim kQuickHold for sub-views).
+        if (ev.data.action == core::Action::kHome ||
+            (ev.data.action == core::Action::kQuickHold &&
+             !(topScreen() && topScreen()->wantsQuickHold()))) {
             queueShortcut(ev.data.action);
             processCommands();
             return;

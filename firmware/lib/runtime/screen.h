@@ -92,6 +92,7 @@ public:
     virtual bool wantsSystemBarClock() const { return true; }
     virtual bool wantsIndoorSensor() const { return false; }
     virtual bool wantsPortrait() const { return false; }
+    virtual bool wantsQuickHold() const { return false; }
     virtual const char* barTitle() const { return "InkSlip"; }
     // Writes the SystemBar title into a caller-owned stack buffer (default: barTitle()).
     // Screens with dynamic subtitles (e.g. city name) override this to avoid extra .bss buffers.

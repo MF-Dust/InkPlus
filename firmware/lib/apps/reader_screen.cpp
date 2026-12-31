@@ -267,6 +267,14 @@ void ReaderScreen::jumpToOffset(runtime::ScreenContext& ctx, uint32_t targetOffs
     ctx.compositor.invalidateFull(false);
 }
 
+void ReaderScreen::restartChapterScan(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws) {
+    ctx.tasks.cancelTask(&chapterTask_);
+    lastTocChapters_ = ws.chapters.count();
+    lastTocComplete_ = ws.chapters.isComplete();
+    chapterTask_.bind(arenaRef_, wsHandle_);
+    (void)ctx.tasks.schedule(&chapterTask_, ctx.screenGeneration);
+}
+
 void ReaderScreen::applyEncodingPreference(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws,
                                            reader::EncodingPreference pref) {
     const auto lang = activeLang(&ctx.config);
@@ -280,10 +288,8 @@ void ReaderScreen::applyEncodingPreference(runtime::ScreenContext& ctx, runtime:
                                                            currentOffset_, ws.doc.bomBytes());
         ws.state.alignAllOffsets(*ws.doc.stream(), ws.doc.encoding(), ws.doc.bomBytes());
     }
-    ctx.tasks.cancelTask(&chapterTask_);
     ws.chapters.reset(ws.doc.encoding());
-    chapterTask_.bind(arenaRef_, wsHandle_);
-    (void)ctx.tasks.schedule(&chapterTask_, ctx.screenGeneration);
+    restartChapterScan(ctx, ws);
 
     progressDirty_ = true;
     layoutDirty_ = true;
@@ -388,9 +394,16 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
 
     if (ev.type == core::EventType::kTick) {
         if (ws->doc.isOpen()) {
-            if (subView_ == SubView::kToc && (chapterChanged || subList_.count() != ws->chapters.count())) {
-                syncSubList(vp);
-                ctx.compositor.invalidateFull(false);
+            if (subView_ == SubView::kToc) {
+                const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
+                if (chapterChanged || ws->chapters.count() != lastTocChapters_ ||
+                    ws->chapters.isComplete() != lastTocComplete_ ||
+                    subList_.count() != rows.totalRows()) {
+                    lastTocChapters_ = ws->chapters.count();
+                    lastTocComplete_ = ws->chapters.isComplete();
+                    syncSubList(vp);
+                    ctx.compositor.invalidateFull(false);
+                }
             }
             ctx.readingRun.tick(ev.timestampMs);
             const bool inReaderBody = !jumpPage_ && (subView_ == SubView::kBody) && !layoutDirty_ && !page_.readError &&
@@ -448,7 +461,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
         if (ev.data.dialog.requestId == kDlgMenu) {
             switch (val) {
                 case 0: {  // TOC (full scrollable list)
-                    if (ws->chapters.count() == 0u) {
+                    if (ws->chapters.count() == 0u && !ws->chapters.hasPrevWindow()) {
                         if (ws->doc.isOpen() && !ws->chapters.isComplete()) {
                             const unsigned pct = ws->doc.size() > 0u
                                                      ? static_cast<unsigned>(

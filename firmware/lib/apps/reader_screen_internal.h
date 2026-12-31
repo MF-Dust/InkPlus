@@ -60,6 +60,9 @@ constexpr int16_t kScanning = -2;
 constexpr int16_t kChapterLimit = -3;
 
 inline int16_t chapterAt(const reader::ChapterScanner& chapters, uint32_t offset) {
+    if (offset < chapters.startOffset()) {
+        return kChapterLimit;
+    }
     if (chapters.cursor() <= offset) {
         if (!chapters.isComplete()) return kScanning;
         if (chapters.count() == reader::ChapterScanner::kMaxChapters) return kChapterLimit;
@@ -68,6 +71,42 @@ inline int16_t chapterAt(const reader::ChapterScanner& chapters, uint32_t offset
         if (chapters.entry(i - 1).byteOffset <= offset) return static_cast<int16_t>(i - 1);
     }
     return kNoChapter;
+}
+
+struct TocRows {
+    bool showScanHere = false;
+    bool showPrev = false;
+    bool showNext = false;
+    uint16_t chapterCount = 0u;
+
+    uint16_t headerRows() const {
+        return static_cast<uint16_t>((showScanHere ? 1u : 0u) + (showPrev ? 1u : 0u));
+    }
+    uint16_t totalRows() const {
+        return static_cast<uint16_t>(headerRows() + chapterCount + (showNext ? 1u : 0u));
+    }
+    bool isScanHereRow(uint16_t row) const { return showScanHere && row == 0u; }
+    bool isPrevRow(uint16_t row) const {
+        return showPrev && row == static_cast<uint16_t>(showScanHere ? 1u : 0u);
+    }
+    bool isNextRow(uint16_t row) const {
+        return showNext && row == static_cast<uint16_t>(headerRows() + chapterCount);
+    }
+    int32_t chapterIndexForRow(uint16_t row) const {
+        const uint16_t hdr = headerRows();
+        if (row < hdr || row >= hdr + chapterCount) return -1;
+        return static_cast<int32_t>(row - hdr);
+    }
+};
+
+inline TocRows buildTocRows(const reader::ChapterScanner& chapters, uint32_t docSize, uint32_t curOffset) {
+    TocRows r{};
+    r.chapterCount = chapters.count();
+    r.showPrev = chapters.hasPrevWindow();
+    r.showNext = chapters.hasMoreAfter(docSize);
+    r.showScanHere = (curOffset < chapters.startOffset()) ||
+                     (chapters.isComplete() && r.showNext && curOffset >= chapters.cursor());
+    return r;
 }
 
 inline int16_t summaryHeight(core::Rect vp) { return vp.w < 200 ? 64 : 34; }
