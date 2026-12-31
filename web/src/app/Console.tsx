@@ -6,8 +6,8 @@ import {
   type SystemActionName,
 } from '../api';
 import { CloudOff, ICON_SIZE } from '../components/Icons';
-import { DeviceAside, DeviceAsideContent, type DeviceAsideProps } from '../components/DeviceAside';
-import { PageHeader, MobileHeader, MobileTabs, Sidebar } from '../components/Shell';
+import { DeviceAsideContent, type DeviceAsideProps } from '../components/DeviceAside';
+import { ConsoleHeader, PageHeader } from '../components/Shell';
 import { Button } from '../components/ui/Button';
 import { Banner } from '../components/ui/Feedback';
 import { ConfirmDialog, Dialog, Toast } from '../components/ui/Overlay';
@@ -233,7 +233,9 @@ export function Console({
 
   return (
     <div class="app" aria-busy={busy}>
-      <MobileHeader
+      <ConsoleHeader
+        activeTab={tab}
+        onSelect={handleSelectTab}
         t={t}
         locale={locale}
         theme={theme}
@@ -244,88 +246,70 @@ export function Console({
         onLock={onLock}
       />
 
-      <div class="app-frame">
-        <Sidebar
-          t={t}
-          locale={locale}
-          theme={theme}
-          activeTab={tab}
-          board={system?.board}
-          onSelect={handleSelectTab}
-          onToggleTheme={onToggleTheme}
-          onToggleLocale={onToggleLocale}
-          onLock={onLock}
+      <main class="app-main">
+        <PageHeader
+          title={pageMeta[tab].title}
+          description={pageMeta[tab].description}
+          busy={busy}
+          busyLabel={
+            busyLabel ?? (deviceBusy ? t.overview.refreshingDevice : t.common.loading)
+          }
         />
 
-        <main class="app-main">
-          <PageHeader
-            title={pageMeta[tab].title}
-            description={pageMeta[tab].description}
-            busy={busy}
-            busyLabel={
-              busyLabel ?? (deviceBusy ? t.overview.refreshingDevice : t.common.loading)
+        {!online && (
+          <Banner
+            icon={<CloudOff size={ICON_SIZE.md} />}
+            action={
+              <Button variant="ghost" size="sm" onClick={() => void refresh()}>
+                {t.common.refresh}
+              </Button>
             }
-          />
+          >
+            {t.common.connError}
+          </Banner>
+        )}
 
-          {!online && (
-            <Banner
-              icon={<CloudOff size={ICON_SIZE.md} />}
-              action={
-                <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-                  {t.common.refresh}
-                </Button>
-              }
-            >
-              {t.common.connError}
-            </Banner>
+        <div class="panel-stack">
+          {tab === 'files' && (
+            <FilesPanel
+              t={t}
+              partitions={system?.partitions ?? []}
+              onToast={notify}
+              onConfirm={ask}
+            />
           )}
-
-          <div class="panel-stack">
-            {tab === 'files' && (
-              <FilesPanel
-                t={t}
-                partitions={system?.partitions ?? []}
-                onToast={notify}
-                onConfirm={ask}
-              />
-            )}
-            {tab === 'fonts' && <FontsPanel t={t} onToast={notify} onConfirm={ask} />}
-            {tab === 'standby' && (
-              <StandbyPanel
-                t={t}
-                caps={system?.caps ?? 0}
-                utcOffsetMinutes={utcOffset}
-                timeRegion={timeRegion}
-                onToast={notify}
-                onConfirm={ask}
-              />
-            )}
-            {tab === 'device' && (
-              <DevicePanel
-                t={t}
-                system={system}
-                utcOffsetMinutes={utcOffset}
-                timeRegion={timeRegion}
-                onToast={notify}
-                onConfirm={ask}
-              />
-            )}
-            {tab === 'settings' && (
-              <SettingsPanel
-                t={t}
-                onConfigLoaded={handleConfigLoaded}
-                onDirtyChange={setSettingsDirty}
-                onToast={notify}
-                onConfirm={ask}
-              />
-            )}
-          </div>
-        </main>
-
-        <DeviceAside {...asideProps} />
-      </div>
-
-      <MobileTabs t={t} activeTab={tab} onSelect={handleSelectTab} />
+          {tab === 'fonts' && <FontsPanel t={t} onToast={notify} onConfirm={ask} />}
+          {tab === 'standby' && (
+            <StandbyPanel
+              t={t}
+              caps={system?.caps ?? 0}
+              utcOffsetMinutes={utcOffset}
+              timeRegion={timeRegion}
+              onToast={notify}
+              onConfirm={ask}
+            />
+          )}
+          {tab === 'device' && (
+            <DevicePanel
+              t={t}
+              system={system}
+              utcOffsetMinutes={utcOffset}
+              timeRegion={timeRegion}
+              onToast={notify}
+              onConfirm={ask}
+            />
+          )}
+          {tab === 'settings' && (
+            <SettingsPanel
+              t={t}
+              onConfigLoaded={handleConfigLoaded}
+              onDirtyChange={setSettingsDirty}
+              onToast={notify}
+              onConfirm={ask}
+            />
+          )}
+        </div>
+      </main>
 
       {quickOpen && (
         <Dialog

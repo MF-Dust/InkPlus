@@ -163,11 +163,3 @@ export function DeviceAsideContent({
     </>
   );
 }
-
-export function DeviceAside(props: DeviceAsideProps) {
-  return (
-    <aside class="device-aside">
-      <DeviceAsideContent {...props} />
-    </aside>
-  );
-}

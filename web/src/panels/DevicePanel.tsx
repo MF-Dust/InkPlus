@@ -139,44 +139,43 @@ export function DevicePanel({
 
   return (
     <>
-      <Card>
+      <div class="device-summary">
+        <Card>
+          <CardHead
+            title={t.screen.title}
+            description={t.screen.hint}
+            icon={<Monitor size={ICON_SIZE.md} />}
+            actions={
+              <>
+                <Button
+                  variant={autoScreen ? 'primary' : 'secondary'}
+                  onClick={() => setAutoScreen((v) => !v)}
+                >
+                  {t.screen.autoRefresh}
+                </Button>
+                <Button disabled={screenBusy} onClick={() => void refreshScreen()}>
+                  <RefreshCw size={ICON_SIZE.sm} />
+                  {screenBusy ? t.screen.refreshing : t.screen.refresh}
+                </Button>
+                <Button disabled={!hasScreen} onClick={exportPng}>
+                  <Download size={ICON_SIZE.sm} />
+                  {t.screen.exportPng}
+                </Button>
+              </>
+            }
+          />
+          <div class="canvas-frame">
+            <canvas ref={canvasRef} style={{ display: hasScreen ? 'block' : 'none' }} />
+            {!hasScreen && (
+              <EmptyState
+                icon={<Monitor size={ICON_SIZE.lg} />}
+                title={screenBusy ? t.screen.refreshing : t.screen.empty}
+              />
+            )}
+          </div>
+        </Card>
         <StatGrid items={stats} />
-      </Card>
-
-      <Card>
-        <CardHead
-          title={t.screen.title}
-          description={t.screen.hint}
-          icon={<Monitor size={ICON_SIZE.md} />}
-          actions={
-            <>
-              <Button
-                variant={autoScreen ? 'primary' : 'secondary'}
-                onClick={() => setAutoScreen((v) => !v)}
-              >
-                {t.screen.autoRefresh}
-              </Button>
-              <Button disabled={screenBusy} onClick={() => void refreshScreen()}>
-                <RefreshCw size={ICON_SIZE.sm} />
-                {screenBusy ? t.screen.refreshing : t.screen.refresh}
-              </Button>
-              <Button disabled={!hasScreen} onClick={exportPng}>
-                <Download size={ICON_SIZE.sm} />
-                {t.screen.exportPng}
-              </Button>
-            </>
-          }
-        />
-        <div class="canvas-frame">
-          <canvas ref={canvasRef} style={{ display: hasScreen ? 'block' : 'none' }} />
-          {!hasScreen && (
-            <EmptyState
-              icon={<Monitor size={ICON_SIZE.lg} />}
-              title={screenBusy ? t.screen.refreshing : t.screen.empty}
-            />
-          )}
-        </div>
-      </Card>
+      </div>
 
       <Card>
         <CardHead

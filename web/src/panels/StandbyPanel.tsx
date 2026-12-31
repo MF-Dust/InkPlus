@@ -422,7 +422,7 @@ export function StandbyPanel({
       </div>
 
       {sub === 'memo' && (
-        <form onSubmit={saveMemo}>
+        <form class="memo" onSubmit={saveMemo}>
           <p class="note">{t.standby.memoHint}</p>
           <div class="form-grid">
             <TextField
@@ -453,6 +453,10 @@ export function StandbyPanel({
               over={qrBytes > 95}
               onInput={setQrPayload}
             />
+          </div>
+          <div class="memo-preview" aria-hidden="true">
+            <strong>{title || t.standby.tabMemo}</strong>
+            <p>{body}</p>
           </div>
           <CardFoot>
             <Button variant="primary" type="submit" disabled={busy || memoOver}>

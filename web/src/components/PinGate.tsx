@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, authenticate, MOCK_ENABLED } from '../api';
 import { SUPPORTED_LOCALES, type LocaleCode, type Messages } from '../i18n';
 import type { ThemeMode } from '../types';
-import { Eye, EyeOff, Globe, Lock, Moon, Sun, ICON_SIZE } from './Icons';
+import { BookOpen, Eye, EyeOff, Globe, Lock, Moon, Sun, ICON_SIZE } from './Icons';
 import { Button, IconButton } from './ui/Button';
 
 interface PinGateProps {
@@ -92,13 +92,14 @@ export function PinGate({
 
   return (
     <div class="auth-page">
-      <form class="auth-card" onSubmit={submit}>
-        <header class="auth-head">
-          <div>
-            <strong class="brand-name">{t.common.appTitle}</strong>
-            <span class="brand-meta">{t.auth.pinTitle}</span>
-          </div>
-          <div class="auth-tools">
+      <div class="auth-card">
+        <div class="bookplate">
+          <BookOpen size={54} strokeWidth={1} />
+          <strong class="brand-name">{t.common.appTitle}</strong>
+          {t.common.appSubtitle}
+        </div>
+        <form onSubmit={submit}>
+          <div class="head-tools">
             <IconButton label={nextThemeLabel} onClick={onToggleTheme}>
               {theme === 'dark' ? <Sun size={ICON_SIZE.md} /> : <Moon size={ICON_SIZE.md} />}
             </IconButton>
@@ -106,56 +107,56 @@ export function PinGate({
               <Globe size={ICON_SIZE.md} />
             </IconButton>
           </div>
-        </header>
 
-        <h1 class="auth-title">{t.auth.pinTitle}</h1>
-        <p class="auth-desc">{t.auth.pinDesc}</p>
+          <h1 class="auth-title">{t.auth.pinTitle}</h1>
+          <p class="auth-desc">{t.auth.pinDesc}</p>
 
-        <div class="input-row">
-          <input
-            ref={inputRef}
-            class="auth-input"
-            type={showPin ? 'text' : 'password'}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={7}
-            placeholder="000000"
-            aria-label={t.auth.pinPlaceholder}
-            value={pin}
-            autoFocus
-            disabled={busy || lockSec > 0}
-            onInput={(e) => {
-              const filtered = e.currentTarget.value.replace(/[^\d\s]/g, '');
-              setPin(filtered);
-              const cleaned = filtered.replace(/\s+/g, '');
-              if (cleaned.length === 6 && !busy && lockSec === 0) {
-                void submitPin(cleaned);
-              }
-            }}
-          />
-          <IconButton
-            label={showPin ? t.settings.hidePassword : t.settings.showPassword}
-            onClick={() => setShowPin((v) => !v)}
-          >
-            {showPin ? <EyeOff size={ICON_SIZE.md} /> : <Eye size={ICON_SIZE.md} />}
-          </IconButton>
-        </div>
+          <div class="input-row">
+            <input
+              ref={inputRef}
+              class="auth-input"
+              type={showPin ? 'text' : 'password'}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={7}
+              placeholder="000000"
+              aria-label={t.auth.pinPlaceholder}
+              value={pin}
+              autoFocus
+              disabled={busy || lockSec > 0}
+              onInput={(e) => {
+                const filtered = e.currentTarget.value.replace(/[^\d\s]/g, '');
+                setPin(filtered);
+                const cleaned = filtered.replace(/\s+/g, '');
+                if (cleaned.length === 6 && !busy && lockSec === 0) {
+                  void submitPin(cleaned);
+                }
+              }}
+            />
+            <IconButton
+              label={showPin ? t.settings.hidePassword : t.settings.showPassword}
+              onClick={() => setShowPin((v) => !v)}
+            >
+              {showPin ? <EyeOff size={ICON_SIZE.md} /> : <Eye size={ICON_SIZE.md} />}
+            </IconButton>
+          </div>
 
-        {error && (
-          <p class="auth-error" role="alert">
-            {lockSec > 0 ? t.auth.pinLocked(lockSec) : error}
-          </p>
-        )}
+          {error && (
+            <p class="auth-error" role="alert">
+              {lockSec > 0 ? t.auth.pinLocked(lockSec) : error}
+            </p>
+          )}
 
-        <div class="auth-actions">
-          <Button type="submit" variant="primary" disabled={busy || lockSec > 0}>
-            <Lock size={ICON_SIZE.sm} />
-            {busy ? t.auth.pinVerifying : t.auth.pinSubmit}
-          </Button>
-        </div>
+          <div class="auth-actions">
+            <Button type="submit" variant="primary" disabled={busy || lockSec > 0}>
+              <Lock size={ICON_SIZE.sm} />
+              {busy ? t.auth.pinVerifying : t.auth.pinSubmit}
+            </Button>
+          </div>
 
-        <p class="auth-note">{t.auth.pinNote}</p>
-      </form>
+          <p class="auth-note">{t.auth.pinNote}</p>
+        </form>
+      </div>
     </div>
   );
 }
