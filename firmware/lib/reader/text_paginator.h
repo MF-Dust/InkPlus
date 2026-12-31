@@ -18,6 +18,8 @@ struct LayoutConfig {
     uint8_t marginX = 8;         // Horizontal page margin
     uint8_t marginTop = 18;      // Top margin (incl. SystemBar)
     uint8_t marginBottom = 16;   // Bottom margin (incl. footer)
+    uint8_t paragraphGapPx = 0;  // Extra vertical gap after explicit hard breaks
+    uint16_t maxHeightPx = 0;    // Optional vertical budget (0 = ignore, use maxLines only)
     bool portrait = false;       // Screen orientation
     bool kinsokuEnabled = true;  // Chinese punctuation line-start/end rules
     bool keepAsciiWords = true;  // Avoid splitting English words/numbers mid-token

@@ -12,6 +12,7 @@ public:
     core::AppId appId() const override { return core::AppId::kFiles; }
     core::SleepPolicy sleepPolicy() const override { return core::SleepPolicy::kFiles; }
     const char* barTitle() const override;
+    void formatBarTitle(char* out, size_t cap) const override;
 
     void onEnter(runtime::ScreenContext& ctx) override;
     void onSuspend(runtime::ScreenContext& ctx) override;

@@ -194,21 +194,24 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     drawStandbyHeader(canvas, font, vp, tr(lang, StrId::kStandbyHeader), state, cfg.batteryDisplay);
 
     const bool large = (vp.h >= 200);
+    const uint8_t titlePx = large ? uikit::uiFontPxFor(vp, font, 16u) : 12u;
     const int16_t iconX = marginX;
     const int16_t rightEdge = static_cast<int16_t>(vp.w - marginX);
     const int16_t contentX = static_cast<int16_t>(iconX + 34);
     const int16_t contentW = static_cast<int16_t>(rightEdge - contentX);
     const int16_t bodyH = static_cast<int16_t>(bottomRuleY - headerH);
     const bool showRun = (state.readingRunSeconds >= 60u || state.readingRunPages > 0u);
-    const int16_t blockH = large ? 64 : (showRun ? 46 : 34);
+    const int16_t blockH = large ? static_cast<int16_t>(64 + (titlePx - 12)) : (showRun ? 46 : 34);
     const int16_t bodyTop = static_cast<int16_t>(headerH + (bodyH - blockH) / 2);
 
     canvas.drawBitmap1BppProgmem(iconX, bodyTop, gfx::icons::kBookOpen24, 24, 24, true);
     const bool hasBook = (cfg.lastBookPath[0] != '\0');
     const char* bookName = hasBook ? vfs::baseName(cfg.lastBookPath)
                                    : tr(lang, StrId::kStandbyNoRecentBook);
+    font.setTargetPixelSize(titlePx);
     font.drawTextEllipsis(canvas, contentX, bodyTop,
                           static_cast<uint16_t>(contentW > 12 ? contentW : 12), bookName, true);
+    font.setTargetPixelSize(12);
 
     if (hasBook) {
         uint8_t pct = 0u;
@@ -220,7 +223,7 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         char pctBuf[8];
         INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), static_cast<unsigned>(pct));
         const uint16_t pw = font.measureText(pctBuf);
-        const int16_t barY = static_cast<int16_t>(bodyTop + (large ? 28 : 20));
+        const int16_t barY = static_cast<int16_t>(bodyTop + (large ? 28 + (titlePx - 12) : 20));
         const int16_t px = static_cast<int16_t>(rightEdge - static_cast<int16_t>(pw));
         font.drawText(canvas, px, static_cast<int16_t>(barY - 2), pctBuf, true);
         const int16_t barW = static_cast<int16_t>(px - contentX - 8);
@@ -245,7 +248,7 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                            tr(lang, StrId::kReaderReadingTimeLabel), dur,
                            static_cast<unsigned long>(state.readingRunPages));
         font.drawTextEllipsis(canvas, contentX,
-                              static_cast<int16_t>(bodyTop + (large ? 52 : 34)),
+                              static_cast<int16_t>(bodyTop + (large ? 52 + (titlePx - 12) : 34)),
                               static_cast<uint16_t>(contentW > 12 ? contentW : 12), runLine, true);
     }
 

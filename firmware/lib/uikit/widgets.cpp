@@ -143,23 +143,48 @@ ListItemKind effectiveKind(const ListItemView& item) {
 
 }  // namespace
 
+uint8_t uiFontPxFor(core::Rect viewport, const gfx::FontRenderer& font, uint8_t largePx) {
+    if (viewport.h >= 200 && viewport.w >= 340) {
+        const uint8_t native = font.nativePixelSize();
+        if (native >= 14u) return native < largePx ? native : largePx;
+    }
+    return 12u;
+}
+
+void drawFocusBox(gfx::Canvas& canvas, core::Rect r, int16_t accentW) {
+    if (r.empty()) return;
+    canvas.fillRect(r, false);
+    canvas.drawRect(r, true);
+    if (accentW > 0 && r.w > accentW) {
+        canvas.fillRect(r.x, r.y, accentW, r.h, true);
+    }
+}
+
 void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect rr,
                        const ListItemView& item, bool focused, bool drawDivider) const {
     canvas.fillRect(rr, false);
     if (focused) {
-        // Leave 1px white clearance top & bottom so the solid focus bar never fuses with an
+        // Leave 1px white clearance top & bottom so the crisp focus frame never fuses with an
         // adjacent row's dotted divider while staying strictly inside rr for 2-row partial redraws.
         const int16_t fy = rr.h > 4 ? static_cast<int16_t>(rr.y + 1) : rr.y;
         const int16_t fh = rr.h > 4 ? static_cast<int16_t>(rr.h - 2) : rr.h;
-        canvas.fillRect(rr.x, fy, rr.w, fh, true);
+        drawFocusBox(canvas, {rr.x, fy, rr.w, fh}, 4);
     }
-    const bool ink = !focused;
+    constexpr bool ink = true;
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
+    uint8_t px = uiFontPxFor(area_, font, 16u);
+    const uint8_t maxPx = rr.h > 4 ? static_cast<uint8_t>(rr.h - 4) : 12u;
+    if (px > maxPx) px = maxPx;
+    if (px < 12u) px = 12u;
+    font.setTargetPixelSize(px);
 
     const int16_t padX = marginX();
     int16_t x = static_cast<int16_t>(rr.x + padX);
-    const int16_t textY = static_cast<int16_t>(rr.y + (rr.h - 12) / 2);
+    if (focused && padX < 6) {
+        // Keep a 2px gap past the 4px left accent bar on tight 296x128 rows.
+        x = static_cast<int16_t>(rr.x + 6);
+    }
+    const int16_t textY = static_cast<int16_t>(rr.y + (rr.h - static_cast<int16_t>(px)) / 2);
 
     if (item.icon16Pgm) {
         const int16_t iconY = static_cast<int16_t>(rr.y + (rr.h - 16) / 2);
@@ -168,15 +193,33 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
     }
 
     // Reserve inner right padding inside rr even when the scrollbar is visible so right-side
-    // values, switches, and badges never sit flush against the black focus bar's right edge.
+    // values, switches, and badges never sit flush against the focus frame's right border.
     const int16_t rightPad = showScrollbar() ? 4 : padX;
     int16_t rightLimit = static_cast<int16_t>(rr.right() - rightPad);
 
     const ListItemKind kind = effectiveKind(item);
     const bool hasSec = (item.secondary && item.secondary[0]);
-    const int16_t boxH = rr.h >= 20 ? 16 : 14;
+    const int16_t boxH = rr.h >= static_cast<int16_t>(px + 6) ? static_cast<int16_t>(px + 4) : static_cast<int16_t>(rr.h - 2);
     const int16_t boxY = static_cast<int16_t>(rr.y + (rr.h - boxH) / 2);
-    const int16_t boxTextY = static_cast<int16_t>(boxY + (boxH - 12) / 2);
+    const int16_t boxTextY = static_cast<int16_t>(boxY + (boxH - static_cast<int16_t>(px)) / 2);
+
+    auto drawSecText = [&]() {
+        const uint16_t sw = font.measureText(item.secondary);
+        if (rightLimit - static_cast<int16_t>(sw) > x + 16) {
+            const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
+            font.drawText(canvas, sx, textY, item.secondary, ink);
+            rightLimit = static_cast<int16_t>(sx - 6);
+        } else {
+            const int16_t avail = static_cast<int16_t>(rightLimit - x - 20);
+            if (avail >= 24) {
+                const int16_t maxSec = static_cast<int16_t>((avail * 2) / 5);
+                const int16_t sx = static_cast<int16_t>(rightLimit - maxSec);
+                font.drawTextEllipsis(canvas, sx, textY, static_cast<uint16_t>(maxSec),
+                                      item.secondary, ink);
+                rightLimit = static_cast<int16_t>(sx - 6);
+            }
+        }
+    };
 
     switch (kind) {
         case ListItemKind::kNavigation: {
@@ -185,8 +228,8 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                                          gfx::icons::kChevronRight16, 16, 16, ink);
             rightLimit = static_cast<int16_t>(rightLimit - 20);
             if (hasSec) {
-                const uint16_t sw = font.measureText(item.secondary);
                 if (item.badge) {
+                    const uint16_t sw = font.measureText(item.secondary);
                     const int16_t bw = static_cast<int16_t>(sw + 8);
                     const int16_t bx = static_cast<int16_t>(rightLimit - bw);
                     if (bx > x + 16) {
@@ -196,11 +239,7 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                         rightLimit = static_cast<int16_t>(bx - 5);
                     }
                 } else {
-                    const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
-                    if (sx > x + 16) {
-                        font.drawText(canvas, sx, textY, item.secondary, ink);
-                        rightLimit = static_cast<int16_t>(sx - 6);
-                    }
+                    drawSecText();
                 }
             }
             break;
@@ -213,12 +252,7 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                 rightLimit = static_cast<int16_t>(swX - 6);
             }
             if (hasSec) {
-                const uint16_t sw = font.measureText(item.secondary);
-                const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
-                if (sx > x + 16) {
-                    font.drawText(canvas, sx, textY, item.secondary, ink);
-                    rightLimit = static_cast<int16_t>(sx - 6);
-                }
+                drawSecText();
             }
             break;
         }
@@ -230,12 +264,7 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                 rightLimit = static_cast<int16_t>(chevX - 5);
             }
             if (hasSec) {
-                const uint16_t sw = font.measureText(item.secondary);
-                const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
-                if (sx > x + 16) {
-                    font.drawText(canvas, sx, textY, item.secondary, ink);
-                    rightLimit = static_cast<int16_t>(sx - 6);
-                }
+                drawSecText();
             }
             break;
         }
@@ -286,12 +315,7 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
         case ListItemKind::kPlain:
         default: {
             if (hasSec) {
-                const uint16_t sw = font.measureText(item.secondary);
-                const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
-                if (sx > x + 16) {
-                    font.drawText(canvas, sx, textY, item.secondary, ink);
-                    rightLimit = static_cast<int16_t>(sx - 6);
-                }
+                drawSecText();
             }
             break;
         }
@@ -425,30 +449,39 @@ FocusDelta TileGrid::moveFocus(int16_t delta) {
 void drawModeTile(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect r,
                   const uint8_t* iconPgm, uint8_t iconSize, const char* label, bool selected) {
     if (r.empty()) return;
-    canvas.fillRect(r, selected);
-    if (!selected) {
-        canvas.drawRect(r, true);
+    canvas.fillRect(r, false);
+    canvas.drawRect(r, true);
+    if (selected) {
+        canvas.drawRect(r.inset(1), true);
+        if (r.w > 4) {
+            canvas.fillRect(r.x, r.y, 4, r.h, true);
+        }
     }
-    const bool ink = !selected;
+    constexpr bool ink = true;
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
+    const uint8_t px = (r.h >= 72) ? uiFontPxFor(r, font, 14u) : 12u;
+    font.setTargetPixelSize(px);
 
-    if (iconPgm && r.h >= static_cast<int16_t>(iconSize + 14)) {
-        const int16_t gap = (r.h >= static_cast<int16_t>(iconSize + 24)) ? 6 : 3;
-        const int16_t blockH = static_cast<int16_t>(iconSize + gap + 12);
-        const int16_t ix = static_cast<int16_t>(r.x + (r.w - static_cast<int16_t>(iconSize)) / 2);
+    const int16_t tx = selected ? static_cast<int16_t>(r.x + 5) : static_cast<int16_t>(r.x + 2);
+    const int16_t tw = static_cast<int16_t>(r.right() - 2 - tx);
+    const int16_t contentCX = static_cast<int16_t>(tx + tw / 2);
+
+    if (iconPgm && r.h >= static_cast<int16_t>(iconSize + px + 2)) {
+        const int16_t gap = (r.h >= static_cast<int16_t>(iconSize + px + 12)) ? 6 : 3;
+        const int16_t blockH = static_cast<int16_t>(iconSize + gap + px);
+        const int16_t ix = static_cast<int16_t>(contentCX - static_cast<int16_t>(iconSize) / 2);
         const int16_t iy = static_cast<int16_t>(r.y + (r.h - blockH) / 2);
         canvas.drawBitmap1BppProgmem(ix, iy, iconPgm, iconSize, iconSize, ink);
-        if (label && label[0]) {
-            font.drawTextCentered(canvas, static_cast<int16_t>(r.x + 2),
+        if (label && label[0] && tw > 0) {
+            font.drawTextCentered(canvas, tx,
                                   static_cast<int16_t>(iy + static_cast<int16_t>(iconSize) + gap),
-                                  static_cast<uint16_t>(r.w > 4 ? r.w - 4 : r.w),
+                                  static_cast<uint16_t>(tw),
                                   label, ink);
         }
-    } else if (label && label[0]) {
-        font.drawTextCentered(canvas, static_cast<int16_t>(r.x + 2),
-                              static_cast<int16_t>(r.y + (r.h - 12) / 2),
-                              static_cast<uint16_t>(r.w > 4 ? r.w - 4 : r.w),
+    } else if (label && label[0] && tw > 0) {
+        font.drawTextCentered(canvas, tx,
+                              static_cast<int16_t>(r.y + (r.h - px) / 2),
+                              static_cast<uint16_t>(tw),
                               label, ink);
     }
     font.setTargetPixelSize(prevPx);
@@ -543,10 +576,10 @@ void drawHeaderBar(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rec
     const int16_t h = compositor::SystemBar::heightFor(viewport);
     canvas.fillRect(viewport.x, viewport.y, viewport.w, h, false);
     const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
-    const int16_t textY = static_cast<int16_t>(viewport.y + (h - 2 - 12) / 2);
-
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
+    const uint8_t px = uiFontPxFor(viewport, font, 14u);
+    font.setTargetPixelSize(px);
+    const int16_t textY = static_cast<int16_t>(viewport.y + (h - 2 - static_cast<int16_t>(px)) / 2);
     int16_t rightEdge = static_cast<int16_t>(viewport.right() - marginX);
     if (battery) {
         rightEdge = battery->draw(canvas, font, static_cast<int16_t>(viewport.x + marginX + 24),
@@ -580,18 +613,20 @@ void drawEmptyState(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Re
     const bool hasSub = (subtitle && subtitle[0]);
     if (!hasIcon && !hasTitle && !hasSub) return;
 
+    const uint8_t prevPx = font.pixelSize();
+    const uint8_t px = uiFontPxFor(area, font, 14u);
+    font.setTargetPixelSize(px);
+
     int16_t blockH = 0;
     if (hasIcon) blockH = static_cast<int16_t>(blockH + 24);
-    if (hasTitle) blockH = static_cast<int16_t>(blockH + (hasIcon ? 6 : 0) + 12);
-    if (hasSub) blockH = static_cast<int16_t>(blockH + ((hasIcon || hasTitle) ? 4 : 0) + 12);
+    if (hasTitle) blockH = static_cast<int16_t>(blockH + (hasIcon ? 6 : 0) + px);
+    if (hasSub) blockH = static_cast<int16_t>(blockH + ((hasIcon || hasTitle) ? 4 : 0) + px);
 
     const int16_t marginX = compositor::SystemBar::marginXFor(area);
     const int16_t textX = static_cast<int16_t>(area.x + marginX);
     const uint16_t textW = static_cast<uint16_t>(area.w > marginX * 2 ? area.w - marginX * 2 : area.w);
     int16_t cy = static_cast<int16_t>(area.y + (area.h - blockH) / 2);
 
-    const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
     if (hasIcon) {
         canvas.drawBitmap1BppProgmem(static_cast<int16_t>(area.x + (area.w - 24) / 2),
                                      cy, icon24Pgm, 24, 24, true);
@@ -599,7 +634,7 @@ void drawEmptyState(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Re
     }
     if (hasTitle) {
         font.drawTextCentered(canvas, textX, cy, textW, title, true);
-        cy = static_cast<int16_t>(cy + 16);
+        cy = static_cast<int16_t>(cy + px + 4);
     }
     if (hasSub) {
         font.drawTextCentered(canvas, textX, cy, textW, subtitle, true);

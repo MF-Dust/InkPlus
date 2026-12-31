@@ -156,7 +156,9 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t fbW, uint16_t fbH,
     const uint8_t xorMask = inverted_ ? 0xFFu : 0x00u;
     const uint16_t rowBytes = static_cast<uint16_t>((fbW + 7u) / 8u);
     const uint16_t physRowBytes = static_cast<uint16_t>((physW + 7u) / 8u);
+#if !defined(INKSLIP_A7_SIM)
     uint8_t rowBuf[64];
+#endif
 
     SPI.beginTransaction(SPISettings(kEpdSpiHz, MSBFIRST, SPI_MODE0));
     digitalWrite(board::kPinEpdDc, HIGH);
@@ -170,7 +172,9 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t fbW, uint16_t fbH,
         const bool sxValid = sx < fbW;
         const size_t srcCol = static_cast<size_t>(sx >> 3);
         const uint8_t srcMask = static_cast<uint8_t>(0x80u >> (sx & 7u));
+#if !defined(INKSLIP_A7_SIM)
         const bool useBurst = physRowBytes <= sizeof(rowBuf);
+#endif
         for (uint16_t bx = 0; bx < physRowBytes; ++bx) {
             const uint16_t px0 = static_cast<uint16_t>(physX + (bx << 3));
             uint8_t outByte = 0xFFu;
@@ -183,15 +187,22 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t fbW, uint16_t fbH,
                 }
             }
             const uint8_t packed = static_cast<uint8_t>(outByte ^ xorMask);
+#if defined(INKSLIP_A7_SIM)
+            // A7 sim/run.cjs captures only byte 0 (spi.memory[64]) per SPI transaction.
+            SPI.transfer(packed);
+#else
             if (useBurst) {
                 rowBuf[bx] = packed;
             } else {
                 SPI.transfer(packed);
             }
+#endif
         }
+#if !defined(INKSLIP_A7_SIM)
         if (useBurst) {
             SPI.writeBytes(rowBuf, physRowBytes);
         }
+#endif
     }
 
     digitalWrite(board::kPinEpdCs, HIGH);

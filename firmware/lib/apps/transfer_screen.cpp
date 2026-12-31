@@ -13,6 +13,55 @@ namespace apps {
 
 namespace {
 using detail::activeLang;
+
+struct TransferLayout {
+    core::Rect content;
+    core::Rect qrArea;
+    core::Rect leftArea;
+    core::Rect badgeRect;
+    int16_t divX;
+    int16_t marginX;
+    uint16_t infoW;
+    int16_t badgeH;
+    int16_t badgeGap;
+    int16_t lineStep;
+    int16_t passStep;
+    int16_t urlStep;
+    int16_t pinLblStep;
+    int16_t medH;
+    int16_t infoOffsetY;
+    bool large;
+};
+
+TransferLayout computeTransferLayout(core::Rect viewport, bool hasApPass) {
+    TransferLayout l{};
+    const int16_t top = compositor::SystemBar::heightFor(viewport);
+    l.content = {0, top, viewport.w, static_cast<int16_t>(viewport.h - top)};
+    l.large = (viewport.h >= 200);
+    l.marginX = compositor::SystemBar::marginXFor(viewport);
+    const int16_t maxQrW = static_cast<int16_t>((viewport.w * 40) / 100);
+    const int16_t qrSide = l.content.h < maxQrW ? l.content.h : maxQrW;
+    l.divX = static_cast<int16_t>(viewport.w - l.marginX - qrSide - l.marginX);
+    l.qrArea = {static_cast<int16_t>(l.divX + l.marginX), l.content.y, qrSide, l.content.h};
+    l.leftArea = {0, l.content.y, l.divX, l.content.h};
+    l.infoW = static_cast<uint16_t>(l.divX > l.marginX * 2 + 16 ? l.divX - l.marginX * 2 : 16);
+
+    l.badgeH = l.large ? 22 : 16;
+    l.badgeGap = l.large ? 14 : 3;
+    l.lineStep = l.large ? 22 : 13;
+    l.passStep = hasApPass ? (l.large ? 22 : 13) : 0;
+    l.urlStep = l.large ? 26 : 14;
+    l.pinLblStep = l.large ? 16 : 0;
+    l.medH = static_cast<int16_t>(gfx::displayNumeralsHeight(gfx::DisplayNumeralSize::kMedium));
+    const int16_t infoBlockH = static_cast<int16_t>(
+        l.badgeH + l.badgeGap + l.lineStep + l.passStep + l.urlStep + l.pinLblStep + l.medH);
+    const int16_t bandBottom = static_cast<int16_t>(viewport.h - (l.large ? 34 : 18));
+    const int16_t availableInfoH = static_cast<int16_t>(bandBottom - l.content.y);
+    l.infoOffsetY = availableInfoH > infoBlockH ? (availableInfoH - infoBlockH) / 2 : 0;
+    l.badgeRect = {l.marginX, static_cast<int16_t>(l.content.y + l.infoOffsetY),
+                   static_cast<int16_t>(l.infoW), l.badgeH};
+    return l;
+}
 }  // namespace
 
 // --- TransferScreen ---
@@ -59,7 +108,9 @@ void TransferScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
     if (ev.data.action == core::Action::kNext || ev.data.action == core::Action::kPrev) {
         if (ws && ws->isApMode) {
             showWifiQr_ = !showWifiQr_;
-            ctx.compositor.invalidate(ctx.compositor.contentRect());
+            const TransferLayout lay = computeTransferLayout(ctx.compositor.viewport(),
+                                                             ws->isApMode && ws->apPass[0] != '\0');
+            ctx.compositor.invalidate(lay.qrArea.unite(lay.badgeRect));
         }
     } else if (ev.data.action == core::Action::kBack) {
         ctx.commands.push(core::Command::simple(core::CommandType::kExitTransfer));
@@ -72,131 +123,113 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     using services::i18n::StrId;
     using services::i18n::tr;
 
-    const int16_t top = compositor::SystemBar::heightFor(viewport);
-    const core::Rect content{0, top, viewport.w, static_cast<int16_t>(viewport.h - top)};
-    const bool large = (viewport.h >= 200);
-    const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
+    const runtime::TransferWorkspace* ws = workspace();
+    if (!ws) return;
+    const bool hasApPass = ws->isApMode && ws->apPass[0] != '\0';
+    const TransferLayout lay = computeTransferLayout(viewport, hasApPass);
 
-    const int16_t maxQrW = static_cast<int16_t>((viewport.w * 40) / 100);
-    const int16_t qrSide = content.h < maxQrW ? content.h : maxQrW;
-    const int16_t divX = static_cast<int16_t>(viewport.w - marginX - qrSide - marginX);
-    const core::Rect qrArea{static_cast<int16_t>(divX + marginX), content.y, qrSide, content.h};
+    if (ws->staConnecting) {
+        uikit::drawEmptyState(canvas, font, lay.content, gfx::icons::kTransfer24,
+                              tr(lang, StrId::kTransferConnecting),
+                              ws->staSsid[0] ? ws->staSsid : nullptr);
+        return;
+    }
+    // Vertical 1px divider separating left info from right QR zone (ADR-0022).
+    if (lay.divX >= damage.x && lay.divX < damage.right()) {
+        canvas.drawVLine(lay.divX, static_cast<int16_t>(lay.content.y + 6),
+                         static_cast<int16_t>(lay.content.h - 12), true);
+    }
 
-    if (const runtime::TransferWorkspace* ws = workspace()) {
-        if (ws->staConnecting) {
-            uikit::drawEmptyState(canvas, font, content, nullptr,
-                                  tr(lang, StrId::kTransferConnecting),
-                                  ws->staSsid[0] ? ws->staSsid : nullptr);
+    if (lay.qrArea.intersects(damage)) {
+        canvas.fillRect(lay.qrArea, false);
+        char payload[96];
+        if (showWifiQr_ && ws->isApMode) {
+            gfx::QrCode::formatWifiPayload(ws->apSsid, ws->apPass, payload, sizeof(payload));
+        } else {
+            std::snprintf(payload, sizeof(payload), "%s", ws->url);
+        }
+        const bool invertQr = config_ && config_->invertDisplayEnabled;
+        const char* qrCaption = lay.large ? (showWifiQr_ && ws->isApMode ? "Wi-Fi" : "Web") : nullptr;
+        uikit::drawQrCard(canvas, font, lay.qrArea, payload, qrCaption, invertQr);
+    }
+
+    if (lay.leftArea.intersects(damage)) {
+        const uint8_t prevPx = font.pixelSize();
+        font.setTargetPixelSize(12);
+        const bool badgeOnly = (damage.intersect(lay.badgeRect) == damage);
+        int16_t cy = lay.badgeRect.y;
+
+        canvas.fillRect(lay.badgeRect, true);
+        const uint8_t* modeIcon = (showWifiQr_ && ws->isApMode) ? gfx::icons::kWifi16 : gfx::icons::kLink16;
+        canvas.drawBitmap1BppProgmem(static_cast<int16_t>(lay.badgeRect.x + 4),
+                                     static_cast<int16_t>(lay.badgeRect.y + (lay.badgeH - 16) / 2),
+                                     modeIcon, 16, 16, false);
+        const char* modeBadge = ws->isApMode
+                                    ? tr(lang, showWifiQr_ ? StrId::kTransferQrWifi : StrId::kTransferQrWebAp)
+                                    : tr(lang, StrId::kTransferQrWebSta);
+        if (lay.infoW > 28) {
+            font.drawTextEllipsis(canvas, static_cast<int16_t>(lay.badgeRect.x + 24),
+                                  static_cast<int16_t>(lay.badgeRect.y + (lay.badgeH - 12) / 2),
+                                  static_cast<uint16_t>(lay.infoW - 28), modeBadge, false);
+        }
+        if (badgeOnly) {
+            font.setTargetPixelSize(prevPx);
             return;
         }
-        // Vertical 1px divider separating left info from right QR zone (ADR-0022).
-        canvas.drawVLine(divX, static_cast<int16_t>(content.y + 6),
-                         static_cast<int16_t>(content.h - 12), true);
+        cy = static_cast<int16_t>(cy + lay.badgeH + lay.badgeGap);
 
-        if (qrArea.intersects(damage)) {
-            char payload[96];
-            if (showWifiQr_ && ws->isApMode) {
-                gfx::QrCode::formatWifiPayload(ws->apSsid, ws->apPass, payload, sizeof(payload));
-            } else {
-                std::snprintf(payload, sizeof(payload), "%s", ws->url);
-            }
-            const bool invertQr = config_ && config_->invertDisplayEnabled;
-            const char* qrCaption = large ? (showWifiQr_ && ws->isApMode ? "Wi-Fi" : "Web") : nullptr;
-            uikit::drawQrCard(canvas, font, qrArea, payload, qrCaption, invertQr);
-        }
+        char line[96];
+        INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"),
+                           tr(lang, ws->isApMode ? StrId::kTransferApLabel : StrId::kTransferLanLabel),
+                           ws->isApMode ? ws->apSsid : ws->staIp);
+        font.drawTextEllipsis(canvas, lay.marginX, cy, lay.infoW, line, true);
+        cy = static_cast<int16_t>(cy + lay.lineStep);
 
-        const core::Rect leftArea{0, content.y, divX, content.h};
-        if (leftArea.intersects(damage)) {
-            const uint16_t infoW = static_cast<uint16_t>(divX > marginX * 2 + 16 ? divX - marginX * 2 : 16);
-            const uint8_t prevPx = font.pixelSize();
-            font.setTargetPixelSize(12);
-            const bool hasApPass = ws->isApMode && ws->apPass[0] != '\0';
-
-            // High-contrast inverted mode header strip with Lucide icon. Balance the left info block
-            // vertically against the centered QR code, reserving space for the bottom hint strip.
-            const int16_t badgeH = large ? 22 : 18;
-            const int16_t badgeGap = large ? 14 : (hasApPass ? 4 : 6);
-            const int16_t lineStep = large ? 22 : (hasApPass ? 14 : 15);
-            const int16_t passStep = hasApPass ? (large ? 22 : 14) : 0;
-            const int16_t urlStep = large ? 26 : (hasApPass ? 15 : 18);
-            const int16_t pinLblStep = large ? 16 : 0;
-            const int16_t medH = static_cast<int16_t>(
-                gfx::displayNumeralsHeight(gfx::DisplayNumeralSize::kMedium));
-            const int16_t infoBlockH = static_cast<int16_t>(
-                badgeH + badgeGap + lineStep + passStep + urlStep + pinLblStep + medH);
-            const int16_t bandBottom = static_cast<int16_t>(viewport.h - (large ? 34 : 24));
-            const int16_t availableInfoH = static_cast<int16_t>(bandBottom - content.y);
-            const int16_t infoOffsetY = availableInfoH > infoBlockH ? (availableInfoH - infoBlockH) / 2 : 0;
-            int16_t cy = static_cast<int16_t>(content.y + infoOffsetY);
-            const core::Rect badgeRect{marginX, cy, static_cast<int16_t>(infoW), badgeH};
-            canvas.fillRect(badgeRect, true);
-            const uint8_t* modeIcon = (showWifiQr_ && ws->isApMode) ? gfx::icons::kWifi16 : gfx::icons::kLink16;
-            canvas.drawBitmap1BppProgmem(static_cast<int16_t>(badgeRect.x + 4),
-                                         static_cast<int16_t>(badgeRect.y + (badgeH - 16) / 2),
-                                         modeIcon, 16, 16, false);
-            const char* modeBadge = ws->isApMode
-                                        ? tr(lang, showWifiQr_ ? StrId::kTransferQrWifi : StrId::kTransferQrWebAp)
-                                        : tr(lang, StrId::kTransferQrWebSta);
-            if (infoW > 28) {
-                font.drawTextEllipsis(canvas, static_cast<int16_t>(badgeRect.x + 24),
-                                      static_cast<int16_t>(badgeRect.y + (badgeH - 12) / 2),
-                                      static_cast<uint16_t>(infoW - 28), modeBadge, false);
-            }
-            cy = static_cast<int16_t>(cy + badgeH + badgeGap);
-
-            char line[96];
+        if (hasApPass) {
             INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"),
-                               tr(lang, ws->isApMode ? StrId::kTransferApLabel : StrId::kTransferLanLabel),
-                               ws->isApMode ? ws->apSsid : ws->staIp);
-            font.drawTextEllipsis(canvas, marginX, cy, infoW, line, true);
-            cy = static_cast<int16_t>(cy + lineStep);
-
-            if (hasApPass) {
-                INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"),
-                                   tr(lang, StrId::kTransferPassLabel), ws->apPass);
-                font.drawTextEllipsis(canvas, marginX, cy, infoW, line, true);
-                cy = static_cast<int16_t>(cy + passStep);
-            }
-
-            font.drawTextEllipsis(canvas, marginX, cy, infoW, ws->url, true);
-            cy = static_cast<int16_t>(cy + urlStep);
-
-            // Grouped 6-digit Pairing PIN rendered in bold display numerals for instant scanning.
-            char pinFmt[16]{};
-            if (std::strlen(ws->pairingPin) == 6u) {
-                std::snprintf(pinFmt, sizeof(pinFmt), "%.3s %.3s", ws->pairingPin, ws->pairingPin + 3);
-            } else {
-                std::snprintf(pinFmt, sizeof(pinFmt), "%s", ws->pairingPin);
-            }
-            const char* pinLbl = tr(lang, StrId::kTransferPinLabel);
-            const uint16_t lblW = font.measureText(pinLbl);
-            const uint16_t pinW = gfx::measureDisplayNumerals(pinFmt, gfx::DisplayNumeralSize::kMedium);
-            if (large) {
-                font.drawText(canvas, marginX, cy, pinLbl, true);
-                cy = static_cast<int16_t>(cy + 16);
-                gfx::drawDisplayNumerals(canvas, marginX, cy, pinFmt, gfx::DisplayNumeralSize::kMedium, true);
-                cy = static_cast<int16_t>(cy + medH);
-            } else if (static_cast<uint16_t>(lblW + 8u + pinW) <= infoW) {
-                font.drawText(canvas, marginX, static_cast<int16_t>(cy + medH - 12), pinLbl, true);
-                gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(marginX + static_cast<int16_t>(lblW) + 8),
-                                         cy, pinFmt, gfx::DisplayNumeralSize::kMedium, true);
-                cy = static_cast<int16_t>(cy + medH);
-            } else {
-                std::snprintf(line, sizeof(line), "%s: %s", pinLbl, pinFmt);
-                font.drawTextEllipsis(canvas, marginX, cy, infoW, line, true);
-                cy = static_cast<int16_t>(cy + 14);
-            }
-
-            const int16_t hintY = static_cast<int16_t>(viewport.h - (large ? 22 : 15));
-            if (hintY > cy + 8) {
-                canvas.drawDottedHLine(marginX, static_cast<int16_t>(hintY - 4),
-                                       static_cast<int16_t>(infoW), 2, true);
-                font.drawTextEllipsis(canvas, marginX, hintY, infoW,
-                                      tr(lang, ws->isApMode ? StrId::kTransferSwitchHint : StrId::kTransferBackHint),
-                                      true);
-            }
-            font.setTargetPixelSize(prevPx);
+                               tr(lang, StrId::kTransferPassLabel), ws->apPass);
+            font.drawTextEllipsis(canvas, lay.marginX, cy, lay.infoW, line, true);
+            cy = static_cast<int16_t>(cy + lay.passStep);
         }
+
+        font.drawTextEllipsis(canvas, lay.marginX, cy, lay.infoW, ws->url, true);
+        cy = static_cast<int16_t>(cy + lay.urlStep);
+
+        // Grouped 6-digit Pairing PIN rendered in bold display numerals for instant scanning.
+        char pinFmt[16]{};
+        if (std::strlen(ws->pairingPin) == 6u) {
+            std::snprintf(pinFmt, sizeof(pinFmt), "%.3s %.3s", ws->pairingPin, ws->pairingPin + 3);
+        } else {
+            std::snprintf(pinFmt, sizeof(pinFmt), "%s", ws->pairingPin);
+        }
+        const char* pinLbl = tr(lang, StrId::kTransferPinLabel);
+        const uint16_t lblW = font.measureText(pinLbl);
+        const uint16_t pinW = gfx::measureDisplayNumerals(pinFmt, gfx::DisplayNumeralSize::kMedium);
+        if (lay.large) {
+            font.drawText(canvas, lay.marginX, cy, pinLbl, true);
+            cy = static_cast<int16_t>(cy + 16);
+            gfx::drawDisplayNumerals(canvas, lay.marginX, cy, pinFmt, gfx::DisplayNumeralSize::kMedium, true);
+            cy = static_cast<int16_t>(cy + lay.medH);
+        } else if (static_cast<uint16_t>(lblW + 8u + pinW) <= lay.infoW) {
+            font.drawText(canvas, lay.marginX, static_cast<int16_t>(cy + lay.medH - 12), pinLbl, true);
+            gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(lay.marginX + static_cast<int16_t>(lblW) + 8),
+                                     cy, pinFmt, gfx::DisplayNumeralSize::kMedium, true);
+            cy = static_cast<int16_t>(cy + lay.medH);
+        } else {
+            std::snprintf(line, sizeof(line), "%s: %s", pinLbl, pinFmt);
+            font.drawTextEllipsis(canvas, lay.marginX, cy, lay.infoW, line, true);
+            cy = static_cast<int16_t>(cy + 14);
+        }
+
+        const int16_t hintY = static_cast<int16_t>(viewport.h - (lay.large ? 22 : 13));
+        if (hintY > cy + 2) {
+            canvas.drawDottedHLine(lay.marginX, static_cast<int16_t>(hintY - 3),
+                                   static_cast<int16_t>(lay.infoW), 2, true);
+            font.drawTextEllipsis(canvas, lay.marginX, hintY, lay.infoW,
+                                  tr(lang, ws->isApMode ? StrId::kTransferSwitchHint : StrId::kTransferBackHint),
+                                  true);
+        }
+        font.setTargetPixelSize(prevPx);
     }
 }
 

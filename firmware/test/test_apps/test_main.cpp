@@ -1537,6 +1537,12 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
         } else {
             draw(hh, mid - height - (large ? 6 : 1));
             draw(mm, mid + (large ? 6 : 1));
+            if (large) {
+                const int16_t cx = static_cast<int16_t>(W / 2);
+                const int16_t dotY = static_cast<int16_t>(mid - 1);
+                full.fillRect(static_cast<int16_t>(cx - 5), dotY, 2, 2, true);
+                full.fillRect(static_cast<int16_t>(cx + 3), dotY, 2, 2, true);
+            }
             const int width = large ? 140 : 70;
             checkBox((W - width) / 2, top, width, bottom - top);
         }
@@ -1773,7 +1779,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
         TEST_ASSERT_GREATER_THAN_UINT16(0u, width);
         checkBox(x, y, width, px);
     };
-    auto checkBand = [&](const char* text, const char* tag = nullptr) {
+    auto checkBand = [&](const char* text, const char* tag = nullptr, bool outlined = false) {
         const int tw = font.measureText(text);
         const int bw = tag ? font.measureText(tag) + 8 : 0;
         const int x = (W - tw - bw - (tw && tag ? px : 0)) / 2;
@@ -1781,15 +1787,20 @@ void checkWeatherLayout(core::BoardCaps caps) {
         if (tag) {
             const int tx = x + tw + (tw ? px : 0);
             full.clear();
-            full.fillRect(tx, bandY - 1, bw, px + 2, true);
-            font.drawText(full, tx + 4, bandY, tag, false);
+            if (outlined) {
+                full.drawRect(tx, bandY - 1, bw, px + 2, true);
+                font.drawText(full, tx + 4, bandY, tag, true);
+            } else {
+                full.fillRect(tx, bandY - 1, bw, px + 2, true);
+                font.drawText(full, tx + 4, bandY, tag, false);
+            }
             checkBox(tx, bandY - 1, bw, px + 2);
         }
     };
     auto checkDigits = [&](const char* digits) {
-        const auto size = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium150;
+        const auto size = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium;
         const int width = gfx::measureDisplayNumerals(digits, size);
-        const int height = large ? 40 : 30;
+        const int height = large ? 40 : 20;
         const int x = (W - width - 2 - font.measureText("°C") - (large ? 58 : 29)) / 2;
         const int y = (top + band - height) / 2;
         full.clear();
@@ -1833,7 +1844,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
         const int y = lower + (step - px) / 2;
         auto reading = [&](int row, int lines, const char* text) {
             const int rowH = (H - lower) / lines;
-            const int x = split + (W - margin - split - 18 - font.measureText(text)) / 2 + 18;
+            const int x = split + (W - margin - split - 17 - font.measureText(text)) / 2 + 17;
             checkText(text, x, lower + row * rowH + (rowH - px) / 2);
         };
         checkText("室内", split + (W - margin - split - font.measureText("室内")) / 2, y);
@@ -1862,7 +1873,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
     st.weatherSync.state = services::WeatherSyncState::kError;
     st.utcSeconds = w.updatedUtcSec + 21599u;
     render();
-    checkBand("更新 21:15");
+    checkBand("更新 21:15", "error", true);
     ++st.utcSeconds;
     render();
     checkBand("更新 21:15", "已过期");
@@ -1918,7 +1929,8 @@ void checkWeatherLayout(core::BoardCaps caps) {
     w.tempTenths = -5;
     ++st.weatherGen;
     render();
-    const int side = (W - 2 * margin - (large ? 110 : 82) - 2 - font.measureText("°C")) / 2;
+    const auto curSize = large ? gfx::DisplayNumeralSize::kMedium200 : gfx::DisplayNumeralSize::kMedium;
+    const int side = (W - 2 * margin - gfx::measureDisplayNumerals("-0.5", curSize) - 2 - font.measureText("°C")) / 2;
     const int left = margin + (side - (large ? 10 : 5) - font.measureText("Light rain")) / 2;
     checkText("Light rain", left, (top + band - px) / 2);
 

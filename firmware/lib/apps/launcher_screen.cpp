@@ -133,48 +133,77 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
     using services::i18n::StrId;
     using services::i18n::tr;
 
-    canvas.fillRect(r, selected);
-    canvas.drawRect(r, true);
+    if (selected) {
+        uikit::drawFocusBox(canvas, r, 4);
+    } else {
+        canvas.fillRect(r, false);
+        canvas.drawRect(r, true);
+    }
 
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
+    const uint8_t px = (r.h >= 44) ? uikit::uiFontPxFor(lastViewport_, font, 14u) : 12u;
+    font.setTargetPixelSize(px);
 
-    // Left high-contrast inverted badge block ("阅读" / "Read"), matching ADR-0022.
-    const char* badgeTxt = tr(lang, StrId::kLauncherReader);
-    const uint16_t badgeTw = font.measureText(badgeTxt);
-    int16_t tagW = static_cast<int16_t>(badgeTw + 14);
-    if (tagW < 42) tagW = 42;
-    if (tagW > 64) tagW = 64;
-    canvas.fillRect(static_cast<int16_t>(r.x + 1), static_cast<int16_t>(r.y + 1),
-                    tagW, static_cast<int16_t>(r.h - 2), !selected);
-    const int16_t badgeY = static_cast<int16_t>(r.y + (r.h - 12) / 2);
-    const int16_t badgeX = static_cast<int16_t>(r.x + 1 + (tagW - static_cast<int16_t>(badgeTw)) / 2);
-    font.drawText(canvas, badgeX, badgeY, badgeTxt, selected);
+    // Compact book icon badge column to maximize horizontal space for the book title.
+    const int16_t tagW = (r.h >= 44) ? 34 : 24;
+    const int16_t accentOff = selected ? 4 : 1;
+    const uint8_t iconSz = (r.h >= 44) ? 24u : 16u;
+    const uint8_t* bookIcon = (r.h >= 44) ? gfx::icons::kBookOpen24 : gfx::icons::kBookOpen16;
+    canvas.drawBitmap1BppProgmem(static_cast<int16_t>(r.x + accentOff + (tagW - iconSz) / 2),
+                                 static_cast<int16_t>(r.y + (r.h - iconSz) / 2),
+                                 bookIcon, iconSz, iconSz, true);
+    const int16_t sepX = static_cast<int16_t>(r.x + accentOff + tagW);
+    canvas.drawVLine(sepX, static_cast<int16_t>(r.y + 4), static_cast<int16_t>(r.h - 8), true);
 
-    const bool fgBlack = !selected;
+    constexpr bool fgBlack = true;
     const char* bookTitle = (hasLastBook_ && cfg_)
                                 ? vfs::baseName(cfg_->lastBookPath)
                                 : tr(lang, StrId::kStandbyNoRecentBook);
-    const int16_t titleX = static_cast<int16_t>(r.x + tagW + 8);
+    const int16_t titleX = static_cast<int16_t>(sepX + 8);
     const int16_t rightPad = static_cast<int16_t>(r.right() - 8);
 
     if (r.h >= 44) {
         // 400x300 spacious Continue Reading bar.
         if (hasLastBook_) {
-            const int16_t line1Y = static_cast<int16_t>(r.y + 8);
+            const int16_t line1Y = static_cast<int16_t>(r.y + (px >= 14u ? 7 : 8));
             const int16_t line2Y = static_cast<int16_t>(r.y + 28);
-            if (rightPad > titleX + 12) {
+            int16_t titleRight = rightPad;
+            if (lastRunSeconds_ >= 60u || lastRunPages_ > 0u) {
+                char runBuf[32]{};
+                const uint32_t mins = lastRunSeconds_ / 60u;
+                if (mins >= 60u && lastRunPages_ > 0u) {
+                    std::snprintf(runBuf, sizeof(runBuf), "%luh%02lum · P:%lu",
+                                  static_cast<unsigned long>(mins / 60u),
+                                  static_cast<unsigned long>(mins % 60u),
+                                  static_cast<unsigned long>(lastRunPages_));
+                } else if (mins > 0u && lastRunPages_ > 0u) {
+                    std::snprintf(runBuf, sizeof(runBuf), "%lum · P:%lu",
+                                  static_cast<unsigned long>(mins),
+                                  static_cast<unsigned long>(lastRunPages_));
+                } else if (mins > 0u) {
+                    std::snprintf(runBuf, sizeof(runBuf), "%lum", static_cast<unsigned long>(mins));
+                } else {
+                    std::snprintf(runBuf, sizeof(runBuf), "P:%lu", static_cast<unsigned long>(lastRunPages_));
+                }
+                const uint16_t rw = font.measureText(runBuf);
+                const int16_t rx = static_cast<int16_t>(rightPad - static_cast<int16_t>(rw));
+                if (rx > titleX + 48) {
+                    font.drawText(canvas, rx, line1Y, runBuf, fgBlack);
+                    titleRight = static_cast<int16_t>(rx - 8);
+                }
+            }
+            if (titleRight > titleX + 12) {
                 font.drawTextEllipsis(canvas, titleX, line1Y,
-                                      static_cast<uint16_t>(rightPad - titleX), bookTitle, fgBlack);
+                                      static_cast<uint16_t>(titleRight - titleX), bookTitle, fgBlack);
             }
             char pctBuf[16];
             std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(lastBookPct_));
             const uint16_t pw = font.measureText(pctBuf);
-            const int16_t px = static_cast<int16_t>(rightPad - static_cast<int16_t>(pw));
-            font.drawText(canvas, px, line2Y, pctBuf, fgBlack);
-            const int16_t barW = static_cast<int16_t>(px - titleX - 10);
+            const int16_t pxPos = static_cast<int16_t>(rightPad - static_cast<int16_t>(pw));
+            font.drawText(canvas, pxPos, line2Y, pctBuf, fgBlack);
+            const int16_t barW = static_cast<int16_t>(pxPos - titleX - 10);
             if (barW > 24) {
-                uikit::drawProgressBar(canvas, {titleX, static_cast<int16_t>(line2Y + 3), barW, 7},
+                uikit::drawProgressBar(canvas, {titleX, static_cast<int16_t>(line2Y + (px - 7) / 2), barW, 7},
                                        lastBookPct_, 100u, fgBlack);
             }
         } else {
@@ -183,7 +212,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
                                          gfx::icons::kChevronRight16, 16, 16, fgBlack);
             const int16_t textEnd = static_cast<int16_t>(rightPad - 20);
             if (textEnd > titleX + 12) {
-                font.drawTextEllipsis(canvas, titleX, static_cast<int16_t>(r.y + (r.h - 12) / 2),
+                font.drawTextEllipsis(canvas, titleX, static_cast<int16_t>(r.y + (r.h - px) / 2),
                                       static_cast<uint16_t>(textEnd - titleX), bookTitle, fgBlack);
             }
         }

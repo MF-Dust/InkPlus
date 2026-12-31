@@ -205,8 +205,13 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                     std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
                 }
                 const bool isCurrent = activeChap >= 0 && idx == activeChap;
-                if (isCurrent && pctBuf[0]) {
-                    return uikit::ListItemView::statusBadge(ch.title, pctBuf);
+                if (isCurrent) {
+                    if (pctBuf[0]) {
+                        return uikit::ListItemView::statusBadge(ch.title, pctBuf,
+                                                                gfx::icons::kBookmarkCheck16);
+                    }
+                    return uikit::ListItemView::plain(ch.title, nullptr,
+                                                      gfx::icons::kBookmarkCheck16);
                 }
                 return uikit::ListItemView::plain(ch.title, pctBuf[0] ? pctBuf : nullptr);
             });
@@ -268,27 +273,33 @@ reader::LayoutConfig ReaderScreen::buildLayoutConfig(core::Rect viewport, const 
     reader::LayoutConfig lc{};
     int16_t padX = 8;
     int16_t lineGap = 3;
+    uint8_t paraGap = 3u;
     switch (static_cast<services::LayoutPreset>(cfg.readingLayout)) {
         case services::LayoutPreset::kCompact:
             padX = 4;
             lineGap = 1;
+            paraGap = 0u;
             break;
         case services::LayoutPreset::kComfort:
             padX = 12;
             lineGap = 5;
+            paraGap = 5u;
             break;
         case services::LayoutPreset::kLarge:
             padX = 10;
             lineGap = 6;
+            paraGap = 6u;
             break;
         case services::LayoutPreset::kStandard:
         default:
             padX = 8;
             lineGap = 3;
+            paraGap = 3u;
             break;
     }
 
-    const int16_t top = 4;
+    const bool compact = (cfg.readingLayout == static_cast<uint8_t>(services::LayoutPreset::kCompact));
+    const int16_t top = (viewport.h >= 200) ? (compact ? 6 : 10) : (compact ? 3 : 4);
     const int16_t sbH = statusBarHeightFor(viewport);
     const int16_t bottomReserve = showStatusBar_ ? static_cast<int16_t>(sbH + 2) : 4;
     const int16_t availW = static_cast<int16_t>(viewport.w - 2 * padX);
@@ -305,6 +316,10 @@ reader::LayoutConfig ReaderScreen::buildLayoutConfig(core::Rect viewport, const 
     lc.marginX = static_cast<uint8_t>(padX > 0 ? padX : 0);
     lc.marginTop = static_cast<uint8_t>(top);
     lc.marginBottom = static_cast<uint8_t>(bottomReserve);
+    lc.paragraphGapPx = paraGap;
+    lc.maxHeightPx = availH > static_cast<int16_t>(lc.fontPixelSize)
+                         ? static_cast<uint16_t>(availH)
+                         : static_cast<uint16_t>(lc.fontPixelSize);
     lc.portrait = portrait_;
     lc.kinsokuEnabled = cfg.kinsokuEnabled;
     lc.keepAsciiWords = cfg.asciiWordWrapEnabled;
@@ -414,6 +429,14 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
     font.setTargetPixelSize(12);
     const int16_t textY = static_cast<int16_t>(barY + 1 + (sbH - 1 - 12) / 2);
     const unsigned pct = progressPercent(ws);
+    const bool wide = (viewport.w >= 200);
+    if (!wide && viewport.w > marginX * 2) {
+        const int16_t ruleW = static_cast<int16_t>(viewport.w - marginX * 2);
+        const int16_t fillW = static_cast<int16_t>((static_cast<uint32_t>(ruleW) * pct) / 100u);
+        if (fillW > 0) {
+            canvas.fillRect(marginX, barY, fillW, 2, true);
+        }
+    }
 
     // Left cluster: micro-icons (bookmark 12x12, auto-turn 12x12) + page/chapter
     int16_t leftX = marginX;
@@ -429,7 +452,6 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
 
     // Right cluster: [bar] [pct%] [HH:MM] [battery]
     int16_t rightEdge = static_cast<int16_t>(viewport.w - marginX);
-    const bool wide = (viewport.w >= 200);
     rightEdge = battery_.draw(canvas, font, leftX + 20, rightEdge, textY);
     if (clockText_[0]) {
         const uint16_t cw = font.measureText(clockText_);
@@ -461,8 +483,10 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
     char page[32];
     formatPage(ws, page, sizeof(page));
     if (rightEdge > leftX + 8) {
-        leftX += font.drawTextEllipsis(canvas, leftX, textY, rightEdge - leftX, page, true) + 5;
-        if (wide && rightEdge > leftX + 12) {
+        leftX += font.drawTextEllipsis(canvas, leftX, textY, rightEdge - leftX, page, true);
+        if (wide && rightEdge > leftX + 18) {
+            canvas.fillRect(static_cast<int16_t>(leftX + 4), static_cast<int16_t>(textY + 5), 2, 2, true);
+            leftX = static_cast<int16_t>(leftX + 10);
             const int16_t idx = chapterAt(ws.chapters, currentOffset_);
             const gfx::IFontSource* fallback = readerFallbackSource(font);
             const gfx::FontRenderer titleFont(
@@ -491,32 +515,32 @@ void ReaderScreen::drawPage(runtime::ReaderWorkspace& workspace, gfx::Canvas& ca
 
     const reader::LayoutConfig lc = buildLayoutConfig(viewport, *cfgRef_, ws->fontId);
     const int16_t padX = static_cast<int16_t>((viewport.w - static_cast<int16_t>(lc.maxWidthPx)) / 2);
-    const int16_t topY = 4;
+    int16_t ly = lc.marginTop;
 
     reader::StreamWindow win(*ws->doc.stream());
     auto& lineUtf8 = ws->lineUtf8;
     for (uint8_t i = 0; i < page_.lineCount; ++i) {
-        const int16_t ly = static_cast<int16_t>(topY + i * lc.lineStepPx);
+        const auto& span = page_.lines[i];
         const core::Rect lineRect{padX, ly, static_cast<int16_t>(lc.maxWidthPx),
                                   static_cast<int16_t>(lc.lineStepPx)};
-        if (!lineRect.intersects(damage)) continue;
-
-        const auto& span = page_.lines[i];
-        reader::TextDecoder dec(win, ws->doc.encoding(), span.startOffset);
-        size_t outLen = 0;
-        reader::DecodedChar ch{};
-        while (dec.offset() < span.startOffset + span.byteLen && dec.next(ch)) {
-            if (outLen + 5u > sizeof(lineUtf8)) break;
-            outLen += reader::encodeUtf8(ch.codepoint, lineUtf8 + outLen);
-        }
-        lineUtf8[outLen] = '\0';
-        if (outLen > 0u) {
-            if (!span.hardBreak && lc.maxWidthPx > span.pixelWidth) {
-                activeFont.drawTextJustified(canvas, padX, ly, lc.maxWidthPx, lineUtf8, outLen, true);
-            } else {
-                activeFont.drawText(canvas, padX, ly, lineUtf8, outLen, true);
+        if (lineRect.intersects(damage)) {
+            reader::TextDecoder dec(win, ws->doc.encoding(), span.startOffset);
+            size_t outLen = 0;
+            reader::DecodedChar ch{};
+            while (dec.offset() < span.startOffset + span.byteLen && dec.next(ch)) {
+                if (outLen + 5u > sizeof(lineUtf8)) break;
+                outLen += reader::encodeUtf8(ch.codepoint, lineUtf8 + outLen);
+            }
+            lineUtf8[outLen] = '\0';
+            if (outLen > 0u) {
+                if (!span.hardBreak && lc.maxWidthPx > span.pixelWidth) {
+                    activeFont.drawTextJustified(canvas, padX, ly, lc.maxWidthPx, lineUtf8, outLen, true);
+                } else {
+                    activeFont.drawText(canvas, padX, ly, lineUtf8, outLen, true);
+                }
             }
         }
+        ly = static_cast<int16_t>(ly + lc.lineStepPx + (span.hardBreak ? lc.paragraphGapPx : 0u));
     }
 
     if (showStatusBar_) {

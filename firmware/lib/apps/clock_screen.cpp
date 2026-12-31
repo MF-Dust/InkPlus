@@ -106,12 +106,21 @@ bool staleWeather(const runtime::AppState& state) {
 
 void drawFooter(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect area,
                 const runtime::AppState& state, services::i18n::Lang lang,
-                const char* lunar, const char* date, const char* weekday, bool minimal) {
+                const char* lunar, const char* date, const char* weekday, bool minimal,
+                bool compactIndoor) {
     canvas.drawHLine(area.x, area.y, area.w, true);
-    char text[80];
+    char text[96];
     if (minimal) {
-        INKSLIP_SNPRINTF_P(text, sizeof(text), INKSLIP_PSTR("%s  %s%s%s"),
-                           date, weekday, lunar[0] ? "  " : "", lunar);
+        if (compactIndoor && (state.boardCaps & core::kCapTempHumi) && state.indoorValid) {
+            char temp[detail::kTempDigitsCapacity];
+            formatTempDigits(state.indoorTempC, temp, sizeof(temp));
+            INKSLIP_SNPRINTF_P(text, sizeof(text), INKSLIP_PSTR("%s  %s  %s%s %u%%"),
+                               date, weekday, temp, uikit::kUnitCelsius,
+                               detail::roundedHumidityPct(state.indoorHumiPct));
+        } else {
+            INKSLIP_SNPRINTF_P(text, sizeof(text), INKSLIP_PSTR("%s  %s%s%s"),
+                               date, weekday, lunar[0] ? "  " : "", lunar);
+        }
     } else {
         const auto& weather = state.weather;
         const char* gap = lunar[0] ? "  " : "";
@@ -316,6 +325,12 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             time[2] = '\0';
             drawTime(canvas, face, time, y, size);
             drawTime(canvas, face, time + 3, y + height + gap, size);
+            if (large) {
+                const int16_t cx = static_cast<int16_t>(face.x + face.w / 2);
+                const int16_t dotY = static_cast<int16_t>(y + height + gap / 2 - 1);
+                canvas.fillRect(static_cast<int16_t>(cx - 5), dotY, 2, 2, true);
+                canvas.fillRect(static_cast<int16_t>(cx + 3), dotY, 2, 2, true);
+            }
             canvas.drawVLine(face.x + side, face.y + inset, face.h - 2 * inset, true);
             canvas.drawVLine(face.right() - side - 1, face.y + inset, face.h - 2 * inset, true);
         }
@@ -339,7 +354,10 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             }
         }
     }
-    if (paintFooter) drawFooter(canvas, font, layout.footer, *state_, lang, lunar_, date, weekday, minimal);
+    if (paintFooter) {
+        drawFooter(canvas, font, layout.footer, *state_, lang, lunar_, date, weekday, minimal,
+                   minimal && !config_->clockMinimalEnabled);
+    }
     font.setTargetPixelSize(prevPx);
 }
 

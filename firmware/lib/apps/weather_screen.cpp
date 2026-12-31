@@ -100,7 +100,7 @@ void drawCurrent(gfx::Canvas& canvas, const gfx::FontRenderer& font, const Weath
     }
 
     using Size = gfx::DisplayNumeralSize;
-    const auto size = layout.large ? Size::kMedium200 : (area.w >= 270 ? Size::kMedium150 : Size::kMedium);
+    const auto size = layout.large ? Size::kMedium200 : (area.w >= 270 && area.h >= 44 ? Size::kMedium150 : Size::kMedium);
     char temp[detail::kTempDigitsCapacity];
     services::WeatherStore::formatTenths(w.tempTenths, temp, sizeof(temp));
     const int16_t digits = gfx::measureDisplayNumerals(temp, size);
@@ -159,9 +159,13 @@ void drawBand(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect ban
     const int16_t px = font.pixelSize();
     const int16_t y = band.y + (band.h - px) / 2;
     const bool syncing = st.weatherSync.state == services::WeatherSyncState::kSyncing;
+    const bool syncErr = !syncing && st.weatherSync.state == services::WeatherSyncState::kError;
     const bool stale = st.timeValid && st.weather.isStale(st.utcSeconds);
     const char* tag = syncing ? tr(lang, StrId::kWeatherSyncingTag)
-                             : (stale ? tr(lang, StrId::kWeatherStaleTag) : nullptr);
+                             : (stale ? tr(lang, StrId::kWeatherStaleTag)
+                                      : (syncErr ? services::weatherSyncStateTag(services::WeatherSyncState::kError)
+                                                 : nullptr));
+    const bool outlined = !syncing && !stale && syncErr;
     const int16_t tagW = tag ? font.measureText(tag) + 8 : 0;
     char updated[32];
     updated[0] = '\0';
@@ -170,7 +174,7 @@ void drawBand(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect ban
         const bool timed = st.timeValid && st.weather.updatedUtcSec != 0;
         if (timed) services::formatTime(config, st.weather.updatedUtcSec, time);
         formatI18n(updated, sizeof(updated), tr(lang, StrId::kWeatherUpdatedFmt), timed ? time : "--:--");
-    } else if (!syncing) {
+    } else if (!syncing && !syncErr) {
         font.drawTextCentered(canvas, band.x, y, band.w, tr(lang, StrId::kWeatherSyncHint), true);
         return;
     }
@@ -180,8 +184,13 @@ void drawBand(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect ban
     if (textW) font.drawText(canvas, x, y, updated, true);
     if (tag) {
         const int16_t tx = x + textW + gap;
-        canvas.fillRect(tx, y - 1, tagW, px + 2, true);
-        font.drawText(canvas, tx + 4, y, tag, false);
+        if (outlined) {
+            canvas.drawRect(tx, y - 1, tagW, px + 2, true);
+            font.drawText(canvas, tx + 4, y, tag, true);
+        } else {
+            canvas.fillRect(tx, y - 1, tagW, px + 2, true);
+            font.drawText(canvas, tx + 4, y, tag, false);
+        }
     }
 }
 
@@ -237,14 +246,18 @@ void drawIndoor(gfx::Canvas& canvas, const gfx::FontRenderer& font, const Weathe
     const int16_t step = area.h / (extremes ? 4 : 3);
     const int16_t y = area.y + (step - px) / 2;
     font.drawTextCentered(canvas, area.x, y, area.w, tr(lang, StrId::kClockIndoor), true);
+    if (!extremes && area.w > 16) {
+        canvas.drawDottedHLine(static_cast<int16_t>(area.x + 8), static_cast<int16_t>(area.y + step - 1),
+                               static_cast<int16_t>(area.w - 16), 2, true);
+    }
 
     auto reading = [&](int16_t row, const uint8_t* icon, const char* text) {
-        const int16_t width = 18 + font.measureText(text);
+        const int16_t width = 17 + font.measureText(text);
         const int16_t ty = y + row * step;
-        if (width + 2 <= area.w) {
+        if (width <= area.w) {
             const int16_t x = area.x + (area.w - width) / 2;
             canvas.drawBitmap1BppProgmem(x, ty + px / 2 - 8, icon, 16, 16);
-            font.drawText(canvas, x + 18, ty, text, true);
+            font.drawText(canvas, x + 17, ty, text, true);
         } else {
             font.drawTextCentered(canvas, area.x + 2, ty, area.w - 2, text, true);
         }

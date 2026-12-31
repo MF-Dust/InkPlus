@@ -26,7 +26,7 @@ uint32_t LayoutConfig::hash() const {
     fnv1aStepU16(h, viewportW);
     fnv1aStepU16(h, viewportH);
     fnv1aStepU16(h, static_cast<uint16_t>(marginX | (static_cast<uint16_t>(marginTop) << 8)));
-    fnv1aStepU16(h, marginBottom);
+    fnv1aStepU16(h, static_cast<uint16_t>(marginBottom | (static_cast<uint16_t>(paragraphGapPx) << 8)));
     fnv1aStepU16(h, (kinsokuEnabled ? 1u : 0u) | (keepAsciiWords ? 2u : 0u) | (portrait ? 4u : 0u));
     fnv1aStepU16(h, static_cast<uint16_t>(fontIdentity & 0xFFFFu));
     fnv1aStepU16(h, static_cast<uint16_t>((fontIdentity >> 16) & 0xFFFFu));
@@ -120,6 +120,7 @@ void TextPaginator::layoutInto(StreamWindow& win, uint32_t startOffset, PageLayo
 
     const uint8_t maxLines = std::min<uint8_t>(cfg_.maxLines, PageLayout::kMaxLinesCap);
     const uint8_t effPx = font_.pixelSize();
+    uint16_t usedY = 0;
     // Only two characters and the beginning of the current ASCII word can
     // be rolled back. Keep prefix snapshots instead of an 80-token stack array.
     struct Prefix {
@@ -130,6 +131,10 @@ void TextPaginator::layoutInto(StreamWindow& win, uint32_t startOffset, PageLayo
     };
 
     while (page.lineCount < maxLines && pos < total) {
+        if (cfg_.maxHeightPx > 0u && page.lineCount > 0u &&
+            static_cast<uint32_t>(usedY) + cfg_.fontPixelSize > cfg_.maxHeightPx) {
+            break;
+        }
         const uint32_t lineStart = pos;
         uint16_t tokCount = 0;
         Prefix line{pos, 0u, false, false};
@@ -188,6 +193,8 @@ void TextPaginator::layoutInto(StreamWindow& win, uint32_t startOffset, PageLayo
         page.decodeError |= line.invalid;
         span.byteLen = static_cast<uint16_t>(line.end - lineStart);
         span.pixelWidth = line.width;
+        usedY = static_cast<uint16_t>(usedY + cfg_.lineStepPx +
+                                      (span.hardBreak ? cfg_.paragraphGapPx : 0u));
 
         pos = nextLineStart;
         if (page.readError) {

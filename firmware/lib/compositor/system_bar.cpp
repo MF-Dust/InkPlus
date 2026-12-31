@@ -26,6 +26,58 @@ BatteryIndicator BatteryIndicator::from(bool valid, uint8_t percent, float volts
     return {static_cast<uint16_t>(percent > 100u ? 100u : percent), style, true};
 }
 
+static void drawSdIcon12(gfx::Canvas& canvas, int16_t x, int16_t y) {
+    // Crisp 12x12 chamfered SD card outline with 3 contact pins.
+    canvas.drawHLine(x, y, 9, true);
+    canvas.setPixel(static_cast<int16_t>(x + 9), static_cast<int16_t>(y + 1), true);
+    canvas.setPixel(static_cast<int16_t>(x + 10), static_cast<int16_t>(y + 2), true);
+    canvas.drawVLine(static_cast<int16_t>(x + 11), static_cast<int16_t>(y + 3), 9, true);
+    canvas.drawHLine(x, static_cast<int16_t>(y + 11), 12, true);
+    canvas.drawVLine(x, y, 12, true);
+    canvas.drawVLine(static_cast<int16_t>(x + 3), static_cast<int16_t>(y + 3), 3, true);
+    canvas.drawVLine(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 3), 3, true);
+    canvas.drawVLine(static_cast<int16_t>(x + 7), static_cast<int16_t>(y + 3), 3, true);
+}
+
+static void drawNetworkIcon12(gfx::Canvas& canvas, int16_t x, int16_t y, NetworkStatus net) {
+    if (net == NetworkStatus::kAp) {
+        // Solid 12x12 AP hotspot badge with inverted antenna + side arcs.
+        canvas.fillRect(x, y, 12, 12, true);
+        canvas.fillRect(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 2), 2, 2, false);
+        canvas.drawVLine(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 5), 5, false);
+        canvas.drawVLine(static_cast<int16_t>(x + 6), static_cast<int16_t>(y + 5), 5, false);
+        canvas.drawVLine(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 3), 4, false);
+        canvas.drawVLine(static_cast<int16_t>(x + 9), static_cast<int16_t>(y + 3), 4, false);
+        return;
+    }
+    if (net == NetworkStatus::kSta) {
+        // Solid 3-band Wi-Fi signal icon spanning [x, x+12).
+        canvas.drawHLine(static_cast<int16_t>(x + 1), static_cast<int16_t>(y + 2), 10, true);
+        canvas.setPixel(x, static_cast<int16_t>(y + 3), true);
+        canvas.setPixel(static_cast<int16_t>(x + 11), static_cast<int16_t>(y + 3), true);
+        canvas.drawHLine(static_cast<int16_t>(x + 3), static_cast<int16_t>(y + 5), 6, true);
+        canvas.setPixel(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 6), true);
+        canvas.setPixel(static_cast<int16_t>(x + 9), static_cast<int16_t>(y + 6), true);
+        canvas.drawHLine(static_cast<int16_t>(x + 4), static_cast<int16_t>(y + 8), 4, true);
+        canvas.fillRect(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 10), 2, 2, true);
+        return;
+    }
+    if (net == NetworkStatus::kConnecting) {
+        // Dashed Wi-Fi arcs spanning [x, x+12) to stay distinct from solid kSta.
+        for (int16_t dx = 1; dx <= 10; dx += 2) {
+            canvas.setPixel(static_cast<int16_t>(x + dx), static_cast<int16_t>(y + 2), true);
+        }
+        canvas.setPixel(x, static_cast<int16_t>(y + 3), true);
+        canvas.setPixel(static_cast<int16_t>(x + 11), static_cast<int16_t>(y + 3), true);
+        for (int16_t dx = 3; dx <= 8; dx += 2) {
+            canvas.setPixel(static_cast<int16_t>(x + dx), static_cast<int16_t>(y + 5), true);
+        }
+        canvas.setPixel(static_cast<int16_t>(x + 2), static_cast<int16_t>(y + 6), true);
+        canvas.setPixel(static_cast<int16_t>(x + 9), static_cast<int16_t>(y + 6), true);
+        canvas.setPixel(static_cast<int16_t>(x + 5), static_cast<int16_t>(y + 10), true);
+    }
+}
+
 int16_t BatteryIndicator::draw(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                int16_t left, int16_t right, int16_t textY) const {
     if (!valid) return right;
@@ -40,7 +92,8 @@ int16_t BatteryIndicator::draw(gfx::Canvas& canvas, const gfx::FontRenderer& fon
     const int16_t x = static_cast<int16_t>(right - (icon ? 18 : 0) -
                                             (icon && label[0] ? 3 : 0) - font.measureText(label));
     if (x < left) return right;
-    if (icon) drawBatteryIcon(canvas, right - 18, textY + 2, static_cast<uint8_t>(value), true);
+    const int16_t iconY = static_cast<int16_t>(textY + (static_cast<int16_t>(font.pixelSize()) - 8) / 2);
+    if (icon) drawBatteryIcon(canvas, right - 18, iconY, static_cast<uint8_t>(value), true);
     if (label[0]) font.drawText(canvas, x, textY, label, true);
     return static_cast<int16_t>(x - 6);
 }
@@ -58,21 +111,22 @@ bool SystemBar::setState(const SystemBarState& next) {
 }
 
 void SystemBar::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
-                       core::Rect viewport, core::Rect /*damage*/) {
+                       core::Rect viewport, core::Rect damage) {
     if (disabled_) return;
     const core::Rect bar = bounds(viewport);
+    if (!bar.intersects(damage)) return;
     canvas.fillRect(bar, false);
 
     const int16_t marginX = marginXFor(viewport);
     const int16_t contentH = static_cast<int16_t>(bar.h - 2);
-    const int16_t textY = static_cast<int16_t>((contentH - 12) / 2);
-
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
+    const uint8_t px = (viewport.h >= 200 && viewport.w >= 340 && font.nativePixelSize() >= 14u) ? 14u : 12u;
+    font.setTargetPixelSize(px);
+    const int16_t textY = static_cast<int16_t>((contentH - static_cast<int16_t>(px)) / 2);
 
     int16_t rightEdge = static_cast<int16_t>(bar.right() - marginX);
 
-    // Right-to-left crisp status cluster: [AP] [SD] [HH:MM] [85% icon]
+    // Right-to-left compact status cluster: [Net 12x12] [SD 12x12] [HH:MM] [85% icon]
     rightEdge = state_.battery.draw(canvas, font, marginX + 24, rightEdge, textY);
 
     if (state_.clockText[0]) {
@@ -84,32 +138,20 @@ void SystemBar::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
     }
 
-    auto drawBadge = [&](const char* tok, bool inverted) {
-        if (!tok || !tok[0]) return;
-        const uint16_t tw = font.measureText(tok);
-        const int16_t bw = static_cast<int16_t>(tw + 6);
-        const int16_t bh = 14;
-        const int16_t bx = static_cast<int16_t>(rightEdge - bw);
-        const int16_t by = static_cast<int16_t>((contentH - bh) / 2);
+    const int16_t iconY = static_cast<int16_t>((contentH - 12) / 2);
+    if (state_.sdMounted) {
+        const int16_t bx = static_cast<int16_t>(rightEdge - 12);
         if (bx > marginX + 24) {
-            if (inverted) {
-                canvas.fillRect(bx, by, bw, bh, true);
-                font.drawText(canvas, static_cast<int16_t>(bx + 3),
-                              static_cast<int16_t>(by + (bh - 12) / 2), tok, false);
-            } else {
-                canvas.drawRect(bx, by, bw, bh, true);
-                font.drawText(canvas, static_cast<int16_t>(bx + 3),
-                              static_cast<int16_t>(by + (bh - 12) / 2), tok, true);
-            }
-            rightEdge = static_cast<int16_t>(bx - 5);
+            drawSdIcon12(canvas, bx, iconY);
+            rightEdge = static_cast<int16_t>(bx - 4);
         }
-    };
-    if (state_.sdMounted) drawBadge("SD", false);
-    switch (state_.network) {
-        case NetworkStatus::kConnecting: drawBadge("STA", false); break;
-        case NetworkStatus::kSta: drawBadge("STA", true); break;
-        case NetworkStatus::kAp: drawBadge("AP", true); break;
-        case NetworkStatus::kOff: break;
+    }
+    if (state_.network != NetworkStatus::kOff) {
+        const int16_t bx = static_cast<int16_t>(rightEdge - 12);
+        if (bx > marginX + 24) {
+            drawNetworkIcon12(canvas, bx, iconY, state_.network);
+            rightEdge = static_cast<int16_t>(bx - 4);
+        }
     }
 
     if (state_.title[0]) {

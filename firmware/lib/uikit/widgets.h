@@ -158,6 +158,13 @@ private:
     int16_t gap_ = 4;
 };
 
+// Shared adaptive UI pixel size helper: keeps 12px on 296x128 or when only 12px EmergencyFont is active,
+// and scales cleanly up to largePx on 400x300 viewports with an external >=14px font.
+uint8_t uiFontPxFor(core::Rect viewport, const gfx::FontRenderer& font, uint8_t largePx = 16u);
+
+// Low-ghosting 0px crisp focus frame (white interior, 1px border, solid left accent bar).
+void drawFocusBox(gfx::Canvas& canvas, core::Rect rect, int16_t accentW = 4);
+
 // 0px square-corner tile with centered 1-bit PROGMEM icon (24px or 20px) and label.
 void drawModeTile(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect rect,
                   const uint8_t* iconPgm, uint8_t iconSize, const char* label, bool selected);

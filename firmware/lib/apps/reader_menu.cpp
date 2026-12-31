@@ -123,17 +123,33 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
     using services::i18n::tr;
 
     // 3px white moat at top + 2px crisp black divider (ADR-0022).
-    canvas.fillRect(box, false);
-    int16_t divY = static_cast<int16_t>(box.y + 3);
-    canvas.drawHLine(box.x, divY, box.w, true);
-    canvas.drawHLine(box.x, static_cast<int16_t>(divY + 1), box.w, true);
-
-    divY = static_cast<int16_t>(divY + summaryHeight(viewport));
-    if (damage.y < divY) owner_->drawMenuSummary(canvas, font, box);
-    const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
-    if (box.w > marginX * 2) {
-        canvas.drawDottedHLine(static_cast<int16_t>(box.x + marginX), divY,
-                               static_cast<int16_t>(box.w - marginX * 2), 2, true);
+    // When damage is strictly inside the dock area, skip redrawing the header & summary.
+    const int16_t headerDivY = static_cast<int16_t>(box.y + 3 + summaryHeight(viewport));
+    const int16_t dockTop = static_cast<int16_t>(headerDivY + 2);
+    if (damage.y <= headerDivY) {
+        const int16_t headH = static_cast<int16_t>(dockTop - box.y);
+        canvas.fillRect(box.x, box.y, box.w, headH, false);
+        const int16_t topRuleY = static_cast<int16_t>(box.y + 3);
+        canvas.drawHLine(box.x, topRuleY, box.w, true);
+        canvas.drawHLine(box.x, static_cast<int16_t>(topRuleY + 1), box.w, true);
+        owner_->drawMenuSummary(canvas, font, box);
+        const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
+        if (box.w > marginX * 2) {
+            const int16_t ruleW = static_cast<int16_t>(box.w - marginX * 2);
+            canvas.drawDottedHLine(static_cast<int16_t>(box.x + marginX), headerDivY, ruleW, 2, true);
+            if (ws) {
+                const unsigned pct = owner_->progressPercent(*ws);
+                const int16_t fillW = static_cast<int16_t>((static_cast<uint32_t>(ruleW) * pct) / 100u);
+                if (fillW > 0) {
+                    canvas.fillRect(static_cast<int16_t>(box.x + marginX), headerDivY, fillW, 2, true);
+                }
+            }
+        }
+    }
+    if (box.bottom() > dockTop) {
+        const core::Rect dockBg =
+            core::Rect{box.x, dockTop, box.w, static_cast<int16_t>(box.bottom() - dockTop)}.intersect(damage);
+        if (!dockBg.empty()) canvas.fillRect(dockBg, false);
     }
     const char* labels[kItemCount] = {
         tr(lang, StrId::kReaderTocShort),
@@ -160,9 +176,13 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
             const core::Rect rr = itemRect(viewport, box, i);
             if (!rr.intersects(damage)) continue;
             const bool sel = (i == focus_);
-            const bool ink = !sel;
-            canvas.fillRect(rr, sel);
-            canvas.drawBitmap1BppProgmem(static_cast<int16_t>(rr.x + 4),
+            constexpr bool ink = true;
+            if (sel) {
+                uikit::drawFocusBox(canvas, rr, 3);
+            } else {
+                canvas.fillRect(rr, false);
+            }
+            canvas.drawBitmap1BppProgmem(static_cast<int16_t>(rr.x + 6),
                                          static_cast<int16_t>(rr.y + (rr.h - 16) / 2),
                                          icons16[i], 16, 16, ink);
             int16_t rightLimit = static_cast<int16_t>(rr.right() - 4);
@@ -172,7 +192,7 @@ void ReaderScreen::ReaderMenuOverlay::render(gfx::Canvas& canvas, const gfx::Fon
                                              gfx::icons::kChevronRight16, 16, 16, ink);
                 rightLimit = static_cast<int16_t>(rightLimit - 20);
             }
-            const int16_t tx = static_cast<int16_t>(rr.x + 24);
+            const int16_t tx = static_cast<int16_t>(rr.x + 26);
             if (rightLimit > tx) {
                 font.drawTextEllipsis(canvas, tx, static_cast<int16_t>(rr.y + (rr.h - 12) / 2),
                                       static_cast<uint16_t>(rightLimit - tx), labels[i], ink);

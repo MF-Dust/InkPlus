@@ -12,8 +12,8 @@ const port = 8080;
 const queueLimit = 8;
 const bufferSize = 4096;
 const writeQueueLimit = 64 * 1024;
-const maxUpstreamBytes = 65536;
-const upstreamTimeoutMs = 6000;
+const maxUpstreamBytes = 131072;
+const upstreamTimeoutMs = 15000;
 const sample = fs.readFileSync(path.join(directory, 'sample.rss'));
 // Physical offsets from a7_sim's eagle.flash.4m2m.ld layout.
 const filesystemStart = 0x200000;
@@ -23,23 +23,29 @@ function errorResponse(status = '502 Bad Gateway') {
   return Buffer.from(`HTTP/1.0 ${status}\r\nContent-Length: 0\r\n\r\n`);
 }
 
-function canForwardXiaomi(reqText) {
+function parseOutboundRequest(reqText) {
   const line = reqText.match(/^GET (\S+) HTTP\/1\.[01]\r?\n/i);
-  const host = reqText.match(/^Host: ([^\r\n]+)/im)?.[1]?.trim().toLowerCase();
-  if (!line || host !== 'weatherapi.market.xiaomi.com') return null;
-  const reqPath = line[1];
-  if (reqPath.startsWith('/wtr-v3/weather/all?') || reqPath.startsWith('/wtr-v3/location/city/')) {
-    return reqPath;
-  }
-  return null;
+  const rawHost = reqText.match(/^Host: ([^\r\n]+)/im)?.[1]?.trim();
+  if (!line || !rawHost) return null;
+  const hostMatch = rawHost.match(/^([a-zA-Z0-9.-]+)(?::(\d+))?$/);
+  if (!hostMatch) return null;
+  const port = hostMatch[2] ? Number(hostMatch[2]) : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { hostname: hostMatch[1].toLowerCase(), port, reqPath: line[1] };
 }
 
-// Forward only read-only Xiaomi Weather GET requests so the simulator matches real hardware.
+// Forward outbound read-only HTTP GET requests so the simulator matches real hardware.
 // Never forward cookies, auth headers, or device credentials.
-function forwardXiaomiRequest(reqPath, onDone) {
+function forwardHttpRequest({ hostname, port, reqPath }, onDone) {
+  let settled = false;
+  const finish = response => {
+    if (settled) return;
+    settled = true;
+    onDone(response);
+  };
   const req = http.get({
-    hostname: 'weatherapi.market.xiaomi.com',
-    port: 80,
+    hostname,
+    port,
     path: reqPath,
     headers: {
       'User-Agent': 'InkSlip/2',
@@ -62,35 +68,33 @@ function forwardXiaomiRequest(reqPath, onDone) {
       const body = Buffer.concat(chunks);
       const status = `${res.statusCode || 502} ${res.statusMessage || 'OK'}`;
       const head = Buffer.from(`HTTP/1.0 ${status}\r\nContent-Length: ${body.length}\r\n\r\n`);
-      onDone(Buffer.concat([head, body]));
+      finish(Buffer.concat([head, body]));
     });
-    res.on('error', () => onDone(errorResponse()));
+    res.on('error', () => finish(errorResponse()));
   });
   req.on('timeout', () => {
     req.destroy();
-    onDone(errorResponse('504 Gateway Timeout'));
+    finish(errorResponse('504 Gateway Timeout'));
   });
-  req.on('error', () => onDone(errorResponse()));
+  req.on('error', () => finish(errorResponse()));
+  return req;
 }
 
 // Local fixtures for offline relay/weather tests.
-function simulateResponse(request) {
-  const host = request.match(/^Host: (.+)$/im)?.[1];
-  let status = '200 OK';
+function simulateResponse(hostname) {
   let body;
-  if (host === 'relay.sim') {
+  if (hostname === 'relay.sim') {
     body = sample;
-  } else if (host === 'weather.sim') {
+  } else if (hostname === 'weather.sim') {
     body = Buffer.from(JSON.stringify({
       city: 'InkSlip', condition: 'Clear', condCode: 1, tempTenths: 235, humidityPct: 60,
       minTenths: 180, maxTenths: 265, windScale: 3,
       days: [{ label: 'Today', cond: 'Clear', lowC: 18, highC: 26, condCode: 1, labelSlot: 1, popPct: 10 }],
     }));
   } else {
-    status = '502 Bad Gateway';
-    body = Buffer.alloc(0);
+    return null;
   }
-  const head = 'HTTP/1.0 ' + status + '\r\nContent-Length: ' + body.length + '\r\n\r\n';
+  const head = 'HTTP/1.0 200 OK\r\nContent-Length: ' + body.length + '\r\n\r\n';
   return Buffer.concat([Buffer.from(head), body]);
 }
 
@@ -103,6 +107,7 @@ class Channel {
     this.used = 0;
     this.pending = false;
     this.closed = false;
+    this.activeReq = null;
   }
 
   available() {
@@ -150,17 +155,25 @@ class Channel {
       if (this.used === this.output.length) this.flush();
     } else if (byte === 10 && this.used >= 4 && this.output.readUInt32BE(this.used - 4) === 0x0d0a0d0a) {
       const reqText = this.output.toString('ascii', 0, this.used);
-      const xiaomiPath = canForwardXiaomi(reqText);
-      if (xiaomiPath) {
-        this.pending = true;
-        forwardXiaomiRequest(xiaomiPath, response => {
-          if (this.closed) return;
-          this.input = response;
-          this.offset = 0;
-          this.pending = false;
-        });
+      const parsed = parseOutboundRequest(reqText);
+      if (!parsed) {
+        this.input = errorResponse('400 Bad Request');
+        this.offset = 0;
       } else {
-        this.input = simulateResponse(reqText);
+        const simulated = simulateResponse(parsed.hostname);
+        if (simulated) {
+          this.input = simulated;
+          this.offset = 0;
+        } else {
+          this.pending = true;
+          this.activeReq = forwardHttpRequest(parsed, response => {
+            this.activeReq = null;
+            if (this.closed) return;
+            this.input = response;
+            this.offset = 0;
+            this.pending = false;
+          });
+        }
       }
     }
   }
@@ -168,6 +181,10 @@ class Channel {
   close() {
     this.closed = true;
     this.pending = false;
+    if (this.activeReq) {
+      this.activeReq.destroy();
+      this.activeReq = null;
+    }
     this.flush();
     this.socket?.end();
   }
@@ -187,6 +204,7 @@ class Network {
     this.server = null;
     this.inbound?.close();
     this.inbound = null;
+    this.outbound?.close();
     this.outbound = null;
     for (const socket of this.pending) socket.destroy();
     this.pending = [];
@@ -245,9 +263,15 @@ class Network {
         this.inbound?.close();
         this.inbound = null;
         break;
-      case 40: this.outbound = new Channel(); break;
+      case 40:
+        this.outbound?.close();
+        this.outbound = new Channel();
+        break;
       case 56: this.outbound?.send(value); break;
-      case 60: this.outbound = null; break;
+      case 60:
+        this.outbound?.close();
+        this.outbound = null;
+        break;
     }
   }
 }

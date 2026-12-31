@@ -165,6 +165,24 @@ const char* FilesScreen::barTitle() const {
     return services::i18n::tr(lang, services::i18n::StrId::kFilesTitle);
 }
 
+void FilesScreen::formatBarTitle(char* out, size_t cap) const {
+    if (!out || cap == 0u) return;
+    const char* title = barTitle();
+    if (!title) {
+        out[0] = '\0';
+        return;
+    }
+    const size_t len = std::strlen(title);
+    if (len > 18u) {
+        const char* slash = std::strrchr(title, '/');
+        if (slash && slash > title && slash[1] != '\0') {
+            std::snprintf(out, cap, ".../%s", slash + 1);
+            return;
+        }
+    }
+    std::snprintf(out, cap, "%s", title);
+}
+
 runtime::FilesWorkspace* FilesScreen::workspace() const {
     return arenaRef_ ? arenaRef_->resolve(wsHandle_) : nullptr;
 }
@@ -872,7 +890,10 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (ws->preview.ready()) {
             ws->preview.draw(canvas, content);
         } else {
-            font.drawTextCentered(canvas, content.x, content.y + (content.h - font.lineHeight()) / 2,
+            const int16_t midY = static_cast<int16_t>(content.y + (content.h - 32) / 2);
+            canvas.drawBitmap1BppProgmem(static_cast<int16_t>(content.x + (content.w - 16) / 2),
+                                         midY, gfx::icons::kImage16, 16, 16, true);
+            font.drawTextCentered(canvas, content.x, static_cast<int16_t>(midY + 20),
                                   content.w, "...");
         }
         return;

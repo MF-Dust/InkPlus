@@ -111,8 +111,14 @@ void drawPage(const RssWorkspace& ws, gfx::Canvas& canvas, const gfx::FontRender
     const int16_t width = area.w - 2 * margin;
     for (uint8_t i = 0; i < ws.page.lineCount; ++i) {
         const auto& line = ws.page.lines[i];
-        font.drawText(canvas, x, area.y + 3 + i * ws.stepPx,
-                      ws.window.bytes + line.startOffset, line.byteLen, true);
+        const int16_t ly = static_cast<int16_t>(area.y + 3 + i * ws.stepPx);
+        if (!line.hardBreak && width > line.pixelWidth) {
+            font.drawTextJustified(canvas, x, ly, static_cast<uint16_t>(width),
+                                   ws.window.bytes + line.startOffset, line.byteLen, true);
+        } else {
+            font.drawText(canvas, x, ly,
+                          ws.window.bytes + line.startOffset, line.byteLen, true);
+        }
     }
     const unsigned item = ws.list.selected();
     const unsigned start = ws.index.offsets[item - 1];
@@ -122,6 +128,8 @@ void drawPage(const RssWorkspace& ws, gfx::Canvas& canvas, const gfx::FontRender
     const int16_t right = x + width - ui.measureText(status);
     const int16_t y = area.bottom() - 15;
     canvas.drawHLine(x, y - 3, width, true);
+    const int16_t fillW = static_cast<int16_t>((static_cast<uint32_t>(width) * pct) / 100u);
+    if (fillW > 0) canvas.fillRect(x, y - 3, fillW, 2, true);
     ui.drawText(canvas, right, y, status);
     if (right > x + 6) ui.drawTextEllipsis(canvas, x, y, right - x - 6, ws.index.title(item - 1), true);
 }
@@ -263,7 +271,8 @@ void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             std::snprintf(progress, sizeof(progress), tr(lang_, StrId::kRssLoad), unsigned(ws->shownKb));
             message = progress;
         }
-        font.drawTextCentered(canvas, area.x, area.y + (area.h - font.lineHeight()) / 2, area.w, message);
+        uikit::drawEmptyState(canvas, font, area, gfx::icons::kTransfer24,
+                              message, ws->feeds[ws->slot].name);
     } else if (ws->reading) {
         drawPage(*ws, canvas, font, area);
     } else {

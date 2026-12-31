@@ -233,7 +233,7 @@ void ConfirmDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     if (!buttonsOnly) {
         drawDialogFrame(canvas, font, outer, title_, titleIcon_);
         const uint8_t prevPx = font.pixelSize();
-        font.setTargetPixelSize(12);
+        font.setTargetPixelSize(uiFontPxFor(viewport, font, 14u));
         const core::Rect body{static_cast<int16_t>(frame.x + 8),
                               static_cast<int16_t>(frame.y + kHeaderDivY + (large ? 8 : 5)),
                               static_cast<int16_t>(frame.w - 16),
@@ -322,8 +322,12 @@ void ActionSheet::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const core::Rect rr{ml.rowX, static_cast<int16_t>(ml.bodyY + row * rowH), ml.rowW, rowH};
         if (!rr.intersects(damage)) continue;
         const bool focused = (idx == selected_);
-        const bool ink = !focused;
-        canvas.fillRect(rr, focused);
+        constexpr bool ink = true;
+        if (focused) {
+            drawFocusBox(canvas, rr, 3);
+        } else {
+            canvas.fillRect(rr, false);
+        }
 
         int16_t tx = ml.contentLeft;
         if (itemIcons_[idx]) {
@@ -421,8 +425,12 @@ void OptionPicker::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const core::Rect rr{ml.rowX, static_cast<int16_t>(ml.bodyY + row * rowH), ml.rowW, rowH};
         if (!rr.intersects(damage)) continue;
         const bool focused = (idx == selected_);
-        const bool ink = !focused;
-        canvas.fillRect(rr, focused);
+        constexpr bool ink = true;
+        if (focused) {
+            drawFocusBox(canvas, rr, 3);
+        } else {
+            canvas.fillRect(rr, false);
+        }
 
         // Crisp 0px geometric 8x8 radio indicator aligned with the dialog title margin.
         const int16_t radioX = ml.contentLeft;
@@ -431,10 +439,21 @@ void OptionPicker::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (idx == active_) {
             canvas.fillRect(static_cast<int16_t>(radioX + 2),
                             static_cast<int16_t>(radioY + 2), 4, 4, ink);
+            // Crisp 7x5 checkmark at the right edge to clearly distinguish the active value.
+            const int16_t cx = static_cast<int16_t>(ml.contentRight - 8);
+            const int16_t cy = static_cast<int16_t>(rr.y + (rr.h - 5) / 2);
+            canvas.setPixel(cx, static_cast<int16_t>(cy + 2), ink);
+            canvas.setPixel(static_cast<int16_t>(cx + 1), static_cast<int16_t>(cy + 3), ink);
+            canvas.setPixel(static_cast<int16_t>(cx + 2), static_cast<int16_t>(cy + 4), ink);
+            canvas.setPixel(static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy + 3), ink);
+            canvas.setPixel(static_cast<int16_t>(cx + 4), static_cast<int16_t>(cy + 2), ink);
+            canvas.setPixel(static_cast<int16_t>(cx + 5), static_cast<int16_t>(cy + 1), ink);
+            canvas.setPixel(static_cast<int16_t>(cx + 6), cy, ink);
         }
 
         const int16_t tx = static_cast<int16_t>(radioX + 13);
-        const int16_t maxW = static_cast<int16_t>(ml.contentRight - tx);
+        const int16_t rightReserve = (idx == active_) ? 10 : 0;
+        const int16_t maxW = static_cast<int16_t>(ml.contentRight - rightReserve - tx);
         if (maxW > 8) {
             font.drawTextEllipsis(canvas, tx, static_cast<int16_t>(rr.y + (rr.h - 12) / 2),
                                   static_cast<uint16_t>(maxW), options_[idx], ink);
@@ -570,15 +589,20 @@ void StepperDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                       static_cast<int16_t>(valY + static_cast<int16_t>(numH) - 12), unit_, true);
     }
 
-    // Crisp left/right step indicators, hidden at min/max bounds for immediate feedback.
-    const int16_t arrowY = static_cast<int16_t>(valY + (static_cast<int16_t>(numH) - 12) / 2);
+    // Crisp 5x9 geometric left/right step triangles, hidden at min/max bounds for immediate feedback.
+    auto drawStepTri = [&](int16_t tx, int16_t ty, bool right) {
+        for (int16_t i = 0; i < 5; ++i) {
+            const int16_t col = right ? static_cast<int16_t>(tx + i) : static_cast<int16_t>(tx + 4 - i);
+            const int16_t h = static_cast<int16_t>(9 - i * 2);
+            canvas.drawVLine(col, static_cast<int16_t>(ty + i), h, true);
+        }
+    };
+    const int16_t arrowY = static_cast<int16_t>(valY + (static_cast<int16_t>(numH) - 9) / 2);
     if (value_ > min_) {
-        font.drawText(canvas, static_cast<int16_t>(frame.x + 12), arrowY, "<", true);
+        drawStepTri(static_cast<int16_t>(frame.x + 12), arrowY, false);
     }
     if (value_ < max_) {
-        const uint16_t gw = font.measureText(">");
-        font.drawText(canvas, static_cast<int16_t>(frame.right() - 12 - static_cast<int16_t>(gw)),
-                      arrowY, ">", true);
+        drawStepTri(static_cast<int16_t>(frame.right() - 17), arrowY, true);
     }
 
     // Min/max labels flanking the progress bar, aligned with the header's 8px inner margin.
@@ -677,7 +701,7 @@ void MessageBox::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     const int16_t btnY = static_cast<int16_t>(frame.bottom() - btnBottomPad - btnH);
 
     const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(12);
+    font.setTargetPixelSize(uiFontPxFor(viewport, font, 14u));
     const core::Rect body{static_cast<int16_t>(frame.x + 8),
                           static_cast<int16_t>(frame.y + kHeaderDivY + (large ? 8 : 5)),
                           static_cast<int16_t>(frame.w - 16),

@@ -619,9 +619,9 @@ static void verify_system_bar_network_badge_stays_complete() {
     renderWith(compositor::NetworkStatus::kConnecting, connecting);
     renderWith(compositor::NetworkStatus::kSta, sta);
 
-    // Connecting uses the full STA label in an outline badge; no literal ellipsis or clipping.
+    // Connecting/STA/AP use compact crisp 12x12 icons aligned flush with marginX.
     const int16_t marginX = W >= 360 ? 10 : 6;
-    const int16_t expectedW = static_cast<int16_t>(font.measureText("STA") + 6u);
+    const int16_t expectedW = 12;
     const int16_t expectedLeft = static_cast<int16_t>(W - marginX - expectedW);
     auto badgeBounds = [&](const gfx::Canvas& canvas, int16_t& minX, int16_t& maxX) {
         minX = W;
@@ -643,6 +643,15 @@ static void verify_system_bar_network_badge_stays_complete() {
     badgeBounds(sta, minX, maxX);
     TEST_ASSERT_EQUAL_INT16(expectedLeft, minX);
     TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(W - marginX - 1), maxX);
+
+    static gfx::StaticFramebuffer<W, H> fbAp;
+    gfx::Canvas ap = fbAp.makeCanvas();
+    renderWith(compositor::NetworkStatus::kAp, ap);
+    badgeBounds(ap, minX, maxX);
+    TEST_ASSERT_EQUAL_INT16(expectedLeft, minX);
+    TEST_ASSERT_EQUAL_INT16(static_cast<int16_t>(W - marginX - 1), maxX);
+    TEST_ASSERT_TRUE(std::memcmp(connecting.data(), sta.data(), sta.bufferBytes()) != 0);
+    TEST_ASSERT_TRUE(std::memcmp(sta.data(), ap.data(), ap.bufferBytes()) != 0);
 
     // The right cluster must not push the title into ellipsis.
     for (int16_t y = 0; y < 15; ++y) {
@@ -821,14 +830,24 @@ void test_listview_option_kinds_and_partial_focus_redraw() {
     }
     TEST_ASSERT_TRUE(toggleDiff);
 
-    // 2. Focused row leaves 1px top/bottom white clearance and 4px right black padding when scrolling.
+    // 2. Focused row uses low-ghosting frame: 1px white top/bottom clearance, 4px left accent bar,
+    //    1px right border, white interior, and far fewer ink pixels than a solid black fill.
     const core::Rect r2 = list.rowRect(2u);
     TEST_ASSERT_FALSE(cFull.getPixel(r2.x + 10, r2.y));
     TEST_ASSERT_TRUE(cFull.getPixel(r2.x + 10, static_cast<int16_t>(r2.y + 1)));
     TEST_ASSERT_FALSE(cFull.getPixel(r2.x + 10, static_cast<int16_t>(r2.bottom() - 1)));
-    // Rightmost 2 columns of focused row remain solid black (controls inset by rightPad=4).
+    TEST_ASSERT_TRUE(cFull.getPixel(r2.x, static_cast<int16_t>(r2.y + 10)));
+    TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.x + 3), static_cast<int16_t>(r2.y + 10)));
+    TEST_ASSERT_FALSE(cFull.getPixel(static_cast<int16_t>(r2.x + 4), static_cast<int16_t>(r2.y + 10)));
     TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.right() - 1), static_cast<int16_t>(r2.y + 10)));
-    TEST_ASSERT_TRUE(cFull.getPixel(static_cast<int16_t>(r2.right() - 2), static_cast<int16_t>(r2.y + 10)));
+    TEST_ASSERT_FALSE(cFull.getPixel(static_cast<int16_t>(r2.right() - 2), static_cast<int16_t>(r2.y + 10)));
+    uint32_t inkPixels = 0u;
+    for (int16_t y = r2.y; y < r2.bottom(); ++y) {
+        for (int16_t x = r2.x; x < r2.right(); ++x) {
+            if (cFull.getPixel(x, y)) ++inkPixels;
+        }
+    }
+    TEST_ASSERT_LESS_THAN_UINT32(static_cast<uint32_t>(r2.w * r2.h * 35 / 100), inkPixels);
 
     // 3. Moving focus 2 -> 3 with partial damage matches full redraw byte-for-byte.
     gfx::Canvas cPart = fbPartial.makeCanvas();
@@ -918,6 +937,43 @@ void test_all_dialogs_opaque_and_action_damage_parity() {
     verify_opaque_dialogs_partial_parity<400, 300>();
 }
 
+void test_ui_helpers_and_picker_active_checkmark() {
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    // 12px EmergencyFont always stays 12px even on 400x300 viewports.
+    TEST_ASSERT_EQUAL_UINT8(12u, uikit::uiFontPxFor({0, 0, 296, 128}, font, 16u));
+    TEST_ASSERT_EQUAL_UINT8(12u, uikit::uiFontPxFor({0, 0, 400, 300}, font, 16u));
+
+    // OptionPicker draws a right-edge 7x5 checkmark on the active item (distinct from inactive rows).
+    static gfx::StaticFramebuffer<296, 128> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    const char* opts[3] = {"Alpha", "Beta", "Gamma"};
+    uikit::OptionPicker picker(1u, "Pick", opts, 3u, 1u);
+    const core::Rect vp = canvas.bounds();
+    const core::Rect frame = picker.bounds(vp).inset(3);
+    canvas.clear(true);
+    picker.render(canvas, font, vp, vp);
+    const int16_t row1Y = static_cast<int16_t>(frame.y + 26 + 18);
+    const int16_t checkRightStart = static_cast<int16_t>(frame.right() - 20);
+    uint32_t checkInk = 0u;
+    for (int16_t y = static_cast<int16_t>(row1Y + 4); y < static_cast<int16_t>(row1Y + 14); ++y) {
+        for (int16_t x = checkRightStart; x < static_cast<int16_t>(frame.right() - 8); ++x) {
+            if (canvas.getPixel(x, y)) ++checkInk;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(7u, checkInk);
+
+    // drawModeTile low-ghosting focus uses left accent bar + white interior instead of solid fill.
+    canvas.clear(true);
+    const core::Rect tile{10, 10, 60, 50};
+    uikit::drawModeTile(canvas, font, tile, gfx::icons::kFolder24, 24u, "Files", true);
+    TEST_ASSERT_TRUE(canvas.getPixel(10, 30));
+    TEST_ASSERT_TRUE(canvas.getPixel(13, 30));
+    TEST_ASSERT_FALSE(canvas.getPixel(14, 30));
+    TEST_ASSERT_TRUE(canvas.getPixel(69, 30));
+    TEST_ASSERT_TRUE(canvas.getPixel(68, 30));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_refresh_scheduler_keeps_partial_damage_and_periodic_clean);
@@ -933,6 +989,7 @@ int main() {
     RUN_TEST(test_modal_list_and_header_align_with_shared_margins);
     RUN_TEST(test_listview_and_actionsheet_preserve_file_extension);
     RUN_TEST(test_listview_option_kinds_and_partial_focus_redraw);
+    RUN_TEST(test_ui_helpers_and_picker_active_checkmark);
     RUN_TEST(test_standard_dialogs_and_overlay_slot_budget);
     RUN_TEST(test_all_dialogs_opaque_and_action_damage_parity);
     RUN_TEST(test_partial_redraw_matches_full_redraw_byte_for_byte_and_flush_recovery);
