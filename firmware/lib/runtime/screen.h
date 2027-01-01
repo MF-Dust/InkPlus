@@ -51,7 +51,6 @@ struct AppState {
     int8_t wifiRssi = 0;
     char wifiIp[16]{};
     bool autoTurnActive = false;
-    char pendingBookPath[128]{};
     services::WeatherSnapshot weather{};
 };
 
@@ -73,6 +72,8 @@ struct ScreenContext {
     core::ISdStorage* sdStorage;
     void (*sampleDiagnosticsFn)(void*, services::DiagnosticsSnapshot&) = nullptr;
     void* diagOwner = nullptr;
+    // Borrowed from the current OpenBook command for onEnter() only.
+    const char* requestedBookPath = nullptr;
 
     bool updateDiagnostics(services::DiagnosticsSnapshot& out) const {
         if (!sampleDiagnosticsFn) return false;

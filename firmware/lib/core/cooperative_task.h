@@ -22,14 +22,6 @@ struct TaskProgress {
     }
 };
 
-enum class TaskState : uint8_t {
-    kIdle = 0,
-    kRunning = 1,
-    kCompleted = 2,
-    kCancelled = 3,
-    kFailed = 4,
-};
-
 // Single-threaded, zero-heap cooperative task seam (ADR-0016).
 // Tasks perform bounded incremental work per tick without blocking buttons, network, or WDT.
 class ICooperativeTask {
@@ -51,7 +43,6 @@ public:
         for (size_t i = 0; i < kMaxSlots; ++i) {
             if (slots_[i].task == task) {
                 slots_[i].ownerScreenGen = ownerScreenGen;
-                slots_[i].state = TaskState::kRunning;
                 return true;
             }
         }
@@ -59,8 +50,6 @@ public:
             if (slots_[i].task == nullptr) {
                 slots_[i].task = task;
                 slots_[i].ownerScreenGen = ownerScreenGen;
-                slots_[i].state = TaskState::kRunning;
-                slots_[i].lastProgress = {};
                 return true;
             }
         }
@@ -126,7 +115,6 @@ public:
 
             TaskProgress prog{};
             const Status st = slot.task->step(budget, prog);
-            slot.lastProgress = prog;
             if (outProgress) *outProgress = prog;
 
             if (!st.ok()) {
@@ -146,8 +134,6 @@ private:
     struct Slot {
         ICooperativeTask* task = nullptr;
         uint32_t ownerScreenGen = 0u;
-        TaskState state = TaskState::kIdle;
-        TaskProgress lastProgress{};
     };
 
     Slot slots_[kMaxSlots]{};

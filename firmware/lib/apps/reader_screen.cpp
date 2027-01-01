@@ -138,14 +138,14 @@ void ReaderScreen::mountWorkspaceAndBook(runtime::ScreenContext& ctx, const char
         if (repo.openBook(bookPath_, ws->doc, ws->state)) {
             const auto detection = ws->doc.detection();
             if (!ws->doc.size()) {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderEmptyBook)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderEmptyBook));
             } else if (detection.encoding == reader::TextEncoding::kUtf32LE ||
                        detection.encoding == reader::TextEncoding::kUtf32BE) {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderEncodingUnsupported)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderEncodingUnsupported));
             } else if (detection.suspectedBinary) {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderEncodingBinary)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderEncodingBinary));
             } else if (detection.invalidUtf8) {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderEncodingInvalid)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderEncodingInvalid));
             }
             if (!preserveOffset || !identity_.matchesContent(ws->doc.identity())) {
                 currentOffset_ = ws->state.hasResume() ? ws->state.resumeOffset() : ws->doc.bomBytes();
@@ -176,8 +176,8 @@ void ReaderScreen::releaseWorkspace(runtime::ScreenContext& ctx) {
 }
 
 void ReaderScreen::onEnter(runtime::ScreenContext& ctx) {
-    const char* bookPath = ctx.state.pendingBookPath[0] ? ctx.state.pendingBookPath
-                                                        : ctx.config.lastBookPath;
+    const char* bookPath = ctx.requestedBookPath && ctx.requestedBookPath[0]
+                               ? ctx.requestedBookPath : ctx.config.lastBookPath;
     bookPath_[0] = '\0';
     currentOffset_ = 0u;
     currentPage_ = 0u;
@@ -192,15 +192,13 @@ void ReaderScreen::onSuspend(runtime::ScreenContext& ctx) {
     subView_ = SubView::kBody;
     const auto lang = activeLang(&ctx.config);
     if (!persistProgress(ctx)) {
-        ctx.commands.push(core::Command::toast(services::i18n::tr(lang, services::i18n::StrId::kErrorSaveFailed)));
+        ctx.commands.pushToast(services::i18n::tr(lang, services::i18n::StrId::kErrorSaveFailed));
     }
     releaseWorkspace(ctx);
 }
 
 void ReaderScreen::onResume(runtime::ScreenContext& ctx) {
-    const char* path = bookPath_[0] ? bookPath_
-                                    : (ctx.state.pendingBookPath[0] ? ctx.state.pendingBookPath
-                                                                    : ctx.config.lastBookPath);
+    const char* path = bookPath_[0] ? bookPath_ : ctx.config.lastBookPath;
     mountWorkspaceAndBook(ctx, path, progressDirty_ || currentOffset_ > 0u);
 }
 
@@ -295,7 +293,7 @@ void ReaderScreen::applyEncodingPreference(runtime::ScreenContext& ctx, runtime:
     layoutDirty_ = true;
     (void)persistProgress(ctx);
     ctx.compositor.invalidateFull(false);
-    ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderEncodingApplied)));
+    ctx.commands.pushToast(tr(lang, StrId::kReaderEncodingApplied));
 }
 
 
@@ -364,7 +362,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     if (statusChanged || chapterChanged) invalidateStatus();
     lastChapter_ = chapter;
     auto sleepNow = [&]() {
-        if (!ctx.commands.push(core::Command::sleep(core::SleepReason::kManual))) {
+        if (!ctx.commands.pushSleep(core::SleepReason::kManual)) {
             ctx.compositor.showToast(tr(lang, StrId::kErrorStandbyFailed), ctx.state.nowMs);
         }
     };
@@ -413,10 +411,10 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 turnTo(ctx, page_.nextOffset, currentPage_ + 1u);
             } else if (!wasCap && ctx.autoTurn.stoppedByCap() && !notifiedAutoTurnCap_) {
                 notifiedAutoTurnCap_ = true;
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderAutoTurnCapReached)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderAutoTurnCapReached));
                 invalidateStatus();
             } else if (!wasEof && ctx.autoTurn.stoppedByEof()) {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderAutoTurnStopped)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderAutoTurnStopped));
                 invalidateStatus();
             }
         }
@@ -469,9 +467,9 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                                                      : 0u;
                             char msg[48];
                             std::snprintf(msg, sizeof(msg), tr(lang, StrId::kReaderScanningChaptersFmt), pct);
-                            ctx.commands.push(core::Command::toast(msg));
+                            ctx.commands.pushToast(msg);
                         } else {
-                            ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderNoChapters)));
+                            ctx.commands.pushToast(tr(lang, StrId::kReaderNoChapters));
                         }
                     } else {
                         enterSubView(SubView::kToc, ctx);
@@ -516,7 +514,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     enterSubView(SubView::kLayout, ctx);
                     break;
                 case 3:  // Books (FilesScreen)
-                    ctx.commands.push(core::Command::pushApp(core::AppId::kFiles));
+                    ctx.commands.pushApp(core::AppId::kFiles);
                     break;
                 case 4:
                     if (ctx.config.standbyMode == static_cast<uint8_t>(services::StandbyMode::kFreezePage)) {
@@ -529,16 +527,16 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 case 5: {  // Bookmark toggle (1-step)
                     if (ws->state.bookmarkCount() >= reader::BookState::kMaxBookmarks &&
                         !ws->state.containsBookmark(currentOffset_)) {
-                        ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderBookmarkFull)));
+                        ctx.commands.pushToast(tr(lang, StrId::kReaderBookmarkFull));
                         break;
                     }
                     const bool added = ws->state.toggleBookmark(currentOffset_);
                     progressDirty_ = true;
                     if (persistProgress(ctx)) {
-                        ctx.commands.push(core::Command::toast(
-                            tr(lang, added ? StrId::kReaderBookmarked : StrId::kReaderBookmarkRemoved)));
+                        ctx.commands.pushToast(
+                            tr(lang, added ? StrId::kReaderBookmarked : StrId::kReaderBookmarkRemoved));
                     } else {
-                        ctx.commands.push(core::Command::toast(tr(lang, StrId::kErrorSaveFailed)));
+                        ctx.commands.pushToast(tr(lang, StrId::kErrorSaveFailed));
                     }
                     if (showStatusBar_) ctx.compositor.invalidate(statusBarBounds(vp));
                     break;
@@ -586,7 +584,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 }
             } else if (val == 2) {
                 if (ws->state.bookmarkCount() == 0u) {
-                    ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderNoBookmarks)));
+                    ctx.commands.pushToast(tr(lang, StrId::kReaderNoBookmarks));
                 } else {
                     enterSubView(SubView::kBookmarks, ctx);
                 }
@@ -619,7 +617,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
             char msg[40];
             std::snprintf(msg, sizeof(msg), tr(lang, StrId::kReaderJumpPercentDoneFmt),
                           static_cast<unsigned>(pct));
-            ctx.commands.push(core::Command::toast(msg));
+            ctx.commands.pushToast(msg);
         } else if (ev.data.dialog.requestId == kDlgJumpPage) {
             if (val > 0 && !page_.readError) {
                 jumpPage_ = static_cast<uint16_t>(val);
@@ -632,9 +630,9 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     if (ev.type != core::EventType::kAction) return;
     if (!ws->doc.isOpen()) {
         if (ev.data.action == core::Action::kConfirm) {
-            ctx.commands.push(core::Command::pushApp(core::AppId::kFiles));
+            ctx.commands.pushApp(core::AppId::kFiles);
         } else if (ev.data.action == core::Action::kBack) {
-            ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+            ctx.commands.pushSimple(core::CommandType::kPopScreen);
         }
         return;
     }
@@ -662,12 +660,12 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 if (!atEndOfBook()) {
                     turnTo(ctx, page_.nextOffset, currentPage_ + 1u);
                 } else {
-                    ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderEndOfBook)));
+                    ctx.commands.pushToast(tr(lang, StrId::kReaderEndOfBook));
                 }
                 break;
             }
             if (!ws->pageIndex.isComplete() && ws->pageIndex.nextOffset() <= currentOffset_) {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderIndexingPrev)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderIndexingPrev));
             } else if (currentPage_ > 0u) {
                 uint32_t prevOff = 0u;
                 if (ws->pageIndex.getPageOffset(currentPage_ - 1u, prevOff)) {
@@ -675,10 +673,10 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 } else {
                     ws->pageIndex.rewind(ws->doc.bomBytes());
                     invalidateStatus();
-                    ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderRebuildingPrev)));
+                    ctx.commands.pushToast(tr(lang, StrId::kReaderRebuildingPrev));
                 }
             } else {
-                ctx.commands.push(core::Command::toast(tr(lang, StrId::kReaderFirstPage)));
+                ctx.commands.pushToast(tr(lang, StrId::kReaderFirstPage));
             }
             break;
         case core::Action::kConfirm: {
@@ -687,7 +685,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
             break;
         }
         case core::Action::kBack:
-            ctx.commands.push(core::Command::simple(core::CommandType::kPopScreen));
+            ctx.commands.pushSimple(core::CommandType::kPopScreen);
             break;
         default:
             break;

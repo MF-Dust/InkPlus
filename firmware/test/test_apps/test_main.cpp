@@ -1365,6 +1365,48 @@ void test_settings_screen_exposes_all_configurable_options() {
     TEST_ASSERT_EQUAL_INT16(-10, loaded.batteryCalibrationMv);
 }
 
+void test_open_book_path_is_scoped_to_reader_entry() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    const char* a = "/books/first.txt";
+    const char* b = "/books/second.txt";
+    TEST_ASSERT_TRUE(vfs.writeAll(a, reinterpret_cast<const uint8_t*>("first"), 5));
+    TEST_ASSERT_TRUE(vfs.writeAll(b, reinterpret_cast<const uint8_t*>("second"), 6));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    rt.start({0, 0, 296, 128}, 1000u);
+    auto run = [&](core::Command cmd) {
+        TEST_ASSERT_TRUE(rt.commands().push(cmd));
+        rt.processCommands();
+    };
+    auto check = [&](const char* expected) {
+        TEST_ASSERT_NOT_NULL(rt.arena().reader());
+        TEST_ASSERT_TRUE(rt.arena().reader()->doc.isOpen());
+        TEST_ASSERT_EQUAL_STRING(expected, rt.arena().reader()->doc.vfsPath());
+        TEST_ASSERT_EQUAL_STRING(expected, rt.config().lastBookPath);
+    };
+    run(core::Command::openBook(a));
+    check(a);
+    run(core::Command::openBook(b)); // Replace the top Reader.
+    check(b);
+    run(core::Command::pushApp(core::AppId::kFiles));
+    run(core::Command::openBook(a)); // Unwind to the suspended Reader.
+    check(a);
+    run(core::Command::simple(core::CommandType::kEnterTransfer));
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    run(core::Command::simple(core::CommandType::kExitTransfer));
+    check(a);
+    run(core::Command::openBook("/books/missing.txt"));
+    TEST_ASSERT_FALSE(rt.arena().reader()->doc.isOpen());
+    TEST_ASSERT_EQUAL_STRING(a, rt.config().lastBookPath);
+    run(core::Command::simple(core::CommandType::kGoHome));
+    run(core::Command::pushApp(core::AppId::kReader)); // No stale failed path.
+    check(a);
+    run(core::Command::simple(core::CommandType::kGoHome));
+}
+
 void test_reader_turns_during_panel_busy_match_individual_turns() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -1406,6 +1448,19 @@ void test_reader_turns_during_panel_busy_match_individual_turns() {
     TEST_ASSERT_FALSE(reader->hasPendingUnsavedProgress());
     const auto saved = reader->currentOffset();
     TEST_ASSERT_EQUAL_UINT32(saved, rt.config().lastBookOffset);
+    // Read back through a fresh store before leaving Reader. An exit save must
+    // not hide a missing automatic save or a failed record rotation.
+    const auto identity = rt.arena().reader()->doc.identity();
+    char statePath[64];
+    TEST_ASSERT_TRUE(vfs::bookStatePathByIdentity(identity.contentKey(), identity.fileSize,
+                                                 statePath, sizeof(statePath)));
+    auto checkSaved = [&](uint32_t expected) {
+        vfs::VfsRecordStore store(vfs, statePath);
+        reader::BookState state;
+        TEST_ASSERT_TRUE(state.load(store, identity));
+        TEST_ASSERT_EQUAL_UINT32(expected, state.resumeOffset());
+    };
+    checkSaved(saved);
     TEST_ASSERT_EQUAL_UINT32(flushes, panel.flushes);
     TEST_ASSERT_EQUAL_MEMORY(first.bytes, fb.bytes, sizeof(fb.bytes));
     panel.busy = false;
@@ -1415,7 +1470,12 @@ void test_reader_turns_during_panel_busy_match_individual_turns() {
     for (unsigned i = 0; i < 3; ++i) turn(A::kPagePrev);
     TEST_ASSERT_EQUAL_UINT32(0, reader->currentOffset());
     TEST_ASSERT_EQUAL_MEMORY(first.bytes, fb.bytes, sizeof(fb.bytes));
-    for (unsigned i = 0; i < 3; ++i) turn(A::kNext);
+    for (unsigned i = 0; i < 2; ++i) turn(A::kNext);
+    TEST_ASSERT_EQUAL_UINT32(10, rt.readingRun().pagesTurned());
+    const auto tenthOffset = reader->currentOffset();
+    TEST_ASSERT_TRUE(tenthOffset < saved);
+    checkSaved(tenthOffset);
+    turn(A::kNext);
     TEST_ASSERT_EQUAL_UINT32(saved, reader->currentOffset());
     TEST_ASSERT_EQUAL_MEMORY(batched.bytes, fb.bytes, sizeof(fb.bytes));
 
@@ -1425,14 +1485,17 @@ void test_reader_turns_during_panel_busy_match_individual_turns() {
     for (A a : {A::kNext, A::kPrev, A::kNext, A::kPrev}) turn(a);
     TEST_ASSERT_EQUAL_UINT32(15, rt.readingRun().pagesTurned());
     TEST_ASSERT_TRUE(reader->hasPendingUnsavedProgress());
+    checkSaved(tenthOffset);
     TEST_ASSERT_TRUE(std::memcmp(batched.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
     rt.compositor().dismissToast();
     rt.render(canvas, font, panel);
     TEST_ASSERT_EQUAL_MEMORY(batched.bytes, fb.bytes, sizeof(fb.bytes));
     TEST_ASSERT_TRUE(vfs.setReadOnly("/", false));
     for (A a : {A::kNext, A::kPrev, A::kNext, A::kPrev, A::kNext}) turn(a);
+    TEST_ASSERT_EQUAL_UINT32(20, rt.readingRun().pagesTurned());
     TEST_ASSERT_FALSE(reader->hasPendingUnsavedProgress());
     TEST_ASSERT_EQUAL_UINT32(reader->currentOffset(), rt.config().lastBookOffset);
+    checkSaved(reader->currentOffset());
     turn(A::kPrev);
     TEST_ASSERT_EQUAL_UINT32(saved, reader->currentOffset());
 
@@ -3959,6 +4022,7 @@ int main() {
     RUN_TEST(test_weather_layout_and_partial_redraw_consistency);
     RUN_TEST(test_jump_chapters_and_cancel_incremental_pagination);
     RUN_TEST(test_jump_rebuilds_old_window_and_preserves_position_on_read_failure);
+    RUN_TEST(test_open_book_path_is_scoped_to_reader_entry);
     RUN_TEST(test_reader_turns_during_panel_busy_match_individual_turns);
     RUN_TEST(test_reader_menu_redraw_and_freeze);
     RUN_TEST(test_sleep_from_settings_and_battery_values);

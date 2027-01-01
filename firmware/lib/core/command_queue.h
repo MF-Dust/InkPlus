@@ -147,6 +147,12 @@ public:
         return true;
     }
 
+    // Share construction so event handlers do not hold a full Command across I/O.
+    bool pushToast(const char* message) { return push(Command::toast(message)); }
+    bool pushSimple(CommandType type) { return push(Command::simple(type)); }
+    bool pushApp(AppId id) { return push(Command::pushApp(id)); }
+    bool pushSleep(SleepReason reason) { return push(Command::sleep(reason)); }
+
     bool pop(Command& out) {
         if (count_ == 0u) return false;
         out = items_[head_];

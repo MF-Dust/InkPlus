@@ -66,6 +66,30 @@ void ReaderScreen::enterSubView(SubView view, runtime::ScreenContext& ctx) {
     ctx.compositor.invalidateFull(false);
 }
 
+// Book details need two text buffers. Keep them out of page turns and progress saves under LTO.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void ReaderScreen::showBookInfo(runtime::ScreenContext& ctx, reader::TextEncoding encoding) {
+    const auto lang = activeLang(&ctx.config);
+    using services::i18n::StrId;
+    using services::i18n::tr;
+    char dur[20]{};
+    ctx.readingRun.formatDurationWith(dur, sizeof(dur),
+                                      services::i18n::durationMinutesFmt(lang),
+                                      services::i18n::durationHoursMinutesFmt(lang));
+    char body[116]{};
+    std::snprintf(body, sizeof(body), "%s: %s\n%s: %s  P:%lu",
+                  tr(lang, StrId::kReaderEncoding),
+                  encodingLabel(encoding, lang),
+                  tr(lang, StrId::kReaderReadingTimeLabel), dur,
+                  static_cast<unsigned long>(ctx.readingRun.pagesTurned()));
+    auto* box = ctx.overlaySlot.emplace<uikit::MessageBox>(
+        kDlgBookInfo, tr(lang, StrId::kReaderBookInfo), body,
+        tr(lang, StrId::kCommonOk), gfx::icons::kInfo16);
+    ctx.compositor.setOverlay(box);
+}
+
 void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenContext& ctx) {
     runtime::ReaderWorkspace* ws = workspace();
     if (!ws) return;
@@ -194,14 +218,14 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                         idx = (idx + 1u) % services::kReaderFontSizeCount;
                         ctx.config.readingFontSizePx = services::kReaderFontSizes[idx];
                         layoutDirty_ = true;
-                        ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                        ctx.commands.pushSimple(core::CommandType::kSaveConfig);
                         ctx.compositor.invalidate(subList_.rowRect(sel));
                         break;
                     }
                     case 1: {  // Layout Preset
                         ctx.config.readingLayout = static_cast<uint8_t>((ctx.config.readingLayout + 1u) % 4u);
                         layoutDirty_ = true;
-                        ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                        ctx.commands.pushSimple(core::CommandType::kSaveConfig);
                         ctx.compositor.invalidate(subList_.rowRect(sel));
                         break;
                     }
@@ -211,7 +235,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                                                      ? static_cast<uint8_t>(services::Orientation::kPortrait)
                                                      : static_cast<uint8_t>(services::Orientation::kLandscape);
                         layoutDirty_ = true;
-                        ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                        ctx.commands.pushSimple(core::CommandType::kSaveConfig);
                         ctx.compositor.invalidateFull(false);
                         break;
                     }
@@ -219,7 +243,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                         ctx.config.readerStatusBarEnabled = !ctx.config.readerStatusBarEnabled;
                         showStatusBar_ = ctx.config.readerStatusBarEnabled;
                         layoutDirty_ = true;
-                        ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
+                        ctx.commands.pushSimple(core::CommandType::kSaveConfig);
                         ctx.compositor.invalidate(subList_.rowRect(sel));
                         break;
                     }
@@ -235,7 +259,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                         idx = (idx + 1u) % services::AutoTurnController::kPresetCount;
                         const uint16_t nextSec = services::AutoTurnController::kPresets[idx];
                         ctx.config.autoTurnIntervalSeconds = static_cast<uint8_t>(nextSec);
-                        if (!ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig))) {
+                        if (!ctx.commands.pushSimple(core::CommandType::kSaveConfig)) {
                             ctx.compositor.showToast(tr(lang, StrId::kErrorSaveFailed), ctx.state.nowMs);
                         }
                         notifiedAutoTurnCap_ = false;
@@ -248,23 +272,9 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                         applyEncodingPreference(ctx, *ws, static_cast<reader::EncodingPreference>(nextPref));
                         break;
                     }
-                    case 6: {  // Book Info
-                        char dur[20]{};
-                        ctx.readingRun.formatDurationWith(dur, sizeof(dur),
-                                                          services::i18n::durationMinutesFmt(lang),
-                                                          services::i18n::durationHoursMinutesFmt(lang));
-                        char body[116]{};
-                        std::snprintf(body, sizeof(body), "%s: %s\n%s: %s  P:%lu",
-                                      tr(lang, StrId::kReaderEncoding),
-                                      encodingLabel(ws->doc.encoding(), lang),
-                                      tr(lang, StrId::kReaderReadingTimeLabel), dur,
-                                      static_cast<unsigned long>(ctx.readingRun.pagesTurned()));
-                        auto* box = ctx.overlaySlot.emplace<uikit::MessageBox>(
-                            kDlgBookInfo, tr(lang, StrId::kReaderBookInfo), body,
-                            tr(lang, StrId::kCommonOk), gfx::icons::kInfo16);
-                        ctx.compositor.setOverlay(box);
+                    case 6:
+                        showBookInfo(ctx, ws->doc.encoding());
                         break;
-                    }
                 }
             }
             break;

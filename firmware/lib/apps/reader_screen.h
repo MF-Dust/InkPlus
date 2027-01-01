@@ -83,6 +83,7 @@ private:
     bool syncStatusTelemetry(const runtime::AppState& state);
     void enterSubView(SubView view, runtime::ScreenContext& ctx);
     void syncSubList(core::Rect viewport);
+    static void showBookInfo(runtime::ScreenContext& ctx, reader::TextEncoding encoding);
     void handleSubViewAction(core::Action action, runtime::ScreenContext& ctx);
     void renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                        core::Rect viewport, core::Rect damage);

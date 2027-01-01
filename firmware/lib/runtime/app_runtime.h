@@ -128,9 +128,9 @@ private:
     bool persistTop();
     bool saveLastApp();
     bool prepareShutdown(core::SleepReason reason, bool clearScreen);
-    bool pushScreen(IScreen* screen, bool allowReenter = false);
+    bool pushScreen(IScreen* screen, const char* bookPath = nullptr);
     bool popScreen();
-    bool replaceScreen(IScreen* screen);
+    bool replaceScreen(IScreen* screen, const char* bookPath = nullptr);
     void goHome();
     void dismissActiveOverlay();
     void syncOverlayOwner();

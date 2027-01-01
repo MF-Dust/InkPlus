@@ -270,7 +270,6 @@ void AppRuntime::start(core::Rect viewport, uint32_t nowMs) {
     switch (target) {
         case core::AppId::kReader:
             if (!vfs_ || !config_.lastBookPath[0] || !vfs_->exists(config_.lastBookPath)) break;
-            std::snprintf(state_.pendingBookPath, sizeof(state_.pendingBookPath), "%s", config_.lastBookPath);
             if (pushScreen(mod->screen) && (!arena_.reader() || !arena_.reader()->doc.isOpen())) {
                 (void)popScreen();
             }
@@ -309,14 +308,14 @@ bool AppRuntime::persistTop() {
     return false;
 }
 
-bool AppRuntime::pushScreen(IScreen* screen, bool allowReenter) {
+bool AppRuntime::pushScreen(IScreen* screen, const char* bookPath) {
     if (!screen) {
         ++transitionFailures_;
         return false;
     }
     if (IScreen* prev = topScreen()) {
         if (prev == screen) {
-            return allowReenter ? replaceScreen(screen) : true;
+            return bookPath ? replaceScreen(screen, bookPath) : true;
         }
     }
 
@@ -335,10 +334,11 @@ bool AppRuntime::pushScreen(IScreen* screen, bool allowReenter) {
                 closing->onExit(ctx);
                 notifyModuleDeactivate(closing->appId());
             }
-            if (allowReenter) {
+            if (bookPath) {
                 screen->onExit(ctx);
                 notifyModuleDeactivate(screen->appId());
                 notifyModuleActivate(screen->appId());
+                ctx.requestedBookPath = bookPath;
                 screen->onEnter(ctx);
             } else {
                 notifyModuleActivate(screen->appId());
@@ -371,6 +371,7 @@ bool AppRuntime::pushScreen(IScreen* screen, bool allowReenter) {
     stack_[stackDepth_++] = screen;
     notifyModuleActivate(screen->appId());
     ScreenContext ctx = makeContext();
+    ctx.requestedBookPath = bookPath;
     screen->onEnter(ctx);
     syncScreenChrome(clean);
     return true;
@@ -402,13 +403,13 @@ bool AppRuntime::popScreen() {
     return true;
 }
 
-bool AppRuntime::replaceScreen(IScreen* screen) {
+bool AppRuntime::replaceScreen(IScreen* screen, const char* bookPath) {
     if (!screen) {
         ++transitionFailures_;
         return false;
     }
     if (stackDepth_ == 0u) {
-        return pushScreen(screen, false);
+        return pushScreen(screen, bookPath);
     }
     if (!persistTop()) return false;
     tasks_.cancelForScreenGen(activeScreenGen_);
@@ -425,6 +426,7 @@ bool AppRuntime::replaceScreen(IScreen* screen) {
     }
     stack_[stackDepth_ - 1u] = screen;
     notifyModuleActivate(screen->appId());
+    ctx.requestedBookPath = bookPath;
     screen->onEnter(ctx);
     syncScreenChrome(clean);
     return true;
@@ -516,19 +518,19 @@ __attribute__((noinline))
 #endif
 void AppRuntime::queueShortcut(core::Action action) {
     if (action == core::Action::kHome) {
-        if (state_.transferActive) commands_.push(core::Command::simple(core::CommandType::kExitTransfer));
-        commands_.push(core::Command::simple(core::CommandType::kGoHome));
+        if (state_.transferActive) commands_.pushSimple(core::CommandType::kExitTransfer);
+        commands_.pushSimple(core::CommandType::kGoHome);
         return;
     }
     switch (static_cast<services::QuickHoldAction>(config_.quickHoldAction)) {
         case services::QuickHoldAction::kSleep:
-            commands_.push(core::Command::sleep(core::SleepReason::kManual));
+            commands_.pushSleep(core::SleepReason::kManual);
             break;
         case services::QuickHoldAction::kTransfer:
-            commands_.push(core::Command::simple(core::CommandType::kEnterTransfer));
+            commands_.pushSimple(core::CommandType::kEnterTransfer);
             break;
         case services::QuickHoldAction::kFullClean:
-            commands_.push(core::Command::simple(core::CommandType::kFullRefresh));
+            commands_.pushSimple(core::CommandType::kFullRefresh);
             break;
     }
 }
@@ -536,7 +538,7 @@ void AppRuntime::queueShortcut(core::Action action) {
 bool AppRuntime::enterTransferMode() {
     if (state_.transferActive) return true;
     const auto* mod = registry_.find(core::AppId::kTransfer);
-    if (!mod || !pushScreen(mod->screen, false)) return false;
+    if (!mod || !pushScreen(mod->screen)) return false;
     state_.transferActive = true;
     powerState_ = services::PowerState::kTransfer;
     setSdReadOnly(false);
@@ -625,7 +627,7 @@ void AppRuntime::processCommands() {
                 if (cmd.appId == core::AppId::kTransfer) {
                     (void)enterTransferMode();
                 } else if (const auto* mod = registry_.find(cmd.appId)) {
-                    (void)pushScreen(mod->screen, false);
+                    (void)pushScreen(mod->screen);
                 } else {
                     ++transitionFailures_;
                 }
@@ -644,9 +646,8 @@ void AppRuntime::processCommands() {
                 goHome();
                 break;
             case core::CommandType::kOpenBook:
-                std::snprintf(state_.pendingBookPath, sizeof(state_.pendingBookPath), "%s", cmd.text);
                 if (const auto* rdr = registry_.find(core::AppId::kReader)) {
-                    if (pushScreen(rdr->screen, true) && arena_.reader() && arena_.reader()->doc.isOpen() &&
+                    if (pushScreen(rdr->screen, cmd.text) && arena_.reader() && arena_.reader()->doc.isOpen() &&
                         std::strcmp(config_.lastBookPath, cmd.text)) {
                         std::snprintf(config_.lastBookPath, sizeof(config_.lastBookPath), "%s", cmd.text);
                         if (vfs_ && !services::ConfigStore::save(*vfs_, config_)) {
@@ -936,7 +937,7 @@ void AppRuntime::tick(uint32_t nowMs) {
         const uint32_t timeoutMs =
             services::idleTimeoutMs(top->sleepPolicy(), config_.autoSleepMinutes);
         if (timeoutMs > 0u && !sleepRequested_ && (nowMs - lastInteractionMs_) >= timeoutMs) {
-            commands_.push(core::Command::sleep(core::SleepReason::kIdleTimeout));
+            commands_.pushSleep(core::SleepReason::kIdleTimeout);
             processCommands();
         }
     }

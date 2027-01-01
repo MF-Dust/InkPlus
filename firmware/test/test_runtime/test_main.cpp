@@ -671,6 +671,35 @@ void test_storage_failure_during_reader_to_transfer_aborts_cleanly_and_allows_re
     TEST_ASSERT_EQUAL_UINT32(advancedOffset, rdr->currentOffset());
 }
 
+void test_reader_queue_helpers_copy_text_and_preserve_critical_commands() {
+    core::CommandQueue<4> queue{};
+    char message[core::Command::kTextCap];
+    std::memset(message, 'a', sizeof(message) - 1);
+    message[sizeof(message) - 1] = '\0';
+    TEST_ASSERT_TRUE(queue.pushToast("oldest"));
+    TEST_ASSERT_TRUE(queue.pushApp(core::AppId::kFiles));
+    TEST_ASSERT_TRUE(queue.pushToast(message));
+    message[0] = 'b';
+    TEST_ASSERT_TRUE(queue.pushSimple(core::CommandType::kSaveConfig));
+    TEST_ASSERT_FALSE(queue.pushToast("full"));
+    TEST_ASSERT_TRUE(queue.pushSleep(core::SleepReason::kIdleTimeout));
+    TEST_ASSERT_EQUAL_UINT32(2, queue.overflowCount());
+    core::Command cmd{};
+    TEST_ASSERT_TRUE(queue.pop(cmd));
+    TEST_ASSERT_TRUE(cmd.type == core::CommandType::kPushApp && cmd.appId == core::AppId::kFiles);
+    TEST_ASSERT_TRUE(queue.pop(cmd));
+    TEST_ASSERT_TRUE(cmd.type == core::CommandType::kShowToast);
+    TEST_ASSERT_EQUAL_UINT16(2000, cmd.arg16);
+    message[0] = 'a';
+    TEST_ASSERT_EQUAL_MEMORY(message, cmd.text, sizeof(message));
+    TEST_ASSERT_TRUE(queue.pop(cmd));
+    TEST_ASSERT_TRUE(cmd.type == core::CommandType::kSaveConfig);
+    TEST_ASSERT_TRUE(queue.pop(cmd));
+    TEST_ASSERT_TRUE(cmd.type == core::CommandType::kSleep);
+    TEST_ASSERT_TRUE(cmd.sleepReason == core::SleepReason::kIdleTimeout);
+    TEST_ASSERT_TRUE(queue.empty());
+}
+
 void test_cooperative_tasks_budget_cancel_error_and_panel_busy_deferral() {
     class CountingTask final : public core::ICooperativeTask {
     public:
@@ -768,6 +797,32 @@ void test_cooperative_tasks_budget_cancel_error_and_panel_busy_deferral() {
                             static_cast<uint8_t>(rt.lastError().code));
     TEST_ASSERT_TRUE(errTask.cancelled);
     TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+
+    // Progress belongs to the task just stepped, even when that step frees its slot.
+    core::TaskRunner runner;
+    CountingTask first, second, extra;
+    first.total = 4;
+    second.total = 2;
+    TEST_ASSERT_TRUE(runner.schedule(&first, 1));
+    TEST_ASSERT_TRUE(runner.schedule(&second, 2));
+    TEST_ASSERT_TRUE(runner.schedule(&first, 3));
+    runner.cancelForScreenGen(1);
+    TEST_ASSERT_FALSE(first.cancelled);
+    TEST_ASSERT_FALSE(runner.schedule(&extra, 4));
+    core::TaskProgress progress;
+    TEST_ASSERT_TRUE(runner.stepOnce({3, 0}, &progress).ok());
+    TEST_ASSERT_EQUAL_UINT32(3, progress.done);
+    TEST_ASSERT_EQUAL_UINT32(4, progress.total);
+    TEST_ASSERT_TRUE(runner.stepOnce({3, 0}, &progress).ok());
+    TEST_ASSERT_EQUAL_UINT32(2, progress.done);
+    TEST_ASSERT_EQUAL_UINT32(2, progress.total);
+    TEST_ASSERT_TRUE(runner.schedule(&extra, 4));
+    runner.cancelForScreenGen(3);
+    TEST_ASSERT_TRUE(first.cancelled);
+    TEST_ASSERT_FALSE(extra.cancelled);
+    runner.cancelAll();
+    TEST_ASSERT_TRUE(extra.cancelled);
+    TEST_ASSERT_EQUAL_UINT(0, runner.activeCount());
 }
 
 void test_power_state_machine_deep_sleep_wake_recovery_and_diagnostics() {
@@ -1271,6 +1326,7 @@ int main() {
     RUN_TEST(test_lifecycle_roundtrips_overlay_preservation_and_module_hooks);
     RUN_TEST(test_work_arena_generation_handles_stale_events_and_stack_limits);
     RUN_TEST(test_storage_failure_during_reader_to_transfer_aborts_cleanly_and_allows_retry);
+    RUN_TEST(test_reader_queue_helpers_copy_text_and_preserve_critical_commands);
     RUN_TEST(test_cooperative_tasks_budget_cancel_error_and_panel_busy_deferral);
     RUN_TEST(test_failed_standby_restores_reader_and_allows_retry);
     RUN_TEST(test_random_navigation_and_repeated_turns);
