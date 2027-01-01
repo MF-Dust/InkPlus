@@ -325,6 +325,44 @@ void test_local_scoreboard_and_exit() {
     TEST_ASSERT_FALSE(p.active());
 }
 
+void test_literal_sharing_and_installation_identity() {
+    Document d;
+    // "A" and "a" collide in the hint table. Escapes compare after decoding.
+    TEST_ASSERT_TRUE(d.parse(Source(R"({"a":["A","\u0041","a",""]})")).ok());
+    TEST_ASSERT_EQUAL_STRING("A", d.text(4));
+    TEST_ASSERT_EQUAL_UINT(d.offset(4), d.offset(5));
+    TEST_ASSERT_EQUAL_STRING("a", d.text(6));
+    TEST_ASSERT_EQUAL_STRING("", d.text(7));
+    TEST_ASSERT_FALSE(d.parse(Source(R"({"abc":1,"\u0061bc":2})")).ok());
+
+    // Even a repeated literal must not rewind past overwritten source bytes.
+    std::string overlap = R"({"a":["repeated","repeated"]})";
+    overlap.resize(Document::kSourceBytes - 12, ' ');
+    TEST_ASSERT_TRUE(d.parse(Source(overlap)).ok());
+    TEST_ASSERT_GREATER_THAN_UINT(12, d.used);
+
+    // The last 32 node slots must work as ordinary nodes, not cache entries.
+    std::string full = R"({"x":["first")";
+    for (unsigned n = 4; n < Document::kNodes; ++n) full += R"(,"last")";
+    TEST_ASSERT_TRUE(d.parse(Source(full + "]}")).ok());
+    TEST_ASSERT_EQUAL_UINT(Document::kNodes + 1, d.next(1));
+    TEST_ASSERT_EQUAL_STRING("last", d.text(Document::kNodes));
+    TEST_ASSERT_TRUE(d.parse(Source(full + R"(,"over"]})")).code == core::ErrorCode::kResourceExhausted);
+
+    const auto notes = example("notes.inkapp");
+    const std::string path = "/mnt/mmcblk0p1/" + std::string(192, 'n') + ".inkapp";
+    Host host;
+    host.session.limits.responseBytes = 96;
+    Program app;
+    Program::Installation install{path.c_str(), 400, 688, 192};
+    TEST_ASSERT_TRUE(app.prepare(Source(notes), &host, ForegroundHost::kData, &install).ok());
+    TEST_ASSERT_NOT_NULL(install.bytes);
+    TEST_ASSERT_EQUAL_UINT(688, install.scratch);
+    TEST_ASSERT_EQUAL_UINT(path.size() + 1 + notes.size(), install.size);
+    TEST_ASSERT_EQUAL_MEMORY(path.c_str(), install.bytes, path.size() + 1);
+    TEST_ASSERT_EQUAL_MEMORY(notes.data(), install.bytes + path.size() + 1, notes.size());
+}
+
 void test_field_lookup_and_decoded_page_names() {
     const auto doc = change(timer, R"("pages":{"p":["{x}"]},"start":"p","on":{)",
         R"("pages":{"start2":["two"],"start":["one"]},"start":"sta\u0072t","on":{"ok":[{"op":"goto","page":"start2"}],)");
@@ -567,6 +605,7 @@ int main() {
     RUN_TEST(test_prepare_cannot_execute_or_grant_before_consent);
     RUN_TEST(test_pomodoro_two_phases_and_pause);
     RUN_TEST(test_local_scoreboard_and_exit);
+    RUN_TEST(test_literal_sharing_and_installation_identity);
     RUN_TEST(test_field_lookup_and_decoded_page_names);
     RUN_TEST(test_types_utf8_and_overflow);
     RUN_TEST(test_reject_before_start);

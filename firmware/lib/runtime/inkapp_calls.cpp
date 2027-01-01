@@ -9,9 +9,9 @@ constexpr uint32_t kWrite = capabilityBit(Cap::kDataWrite) | capabilityBit(Cap::
 
 uint32_t fileGrant(const char* path, bool read) {
     Cap cap;
-    if (!std::strncmp(path, "pkg:/", 5) && read) { cap = Cap::kPkgRead; path += 5; }
-    else if (!std::strncmp(path, "data:/", 6)) { cap = read ? Cap::kDataRead : Cap::kDataWrite; path += 6; }
-    else if (!std::strncmp(path, "user:/", 6)) { cap = read ? Cap::kUserRead : Cap::kUserWrite; path += 6; }
+    if (!INKSLIP_PGM_STRNCMP(path, INKSLIP_PSTR("pkg:/"), 5) && read) { cap = Cap::kPkgRead; path += 5; }
+    else if (!INKSLIP_PGM_STRNCMP(path, INKSLIP_PSTR("data:/"), 6)) { cap = read ? Cap::kDataRead : Cap::kDataWrite; path += 6; }
+    else if (!INKSLIP_PGM_STRNCMP(path, INKSLIP_PSTR("user:/"), 6)) { cap = read ? Cap::kUserRead : Cap::kUserWrite; path += 6; }
     else return 0;
     if (!*path && read) return capabilityBit(cap);
     for (;;) {

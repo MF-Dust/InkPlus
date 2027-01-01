@@ -6,7 +6,8 @@ namespace runtime::inkapp {
 Document::Id Program::completion(const char* label, bool success) const {
     for (Id i = handlers_ + 1; i < next(handlers_); i = next(i + 1)) {
         const char* name = text(i);
-        if (!std::strncmp(name, success ? "done:" : "fail:", 5) && !std::strcmp(name + 5, label)) return i + 1;
+        if (!INKSLIP_PGM_STRNCMP(name, success ? INKSLIP_PSTR("done:") : INKSLIP_PSTR("fail:"), 5) &&
+            !std::strcmp(name + 5, label)) return i + 1;
     }
     return 0;
 }
@@ -24,7 +25,8 @@ bool Program::checkLabels() const {
                     std::strcmp(text(find(k, INKSLIP_PSTR("as"))), text(i) + 5)) continue;
                 const bool after = lookup(kOpNames, text(find(k, INKSLIP_PSTR("op")))) ==
                                    static_cast<int>(Op::kTimerAfter);
-                if (after && !std::strncmp(text(j), "done:", 5) && !std::strcmp(text(j) + 5, text(i) + 5)) {
+                if (after && !INKSLIP_PGM_STRNCMP(text(j), INKSLIP_PSTR("done:"), 5) &&
+                    !std::strcmp(text(j) + 5, text(i) + 5)) {
                     ++renewals;
                 } else {
                     ++matches;
@@ -69,13 +71,15 @@ bool Program::copyReply(const Reply& r, Completion& result) {
         Id first = sizeof(pool);
         for (unsigned i = 0; i < n; ++i) {
             const auto& v = vars_[i];
-            if ((v.type == Str || v.type == Binary) && v.n >= cursor && v.n < first) first = v.n;
+            // Strings and binary values only store pool offsets, never 64-bit numbers.
+            const Id pos = static_cast<Id>(v.n);
+            if ((v.type == Str || v.type == Binary) && pos >= cursor && pos < first) first = pos;
         }
         if (first == sizeof(pool)) break;
         Id length = 0;
         for (unsigned i = 0; i < n; ++i) {
             auto& v = vars_[i];
-            if ((v.type == Str || v.type == Binary) && v.n == first) {
+            if ((v.type == Str || v.type == Binary) && static_cast<Id>(v.n) == first) {
                 v.n = dst;
                 length = v.len + 1;
             }

@@ -27,7 +27,9 @@ public:
     Id used = 0;
 
 private:
-    bool string(char*& p);
+    static constexpr Id kHints = 32;
+    static_assert(kHints < kNodes);
+    bool string(char*& p, Id node, const char* raw);
     bool integer(char*& p);
     Id nodes_[kNodes + 1]; // zero is the missing field sentinel
 };

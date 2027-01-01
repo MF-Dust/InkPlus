@@ -27,7 +27,8 @@ bool hex4(char*& p, uint32_t& code) {
 
 }  // namespace
 
-bool Document::string(char*& p) {
+bool Document::string(char*& p, Id node, const char* raw) {
+    const Id start = used;
     if (*p != '"') return false;
     ++p;
     while (*p != '"') {
@@ -64,6 +65,18 @@ bool Document::string(char*& p) {
     }
     ++p;
     pool[used++] = 0;
+    nodes_[node] = (String << 12) | start;
+    // Never rewind across the first overwritten source byte: prepare() must
+    // not pin a partially overwritten installation. Collisions only evict hints.
+    if (node <= kNodes - kHints && !(pool + start <= raw && pool + used > raw)) {
+        const char* s = pool + start;
+        const unsigned bucket = (static_cast<uint8_t>(*s) + 7 * (used - start)) % kHints;
+        Id& hit = nodes_[kNodes - bucket];
+        if (hit && !std::strcmp(s, text(hit))) {
+            nodes_[node] = nodes_[hit];
+            used = start;
+        } else hit = node;
+    }
     return true;
 }
 
@@ -128,14 +141,16 @@ core::Status Document::parse(const core::IReadStream& source) {
     space(p);
     if (*p != '{') return error();
     used = nodes_[0] = 0;
+    // Borrow only unparsed nodes. Stop consulting the cache before the first
+    // of these slots becomes a real node; all kNodes remain available.
+    std::memset(nodes_ + kNodes + 1 - kHints, 0, kHints * sizeof(Id));
     Id stack[10];
     unsigned depth = 0;
     Id n = 1;
     for (;;) {
         if (depth && kind(stack[depth - 1]) == Object) {
             if (n > kNodes) return full;
-            nodes_[n] = (String << 12) | used;
-            if (!string(p)) return error();
+            if (!string(p, n, raw)) return error();
             for (Id i = stack[depth - 1] + 1; i < n; i = next(i + 1)) {
                 if (std::strcmp(text(i), text(n)) == 0) return error();
             }
@@ -154,8 +169,7 @@ core::Status Document::parse(const core::IReadStream& source) {
             space(p);
             if (*p != (obj ? '}' : ']')) continue;
         } else if (*p == '"') {
-            nodes_[n++] = (String << 12) | used;
-            if (!string(p)) return error();
+            if (!string(p, n++, raw)) return error();
         } else if (!std::strncmp(p, "true", 4)) {
             nodes_[n++] = (Boolean << 12) | 1;
             p += 4;

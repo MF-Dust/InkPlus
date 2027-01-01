@@ -186,7 +186,8 @@ bool Program::validate() {
         event_ = i;
         const char* key = text(i);
         if (lookup(kEventNames, key) < 0 &&
-            ((std::strncmp(key, "done:", 5) && std::strncmp(key, "fail:", 5)) || !identifier(key + 5))) return false;
+            ((INKSLIP_PGM_STRNCMP(key, INKSLIP_PSTR("done:"), 5) &&
+              INKSLIP_PGM_STRNCMP(key, INKSLIP_PSTR("fail:"), 5)) || !identifier(key + 5))) return false;
         if (kind(i + 1) != Array) return false;
         if (count(i + 1) > limits.stepsPerEvent) fits = false;
         step_ = 0;
@@ -225,14 +226,14 @@ Program::Value Program::value(Id i) const {
     if (*s == '$') return {offset(i) + 1, static_cast<Id>(std::strlen(s)), Str};
     const int index = variable(s, std::strlen(s));
     if (index >= 0) return checking_ ? Value{0, 0, Dynamic} : vars_[index];
-    if (!std::strcmp(s, "page")) return literal(page_ - 1);
-    if (!std::strncmp(s, "has.", 4)) {
+    if (!INKSLIP_PGM_STRCMP(s, INKSLIP_PSTR("page"))) return literal(page_ - 1);
+    if (!INKSLIP_PGM_STRNCMP(s, INKSLIP_PSTR("has."), 4)) {
         const int cap = lookup(kCapabilityNames, s + 4);
         if (cap >= 0 && (declared_ & (1u << cap))) return {!!(session_.grants & (1u << cap)), 0, Bool};
-    } else if (!std::strncmp(s, "limit.", 6)) {
+    } else if (!INKSLIP_PGM_STRNCMP(s, INKSLIP_PSTR("limit."), 6)) {
         const int field = lookup(kLimitNames, s + 6);
         if (field >= 0) return {limitAt(session_.limits, field), 0, Num};
-    } else if (!std::strncmp(s, "reply.", 6) && std::strchr(text(event_), ':')) {
+    } else if (!INKSLIP_PGM_STRNCMP(s, INKSLIP_PSTR("reply."), 6) && std::strchr(text(event_), ':')) {
         const int index = lookup(kReplyNames, s + 6);
         const auto field = static_cast<ReplyField>(index);
         if (index < 0 || field == ReplyField::kTicket || field == ReplyField::kHeaders) return {};
@@ -280,7 +281,7 @@ bool Program::condition(Id when, bool& match) const {
 #if defined(INKSLIP_INKAPP_JSON)
 bool Program::jsonGet(Id instruction) {
     if (checking_ && (!INKSLIP_PGM_STRCMP(text(find(1, INKSLIP_PSTR("format"))), kFormat) ||
-                      std::strncmp(text(event_), "done:", 5))) return false;
+                      INKSLIP_PGM_STRNCMP(text(event_), INKSLIP_PSTR("done:"), 5))) return false;
     const char* name = text(find(instruction, INKSLIP_PSTR("var")));
     const int index = variable(name, std::strlen(name));
     const Id path = find(instruction, INKSLIP_PSTR("path"));
@@ -395,6 +396,9 @@ Program::Effect Program::dispatch(Id handler, Completion* reply) {
     }
     reply_ = nullptr;
     if (!active()) return Effect::kExit;
+    // A previously validated page cannot have acquired a binary line value
+    // when neither its variables nor the page itself changed.
+    if (!changed_ && !dirtyVars_) return Effect::kNone;
     uint16_t visible = 0;
     for (Id i = page_ + 1; i < next(page_); ++i) {
         if (!line(i, nullptr, 0, &visible)) return fail(core::ErrorCode::kInvalidArgument);
