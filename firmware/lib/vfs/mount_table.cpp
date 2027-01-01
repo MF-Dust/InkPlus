@@ -182,14 +182,22 @@ core::IStreamWriter* MountTable::openWriteStream(const char* vfsPath) {
 
 bool MountTable::mkdir(const char* vfsPath) {
     char path[kMaxPathLen];
-    const MountEntry* m = resolve(vfsPath, path);
+    return normalizePath(vfsPath, path, sizeof(path)) && mkdirNormalized(path);
+}
+
+bool MountTable::mkdirNormalized(const char* vfsPath) {
+    const MountEntry* m = resolveNormalized(vfsPath);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return false;
     return m->backend->mkdir(vfsPath);
 }
 
 bool MountTable::remove(const char* vfsPath) {
     char path[kMaxPathLen];
-    const MountEntry* m = resolve(vfsPath, path);
+    return normalizePath(vfsPath, path, sizeof(path)) && removeNormalized(path);
+}
+
+bool MountTable::removeNormalized(const char* vfsPath) {
+    const MountEntry* m = resolveNormalized(vfsPath);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return false;
     return m->backend->remove(vfsPath);
 }
@@ -214,6 +222,20 @@ size_t MountTable::listDir(const char* vfsPath, core::VfsDirEntry* out, size_t m
     const MountEntry* m = resolve(vfsPath, path);
     if (!m) return 0u;
     return m->backend->listDir(vfsPath, out, maxEntries);
+}
+
+size_t MountTable::listDirStream(const char* vfsPath, core::DirEntryVisitor visitor, void* user,
+                                 size_t maxEntries) const {
+    if (!visitor || maxEntries == 0u) return 0u;
+    char rel[kMaxPathLen];
+    if (!normalizePath(vfsPath, rel, sizeof(rel))) return 0u;
+    return listDirStreamNormalized(rel, visitor, user, maxEntries);
+}
+
+size_t MountTable::listDirStreamNormalized(const char* path, core::DirEntryVisitor visitor, void* user,
+                                           size_t maxEntries) const {
+    const MountEntry* m = resolveNormalized(path);
+    return m ? m->backend->listDirStream(path, visitor, user, maxEntries) : 0u;
 }
 
 core::StorageStats MountTable::storageStats(const char* prefix) const {
@@ -261,7 +283,8 @@ size_t MountTable::clearDirectoryFiles(const char* dirVfsPath) {
     return removed;
 }
 
-bool VfsReadStream::open(const MountTable& vfs, const char* vfsPath) {
+template <size_t PathBytes>
+bool PathReadStream<PathBytes>::open(const MountTable& vfs, const char* vfsPath) {
     close();
     if (!normalizePath(vfsPath, path_, sizeof(path_))) {
         path_[0] = '\0';
@@ -277,15 +300,20 @@ bool VfsReadStream::open(const MountTable& vfs, const char* vfsPath) {
     return true;
 }
 
-void VfsReadStream::close() {
+template <size_t PathBytes>
+void PathReadStream<PathBytes>::close() {
     vfs_ = nullptr;
     path_[0] = '\0';
     size_ = 0;
 }
 
-size_t VfsReadStream::readAt(uint32_t offset, uint8_t* dst, size_t len) const {
+template <size_t PathBytes>
+size_t PathReadStream<PathBytes>::readAt(uint32_t offset, uint8_t* dst, size_t len) const {
     if (!vfs_ || !dst || len == 0u || offset >= size_) return 0u;
     return vfs_->readAtNormalized(path_, offset, dst, len);
 }
+
+template class PathReadStream<MountTable::kMaxPathLen>;
+template class PathReadStream<96u>;
 
 }  // namespace vfs

@@ -16,6 +16,9 @@ inline constexpr char kHeaderCsrfValue[] = "1";
 inline constexpr char kHeaderAuthToken[] = "X-Reader-Token";
 inline constexpr char kHeaderCacheControl[] = "no-store";
 
+inline constexpr size_t kVfsPathCapacity = 240u;
+inline constexpr size_t kEsp8266UploadNameBytes = 31u;
+inline constexpr size_t kInternalUploadNameBytes = 63u;
 inline constexpr char kVfsConfigPath[] = "/etc/config.cfg";
 inline constexpr char kVfsSystemFontsDir[] = "/usr/fonts";
 inline constexpr char kVfsStateDir[] = "/var/state";

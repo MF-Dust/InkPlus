@@ -120,7 +120,7 @@
         "useFont": "Use as Reading Font",
         "useUiFont": "Use as UI Font",
         "deleteTitle": "Delete File",
-        "deleteMsg": "Delete this file permanently?",
+        "deleteMsg": "Delete file and any progress and bookmarks?",
         "deleted": "File deleted",
         "fontActivated": "Reading font enabled",
         "uiFontActivated": "UI font enabled",
@@ -179,7 +179,7 @@
       },
       "transfer": {
         "title": "TransferMode",
-        "lanLabel": "LAN",
+        "lanLabel": "Wi-Fi",
         "apLabel": "AP",
         "passLabel": "Pass",
         "pinLabel": "PIN",
@@ -384,7 +384,7 @@
       },
       "error": {
         "saveFailed": "Save failed: storage write error",
-        "deleteFailed": "Cannot delete: book is open",
+        "deleteFailed": "Delete failed. Check storage.",
         "readError": "Read failed: storage unavailable",
         "readErrorHint": "Press Back or Home to recover",
         "stackFull": "Screen stack full. Go back first",
@@ -734,7 +734,7 @@
           "ok:number",
           "total:number"
         ],
-        "template": "Partial upload ({ok}/{total} succeeded); stopped remaining files"
+        "template": "Uploaded {ok}/{total} files"
       }
     },
     "library": {
@@ -784,7 +784,7 @@
       "downloadFail": "Download failed. Please retry.",
       "cfmPurgeTitle": "Delete Permanently",
       "cfmRmdirTitle": "Delete Empty Folder",
-      "delFail": "Delete failed. File may be open or directory not empty.",
+      "delFail": "Delete failed. Check that storage is writable and the folder is empty.",
       "purged": "Deleted",
       "dropOverlay": "Drop files to upload to this folder",
       "itemCount": {
@@ -798,7 +798,7 @@
         "params": [
           "name:string"
         ],
-        "template": "Permanently delete \"{name}\"? This cannot be undone."
+        "template": "Permanently delete \"{name}\" and any reading progress and bookmarks? This cannot be undone."
       },
       "cfmRmdir": {
         "params": [
@@ -807,6 +807,7 @@
         "template": "Delete empty folder \"{name}\"?"
       },
       "loadFail": "Failed to list folder. Path unavailable or SD card removed.",
+      "pathTooLong": "Filename or path too long",
       "invalidPath": "Path must stay inside books, fonts, or a mounted SD partition.",
       "downloading": {
         "params": [

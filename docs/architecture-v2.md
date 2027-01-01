@@ -51,7 +51,7 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | 普通 Overlay | 保持下层 Screen 与工作区存活 | 关闭后结果交回原世代接收者 |
 | TransferMode | 保存后挂起并释放工作区 | `TransferScreen` 独占工作区，退出后恢复原界面 |
 
-`WorkArena` 由 `ReaderWorkspace`、`FilesWorkspace`（48 项）、`RssWorkspace`、`WifiWorkspace`（一页网络记录与待保存的选择）和 `TransferWorkspace`（2,048 B I/O 缓冲、16 项、RSS 订阅、配置、天气和 MemoSlip 暂存）**互斥共享**。释放前须停止借用任务并析构旧对象，再经 placement new 构造新对象。`ArenaHandle<T>` 按模式与世代防悬垂。设置关闭选择器后在保存完成、取消或挂起时释放工作区。
+`WorkArena` 由 `ReaderWorkspace`、`FilesWorkspace`（48 项）、`RssWorkspace`、`WifiWorkspace`（一页网络记录与待保存的选择）和 `TransferWorkspace`（独立的 2,048 B I/O 缓冲，另以同一块对齐内存轮流暂存目录、RSS 订阅、配置、天气或 MemoSlip）**互斥共享**。释放前须停止借用任务并析构旧对象，再经 placement new 构造新对象。`ArenaHandle<T>` 按模式与世代防悬垂。设置关闭选择器后在保存完成、取消或挂起时释放工作区。TransferMode 同步处理请求，跨回调的上传状态与请求暂存分开。
 
 传书请求串行执行。Wi-Fi 扫描在对齐的 I/O 缓冲中临时构造结果，发完列表后析构。MemoSlip 直接读写一份带校验和的记录，待机显示复用同一套主备校验。已由解析器生成校验和的天气快照按引用复核并保存，成功后再发布到 `AppState`。配置回读用生成的字段解析器逐行校验，省去第二份 `Config`，保留版本、校验和与备份检查。
 
@@ -98,6 +98,8 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 ### FHS VFS 与多分区边界
 
 `MountTable` 统一内部 LittleFS（`/`）与外部 MicroSD 分区（`/mnt/mmcblk0pN`），路径规整拒绝 `..`、反斜杠、控制字符与跨分区移动，正常挂载失败不自动格式化（[ADR-0009](adr/0009-linux-fhs-vfs-layout.md)）。
+
+VFS 与 `lastBookPath` 预留 240 B，含结尾零。Files 和 Web 各显示最多 48 项，文件名按字节连续存放，空间不足时停止收集，禁止用截断名称操作。打开长路径的命令独占一个路径槽，排队期间再次提交长路径会失败。Files 仅在用户确认删除或恢复时临时开启 MicroSD 写入。设备和 Web 通过 `BookRepository::removeFile` 在删除前取书籍身份，删除成功后再清理记录与引用（[ADR-0046](adr/0046-long-paths-and-file-mutations.md)）。
 
 | 路径 | 用途与恢复语义 |
 | --- | --- |

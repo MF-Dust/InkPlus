@@ -60,17 +60,21 @@ Invoke-RestMethod -Uri "$base/api/fs/file?path=$path" -Headers $headers -OutFile
 
 仅开放 `/books`、`/fonts` 与已挂载的 `/mnt/mmcblk0pN` 及其子路径；`/` 仅可列虚拟入口，`/mnt` 与 `/etc`、`/usr`、`/var` 禁止通用访问，旧路径 `/mnt/sd` 已失效。拒绝 `..`、反斜杠、控制字符和跨分区移动（409）。
 
+完整路径含挂载点最多 239 个 UTF-8 字节。Web 上传内部文件时，ESP8266 文件名上限为 31 字节，ESP32 系列为 63 字节。激活字库时路径最多 95 字节。目录和字库列表各自最多返回 48 项，共用的名称缓冲为 3,840 B，含每项结尾零。达到任一上限即停止，无分页。
+
+MicroSD 上传保留已有的同名 `.part` 和 `.old`，按需尝试 `.1.part` / `.1.old` 和 `.2.part` / `.2.old`。三组名称均有冲突时上传失败。确认原件和备份内容后再处理遗留文件。
+
 | 方法与路径 | 说明与限制 |
 | --- | --- |
-| `GET /api/fs?path=…` | 列目录，最多返回 16 项（无分页） |
+| `GET /api/fs?path=…` | 列目录，最多返回 48 项 |
 | `GET /api/fs/file?path=…` | 下载二进制文件 |
 | `POST /api/fs/upload?path=…` | `multipart/form-data` 上传；MicroSD 覆写需同时容纳新旧副本 |
 | `POST /api/fs/mkdir?path=…` | 创建目录 |
-| `POST /api/fs/move` | `{"from":"…","to":"…"}`（<= 360 B），同挂载点内移动/改名 |
-| `DELETE /api/fs?path=…` | 直接删除文件或空目录（不支持 `soft=1`，传入返回 400） |
+| `POST /api/fs/move` | `{"from":"…","to":"…"}`（<= 512 B），同挂载点内移动或改名，成功后同步更新书籍和字库路径引用 |
+| `DELETE /api/fs?path=…` | 删除文件或空目录，成功后清理关联进度、书签、索引及配置引用。传入 `soft=1` 返回 400 |
 | `GET /api/books/state?path=…` | 读取书籍字节偏移、编码偏好与书签 |
 | `DELETE /api/books/state?path=…` | 删除书籍进度与关联索引（建议在原书可读时调用） |
-| `GET /api/fonts` | 返回 `activePath`、`activeUiPath`（空值即 `/usr/fonts/fusion12.rfnt`）及可用字库列表（最多 16 项） |
+| `GET /api/fonts` | 返回 `activePath`、`activeUiPath`（空值即 `/usr/fonts/fusion12.rfnt`）及可用字库列表（最多 48 项） |
 | `PUT /api/fonts/active` | `{"path":"…","target":"reading"|"ui"}`（<= 220 B，`target` 默认 `reading`），校验后激活 |
 | `POST /api/fonts/system` | 离线安装系统字库（无请求体）：优先从已挂载分区的 `/fonts/fusion12.rfnt`，其次内部 `/fonts/fusion12.rfnt` 复制校验并原子发布到 `/usr/fonts/fusion12.rfnt` |
 

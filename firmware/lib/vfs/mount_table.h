@@ -11,7 +11,7 @@ namespace vfs {
 class MountTable {
 public:
     static constexpr size_t kMaxMounts = 5;  // internal root + up to 4 SD partitions
-    static constexpr size_t kMaxPathLen = 160;
+    static constexpr size_t kMaxPathLen = 240;
 
     // Borrowed until the driver unbinds at shutdown or reconfiguration.
     void setSdStorage(core::ISdStorage* sd) { sd_ = sd; }
@@ -34,6 +34,8 @@ public:
     bool remove(const char* vfsPath);
     bool rename(const char* oldVfsPath, const char* newVfsPath);
     size_t listDir(const char* vfsPath, core::VfsDirEntry* out, size_t maxEntries) const;
+    size_t listDirStream(const char* vfsPath, core::DirEntryVisitor visitor, void* user,
+                         size_t maxEntries) const;
     core::StorageStats storageStats(const char* prefix) const;
 
     // Remove all files inside a directory (non-recursive or 1-level cache clear).
@@ -49,8 +51,9 @@ private:
 
     // Only these adapters own normalized paths. RecordStore appends fixed suffixes.
     // Borrow the strings for one operation and resolve the mount again on each call.
+    friend class FileBrowser;
     friend class VfsRecordStore;
-    friend class VfsReadStream;
+    template <size_t> friend class PathReadStream;
     // Both return a backend-relative path in the caller's pointer. resolve() first
     // normalizes into the supplied buffer. The pointer is valid for this call only.
     const MountEntry* resolve(const char*& path, char (&buffer)[kMaxPathLen]) const;
@@ -58,6 +61,10 @@ private:
     core::VfsStat statNormalized(const char* path) const;
     size_t readAtNormalized(const char* path, uint32_t offset, uint8_t* dst, size_t len) const;
     bool writeAllNormalized(const char* path, const uint8_t* data, size_t len);
+    bool mkdirNormalized(const char* path);
+    bool removeNormalized(const char* path);
+    size_t listDirStreamNormalized(const char* path, core::DirEntryVisitor visitor, void* user,
+                                   size_t maxEntries) const;
     bool renameNormalized(const char* from, const char* to);
 
     MountEntry mounts_[kMaxMounts]{};
@@ -65,9 +72,11 @@ private:
 };
 
 // Lightweight IReadStream adapter bound to a file path on a MountTable.
-class VfsReadStream final : public core::IReadStream {
+template <size_t PathBytes>
+class PathReadStream final : public core::IReadStream {
 public:
-    VfsReadStream() = default;
+    static constexpr size_t kPathBytes = PathBytes;
+    static_assert(PathBytes <= MountTable::kMaxPathLen);
     bool open(const MountTable& vfs, const char* vfsPath);
     void close();
     bool isOpen() const { return vfs_ != nullptr; }
@@ -78,8 +87,12 @@ public:
 
 private:
     const MountTable* vfs_ = nullptr;
-    char path_[MountTable::kMaxPathLen]{};
+    char path_[PathBytes]{};
     uint32_t size_ = 0;
 };
+
+using VfsReadStream = PathReadStream<MountTable::kMaxPathLen>;
+// Font paths have their own shorter Config limits. Avoid three full book buffers.
+using FontReadStream = PathReadStream<96u>;
 
 }  // namespace vfs

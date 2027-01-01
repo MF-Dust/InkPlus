@@ -15,7 +15,7 @@ struct UiFontWorkspace {
     static constexpr size_t kMaxGlyphBytes = 72u;
 
     gfx::BasicStreamRfntFont<kCacheSlots, kMaxGlyphBytes> font{};
-    vfs::VfsReadStream stream{};
+    vfs::FontReadStream stream{};
     uint32_t pathHash = 0u;
     bool attempted = false;
 };

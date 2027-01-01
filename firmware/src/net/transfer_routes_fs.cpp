@@ -8,7 +8,7 @@ bool TransferServer::normalizeUserPathArg(const char* name, char* out, size_t ca
         return false;
     }
     const String raw = server_.arg(name);
-    if (!vfs::normalizePath(raw.c_str(), out, cap) ||
+    if (std::strlen(raw.c_str()) != raw.length() || !vfs::normalizePath(raw.c_str(), out, cap) ||
         (!allowRoot && !vfs::isUserVisiblePath(out)) ||
         (allowRoot && std::strcmp(out, "/") != 0 && !vfs::isUserVisiblePath(out))) {
         sendError(api::kErrForbiddenPath, api::kErrForbiddenPathStatus);
@@ -34,8 +34,10 @@ void TransferServer::handleFsList() {
         }
     }
     vfs::FileBrowser browser(*rt_.vfs(), rt_.sdStorage());
-    const size_t count = browser.list(path, ws->fileEntries, runtime::TransferWorkspace::kMaxFileEntries,
-                                      nullptr, rt_.config().showSystemFilesEnabled);
+    auto& entries = ws->beginRequest<runtime::TransferWorkspace::Directory>();
+    auto listView = entries.view();
+    const size_t count = browser.list(path, listView, nullptr, rt_.config().showSystemFilesEnabled);
+    entries.syncFrom(listView);
     JsonWriter w;
     beginJson(200, w);
     w.objectStart();
@@ -44,10 +46,10 @@ void TransferServer::handleFsList() {
     w.key(PGM_C(api::kModelFsListResponseEntries));
     w.arrayStart();
     for (size_t i = 0; i < count; ++i) {
-        const core::VfsDirEntry& entry = ws->fileEntries[i];
+        const core::DirListItem& entry = entries.items[i];
         w.objectStart();
         w.key(PGM_C(api::kModelFsEntryName));
-        w.str(entry.name);
+        w.str(entries.nameAt(i));
         w.key(PGM_C(api::kModelFsEntrySize));
         w.u32(entry.size);
         w.key(PGM_C(api::kModelFsEntryIsDir));
@@ -95,35 +97,68 @@ void TransferServer::handleFsDownload() {
     }
 }
 
+void TransferServer::finishFileMutation(const char* from, const char* to) {
+    if (services::updateFileReferences(rt_.config(), from, to) &&
+        !rt_.commands().pushSimple(core::CommandType::kSaveConfig)) {
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
+    }
+    sendOk();
+}
+
 void TransferServer::handleFsUploadChunk() {
     HTTPUpload& upload = server_.upload();
     if (upload.status == UPLOAD_FILE_START) {
-        if (uploadWriter_) uploadWriter_->abort();
+        if (uploadWriter_) {
+            uploadWriter_->abort();
+            uploadWriter_ = nullptr;
+        }
+        uploadSeen_ = true;
         uploadFailed_ = false;
-        uploadResponded_ = false;
-        uploadAuthorized_ = authorize(services::AuthLevel::kToken, true);
-        uploadWriter_ = nullptr;
-        uploadPath_[0] = '\0';
+        uploadErrStatus_ = 0u;
+        uploadErrCode_[0] = '\0';
+        uploadAuthorized_ = checkAuthNoSend(services::AuthLevel::kToken, true,
+                                            uploadErrStatus_, uploadErrCode_);
         if (!uploadAuthorized_) {
             uploadFailed_ = true;
             return;
         }
-        if (!normalizeUserPathArg("path", uploadPath_, sizeof(uploadPath_), false)) {
-            uploadResponded_ = true;
+        if (!server_.hasArg("path")) {
+            uploadErrStatus_ = api::kErrBadRequestStatus;
+            INKSLIP_PGM_STRNCPY(uploadErrCode_, api::kErrBadRequest, sizeof(uploadErrCode_) - 1u);
+            uploadErrCode_[sizeof(uploadErrCode_) - 1u] = '\0';
             uploadFailed_ = true;
             return;
         }
-        if (!rt_.vfs()) {
+        const String raw = server_.arg("path");
+        auto* ws = rt_.arena().transfer();
+        if (!ws || !rt_.vfs()) {
             uploadFailed_ = true;
             return;
         }
-        uploadWriter_ = rt_.vfs()->openWriteStream(uploadPath_);
+        // The writer owns its own copy after openWriteStream returns.
+        char* path = reinterpret_cast<char*>(ws->ioBuf);
+        if (std::strlen(raw.c_str()) != raw.length() ||
+            !vfs::normalizePath(raw.c_str(), path, vfs::MountTable::kMaxPathLen) ||
+            !vfs::isUserVisiblePath(path) ||
+            services::isUserRootItself(path)) {
+            uploadErrStatus_ = api::kErrForbiddenPathStatus;
+            INKSLIP_PGM_STRNCPY(uploadErrCode_, api::kErrForbiddenPath, sizeof(uploadErrCode_) - 1u);
+            uploadErrCode_[sizeof(uploadErrCode_) - 1u] = '\0';
+            uploadFailed_ = true;
+            return;
+        }
+        uploadWriter_ = rt_.vfs()->openWriteStream(path);
         if (!uploadWriter_) uploadFailed_ = true;
         return;
     }
     if (!uploadAuthorized_ || uploadFailed_ || !uploadWriter_) return;
     if (upload.status == UPLOAD_FILE_WRITE) {
-        if (!uploadWriter_->write(upload.buf, upload.currentSize)) uploadFailed_ = true;
+        if (!uploadWriter_->write(upload.buf, upload.currentSize)) {
+            uploadWriter_->abort();
+            uploadWriter_ = nullptr;
+            uploadFailed_ = true;
+        }
     } else if (upload.status == UPLOAD_FILE_END) {
         if (!uploadWriter_->commit()) uploadFailed_ = true;
         uploadWriter_ = nullptr;
@@ -135,13 +170,34 @@ void TransferServer::handleFsUploadChunk() {
 }
 
 void TransferServer::handleFsUploadRequest() {
-    if (!uploadAuthorized_ || uploadResponded_) return;
+    const bool seen = uploadSeen_;
+    const bool failed = uploadFailed_;
+    const uint16_t errStatus = uploadErrStatus_;
+    char errCode[sizeof(uploadErrCode_)]{};
+    std::memcpy(errCode, uploadErrCode_, sizeof(errCode));
+
+    uploadSeen_ = false;
+    uploadAuthorized_ = false;
+    uploadFailed_ = false;
+    uploadErrStatus_ = 0u;
+    uploadErrCode_[0] = '\0';
+
     if (uploadWriter_) {
         uploadWriter_->abort();
         uploadWriter_ = nullptr;
-        uploadFailed_ = true;
+        sendError(api::kErrInternal, api::kErrInternalStatus);
+        return;
     }
-    if (uploadFailed_) {
+    if (!seen) {
+        if (!authorize(services::AuthLevel::kToken, true)) return;
+        sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
+        return;
+    }
+    if (errStatus != 0u && errCode[0] != '\0') {
+        sendErrorRaw(errCode, errStatus);
+        return;
+    }
+    if (failed) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
@@ -173,7 +229,7 @@ void TransferServer::handleFsMove() {
     char* rawFrom = to + vfs::MountTable::kMaxPathLen;
     char* rawTo = rawFrom + vfs::MountTable::kMaxPathLen;
     String body = server_.arg(String(F("plain")));
-    if (body.length() == 0u || body.length() > 360u ||
+    if (body.length() == 0u || body.length() > 512u ||
         !services::jsonFindString(body.c_str(), "from", rawFrom, vfs::MountTable::kMaxPathLen) ||
         !services::jsonFindString(body.c_str(), "to", rawTo, vfs::MountTable::kMaxPathLen)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
@@ -198,7 +254,7 @@ void TransferServer::handleFsMove() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    sendOk();
+    finishFileMutation(from, to);
 }
 
 void TransferServer::handleFsDelete() {
@@ -209,12 +265,11 @@ void TransferServer::handleFsDelete() {
     }
     char path[vfs::MountTable::kMaxPathLen];
     if (!normalizeUserPathArg("path", path, sizeof(path), false) || !rt_.vfs()) return;
-    vfs::FileBrowser browser(*rt_.vfs(), rt_.sdStorage());
-    if (!browser.remove(path)) {
+    if (!reader::BookRepository(*rt_.vfs()).removeFile(path)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    sendOk();
+    finishFileMutation(path, nullptr);
 }
 
 bool TransferServer::loadBookState(const char* path, runtime::TransferWorkspace& ws) {

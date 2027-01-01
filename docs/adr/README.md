@@ -51,3 +51,4 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0043 | 资源 | [内置字形去重与 ESP8266 常驻内存](0043-rom-font-and-static-ram.md) | 保留字形覆盖与随机访问，减少重复图案和常驻初始化数据 |
 | 0044 | 阅读 / RSS | [开机后台 RSS 更新与完整书籍索引](0044-boot-rss-and-full-book-index.md) | 空闲时更新订阅，分片补建全书索引，保存总页数，跨组跟随章节 |
 | 0045 | 阅读 | [阅读页复位后的进度恢复](0045-reader-reset-progress.md) | 排版后保存，BookState v5 双副本轮写并兼容读取 v4 |
+| 0046 | 文件 | [长路径与文件操作的一致性](0046-long-paths-and-file-mutations.md) | 有界目录切片、传书暂存与删除顺序 |

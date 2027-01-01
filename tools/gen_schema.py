@@ -311,6 +311,9 @@ def validate_api_schema(data: dict[str, Any]) -> list[str]:
     if not isinstance(vfs, dict):
         errors.append("api.json: missing vfsPolicy object")
     else:
+        for key in ("pathCapacity", "internalUploadNameBytes", "esp8266UploadNameBytes"):
+            if type(vfs.get(key)) is not int or not 0 < vfs[key] <= 256:
+                errors.append(f"api.json: vfsPolicy.{key} must be an integer in [1, 256]")
         user_roots = vfs.get("userRoots")
         prot_roots = vfs.get("protectedRoots")
         if not isinstance(user_roots, list) or not user_roots:
@@ -805,6 +808,9 @@ def generate_fw_api_h(api: dict[str, Any]) -> str:
         f"inline constexpr char kHeaderAuthToken[] = {cpp_escape(hdrs['authToken'])};",
         f"inline constexpr char kHeaderCacheControl[] = {cpp_escape(hdrs['cacheControl'])};",
         "",
+        f"inline constexpr size_t kVfsPathCapacity = {vfs['pathCapacity']}u;",
+        f"inline constexpr size_t kEsp8266UploadNameBytes = {vfs['esp8266UploadNameBytes']}u;",
+        f"inline constexpr size_t kInternalUploadNameBytes = {vfs['internalUploadNameBytes']}u;",
         f"inline constexpr char kVfsConfigPath[] = {cpp_escape(vfs['configPath'])};",
         f"inline constexpr char kVfsSystemFontsDir[] = {cpp_escape(vfs['systemFontsDir'])};",
         f"inline constexpr char kVfsStateDir[] = {cpp_escape(vfs['stateDir'])};",
@@ -962,6 +968,9 @@ def generate_web_ts(cfg: dict[str, Any], api: dict[str, Any]) -> str:
     lines.append("")
 
     lines.append("export const VFS_POLICY = {")
+    lines.append(f"  pathCapacity: {vfs['pathCapacity']},")
+    lines.append(f"  esp8266UploadNameBytes: {vfs['esp8266UploadNameBytes']},")
+    lines.append(f"  internalUploadNameBytes: {vfs['internalUploadNameBytes']},")
     lines.append(f"  userRoots: [{', '.join(ts_escape(r) for r in vfs['userRoots'])}] as const,")
     lines.append(f"  sdPartitionPrefix: {ts_escape(vfs.get('sdPartitionPrefix', '/mnt/mmcblk0p'))},")
     lines.append(f"  protectedRoots: [{', '.join(ts_escape(r) for r in vfs['protectedRoots'])}] as const,")

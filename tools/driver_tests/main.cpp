@@ -384,6 +384,51 @@ void testStorage() {
     assert(SDFS.rename("/book.old", rel));
     assert(vfs.writeAll(vpath, buf, sizeof(buf)));
     assert(files.size() == 1 && files.at(rel).size() == sizeof(buf));
+    // Stream uploads can bypass leftovers without sacrificing a possible
+    // recovery copy. Ordinary writeAll above still rejects a name collision.
+    files["/book.part"] = "partial";
+    files["/book.old"] = "backup";
+    files["/book.1.old"] = "another";
+    const String previous = files.at(rel);
+    for (bool fail : {true, false}) {
+        auto* upload = vfs.openWriteStream(vpath);
+        assert(upload && files.count("/book.2.part") && upload->write(buf, 4));
+        SDFS.failPublish = fail;
+        assert(upload->commit() == !fail);
+        SDFS.failPublish = false;
+        assert(files.size() == 4 && files.at(rel) == (fail ? previous : "orig"));
+        assert(files.at("/book.part") == "partial" && files.at("/book.old") == "backup");
+        assert(files.at("/book.1.old") == "another" && !FatFile::handles);
+    }
+    files["/book.2.part"] = "last";
+    const auto occupied = files;
+    assert(!vfs.openWriteStream(vpath) && files == occupied && !FatFile::handles);
+    files.erase("/book.part");
+    files.erase("/book.old");
+    files.erase("/book.1.old");
+    files.erase("/book.2.part");
+
+    // The second entry is an OEM 8.3 name without an LFN. It cannot be
+    // reopened as a UTF-8 string. Neither delete nor overwrite may touch /book.
+    const char* rawName = "/\xb2\xe2\xca\xd4.txt";
+    const char* decodedPath = "/mnt/mmcblk0p1/测试.txt";
+    files[rawName] = "legacy";
+    assert(vfs.exists(decodedPath));
+    SDFS.failRemove = true;
+    assert(!vfs.remove(decodedPath) && files.at(rawName) == "legacy" && !FatFile::handles);
+    SDFS.failRemove = false;
+    assert(vfs.remove(decodedPath) && !files.count(rawName));
+    files[rawName] = "legacy";
+    assert(vfs.rename(decodedPath, "/mnt/mmcblk0p1/renamed.txt"));
+    assert(!files.count(rawName) && files.at("/renamed.txt") == "legacy");
+    assert(vfs.remove("/mnt/mmcblk0p1/renamed.txt"));
+    files[rawName] = "legacy";
+    auto* replacement = vfs.openWriteStream(decodedPath);
+    assert(replacement && replacement->write(buf, 3) && replacement->commit());
+    assert(!files.count(rawName) && files.at("/测试.txt") == "ori");
+    assert(vfs.remove(decodedPath) && files.size() == 1 && files.at(rel) == "orig");
+    assert(!FatFile::handles && bus.mode() == drivers::BusMode::kIdle);
+
     // Writes invalidate cached free stats without rescanning FAT on commit.
     assert(FatVolume::freeClusterCountCalls == 1u);
     sd.refreshStorageStats();

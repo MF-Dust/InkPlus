@@ -1,4 +1,4 @@
-import type { TimeRegion } from '../generated/schema';
+import { VFS_POLICY, type TimeRegion } from '../generated/schema';
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
@@ -100,6 +100,13 @@ export function parentVfsPath(path: string): string {
 
 export function isSdPartitionPath(path: string): boolean {
   return /^\/mnt\/mmcblk0p[1-9]\d*(\/|$)/.test(path);
+}
+
+export function fitsUploadPath(path: string, board = ''): boolean {
+  const maxName = board.toLowerCase().includes('esp8266')
+    ? VFS_POLICY.esp8266UploadNameBytes : VFS_POLICY.internalUploadNameBytes;
+  return utf8ByteLength(path) < VFS_POLICY.pathCapacity &&
+    (isSdPartitionPath(path) || utf8ByteLength(fileBaseName(path)) <= maxName);
 }
 
 export function fileBaseName(path: string): string {

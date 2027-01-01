@@ -4,16 +4,20 @@ import {
   ApiError,
   authenticate,
   clearAuthToken,
+  deleteFs,
   enqueue,
   forgetWifi,
   getAuthToken,
   getSystemInfo,
   listWifiNetworks,
+  mkdirFs,
+  moveFs,
   onUnauthorized,
   patchConfig,
   setActiveFont,
   setActiveWifi,
   setAuthToken,
+  uploadFsFile,
 } from '../src/api';
 
 test('enqueue serializes concurrent tasks and recovers after failure', async () => {
@@ -151,6 +155,59 @@ test('401 clears token and triggers unauthorized handler; 429 exposes retryAfter
   } finally {
     globalThis.fetch = origFetch;
     onUnauthorized(null);
+    clearAuthToken();
+  }
+});
+
+test('file management endpoints send expected methods, headers, query params, and payloads', async () => {
+  const calls: {
+    url: string;
+    method?: string;
+    headers: Record<string, string>;
+    body?: BodyInit | null;
+  }[] = [];
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: String(input),
+      method: init?.method,
+      headers: (init?.headers as Record<string, string>) ?? {},
+      body: init?.body,
+    });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    setAuthToken('fs-token');
+
+    await uploadFsFile('/mnt/mmcblk0p1/三体.txt', new Blob(['hello']), '三体.txt');
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].url, '/api/fs/upload?path=%2Fmnt%2Fmmcblk0p1%2F%E4%B8%89%E4%BD%93.txt');
+    assert.equal(calls[0].headers['X-Reader'], '1');
+    assert.equal(calls[0].headers['X-Reader-Token'], 'fs-token');
+    assert(calls[0].body instanceof FormData);
+
+    await mkdirFs('/mnt/mmcblk0p1/小说');
+    assert.equal(calls[1].method, 'POST');
+    assert.equal(calls[1].url, '/api/fs/mkdir?path=%2Fmnt%2Fmmcblk0p1%2F%E5%B0%8F%E8%AF%B4');
+    assert.equal(calls[1].headers['X-Reader'], '1');
+
+    await moveFs('/books/a.txt', '/books/b.txt');
+    assert.equal(calls[2].method, 'POST');
+    assert.equal(calls[2].url, '/api/fs/move');
+    assert.deepEqual(JSON.parse(String(calls[2].body ?? '{}')), {
+      from: '/books/a.txt',
+      to: '/books/b.txt',
+    });
+
+    await deleteFs('/mnt/mmcblk0p1/三体.txt');
+    assert.equal(calls[3].method, 'DELETE');
+    assert.equal(calls[3].url, '/api/fs?path=%2Fmnt%2Fmmcblk0p1%2F%E4%B8%89%E4%BD%93.txt');
+    assert.equal(calls[3].headers['X-Reader'], '1');
+    assert.equal(calls[3].headers['X-Reader-Token'], 'fs-token');
+  } finally {
+    globalThis.fetch = origFetch;
     clearAuthToken();
   }
 });

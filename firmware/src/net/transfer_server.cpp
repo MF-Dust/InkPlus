@@ -108,9 +108,11 @@ void TransferServer::shutdown() {
         uploadWriter_->abort();
         uploadWriter_ = nullptr;
     }
+    uploadSeen_ = false;
     uploadAuthorized_ = false;
     uploadFailed_ = false;
-    uploadPath_[0] = '\0';
+    uploadErrStatus_ = 0u;
+    uploadErrCode_[0] = '\0';
     if (wallpaperWriter_) {
         wallpaperWriter_->abort();
         wallpaperWriter_ = nullptr;
@@ -191,7 +193,8 @@ void TransferServer::sendErrorRaw(const char* code, uint16_t status, uint32_t re
     endJson(w);
 }
 
-bool TransferServer::authorize(services::AuthLevel level, bool csrfRequired) {
+bool TransferServer::checkAuthNoSend(services::AuthLevel level, bool csrfRequired,
+                                     uint16_t& errStatus, char (&errCode)[kErrorCodeBytes]) {
     String csrf = server_.header(api::kHeaderCsrf);
     String token = server_.header(api::kHeaderAuthToken);
     services::RequestView view;
@@ -201,12 +204,24 @@ bool TransferServer::authorize(services::AuthLevel level, bool csrfRequired) {
         case services::PolicyError::kOk:
             return true;
         case services::PolicyError::kMissingCsrf:
-            sendError(api::kErrMissingCsrf, api::kErrMissingCsrfStatus);
+            errStatus = api::kErrMissingCsrfStatus;
+            INKSLIP_PGM_STRNCPY(errCode, api::kErrMissingCsrf, sizeof(errCode) - 1u);
+            errCode[sizeof(errCode) - 1u] = '\0';
             return false;
         default:
-            sendError(api::kErrUnauthorized, api::kErrUnauthorizedStatus);
+            errStatus = api::kErrUnauthorizedStatus;
+            INKSLIP_PGM_STRNCPY(errCode, api::kErrUnauthorized, sizeof(errCode) - 1u);
+            errCode[sizeof(errCode) - 1u] = '\0';
             return false;
     }
+}
+
+bool TransferServer::authorize(services::AuthLevel level, bool csrfRequired) {
+    uint16_t status = 0u;
+    char code[kErrorCodeBytes]{};
+    if (checkAuthNoSend(level, csrfRequired, status, code)) return true;
+    sendErrorRaw(code, status);
+    return false;
 }
 
 void TransferServer::tickCaptiveDns() {

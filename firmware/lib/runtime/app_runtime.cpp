@@ -656,11 +656,13 @@ void AppRuntime::processCommands() {
             case core::CommandType::kGoHome:
                 goHome();
                 break;
-            case core::CommandType::kOpenBook:
+            case core::CommandType::kOpenBook: {
+                static_assert(sizeof(config_.lastBookPath) == core::CommandQueue<8>::kOpenBookPathCap);
+                const char* openPath = commands_.bookPath(cmd);
                 if (const auto* rdr = registry_.find(core::AppId::kReader)) {
-                    if (pushScreen(rdr->screen, cmd.text) && arena_.reader() && arena_.reader()->doc.isOpen() &&
-                        std::strcmp(config_.lastBookPath, cmd.text)) {
-                        std::snprintf(config_.lastBookPath, sizeof(config_.lastBookPath), "%s", cmd.text);
+                    if (pushScreen(rdr->screen, openPath) && arena_.reader() && arena_.reader()->doc.isOpen() &&
+                        std::strcmp(config_.lastBookPath, openPath)) {
+                        std::snprintf(config_.lastBookPath, sizeof(config_.lastBookPath), "%s", openPath);
                         if (vfs_ && !services::ConfigStore::save(*vfs_, config_)) {
                             recordError(core::Status::Fail(core::ErrorCode::kIoError));
                             compositor_.showToast(
@@ -673,6 +675,7 @@ void AppRuntime::processCommands() {
                     ++transitionFailures_;
                 }
                 break;
+            }
             case core::CommandType::kShowToast:
                 compositor_.showToast(cmd.text, state_.nowMs, cmd.arg16 > 0u ? cmd.arg16 : 2000u);
                 break;

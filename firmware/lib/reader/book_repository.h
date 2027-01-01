@@ -17,11 +17,14 @@ public:
     // For the Launcher after it has checked that the book is accessible.
     uint32_t resumeOffset(const char* vfsPath);
     bool saveBookState(const char* vfsPath, BookState& state, const BookIdentity& identity);
+    // Remove a user file before retiring any of its durable progress or caches.
+    bool removeFile(const char* vfsPath);
     bool deleteBookState(const char* vfsPath);
     bool openPageIndex(const char* vfsPath, PageIndex& outIndex,
                        const BookIdentity& identity, uint32_t layoutHash, uint32_t startOffset = 0u);
 
 private:
+    bool removeRecords(const char* norm, const BookIdentity* id);
     bool loadBookState(const char* path, const BookIdentity& id, BookState& state);
     vfs::MountTable& vfs_;
 };

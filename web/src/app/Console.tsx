@@ -273,6 +273,7 @@ export function Console({
           <div class="panel-stack">
             {tab === 'files' && (
               <FilesPanel
+                board={system?.board}
                 t={t}
                 partitions={system?.partitions ?? []}
                 onToast={notify}

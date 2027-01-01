@@ -45,12 +45,19 @@ import {
 } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
-import { fileBaseName, formatBytes, isSdPartitionPath, joinVfsPath } from '../utils/format';
+import {
+  fileBaseName,
+  formatBytes,
+  isSdPartitionPath,
+  joinVfsPath,
+  fitsUploadPath,
+} from '../utils/format';
 import { apiErrorText } from '../utils/errors';
 import { prepareTxtForUpload } from '../utils/txtEncoding';
 
 interface FilesPanelProps {
   t: Messages;
+  board?: string;
   partitions: PartitionInfo[];
   onToast: (text: string, tone?: ToastTone) => void;
   onConfirm: (dialog: ConfirmState) => void;
@@ -60,7 +67,7 @@ const BASE_ROOTS = VFS_POLICY.userRoots;
 type SortKey = 'name' | 'size';
 type SortDir = 'asc' | 'desc';
 
-export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProps) {
+export function FilesPanel({ t, board, partitions, onToast, onConfirm }: FilesPanelProps) {
   const mountedPartitions = partitions
     .filter((p) => p.state === 'mounted')
     .sort((a, b) => a.number - b.number);
@@ -193,7 +200,7 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
     });
 
   async function uploadList(list: File[]) {
-    if (list.length === 0) return;
+    if (!list.length || mutating || uploadPct !== null) return;
     let succeeded = 0;
     let failed = 0;
     for (let i = 0; i < list.length; i++) {
@@ -204,6 +211,11 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
         continue;
       }
       const targetPath = joinVfsPath(dir, file.name);
+      if (!fitsUploadPath(targetPath, board)) {
+        onToast(`${file.name}: ${t.files.pathTooLong}`, 'err');
+        failed += 1;
+        continue;
+      }
       setUploadLabel(t.transfer.uploadingProgress(i + 1, list.length, file.name));
       setUploadPct(0);
       try {
@@ -222,10 +234,10 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
     }
     setUploadPct(null);
     setUploadLabel('');
-    if (failed > 0) {
+    if (failed > 0 && list.length > 1) {
       onToast(t.transfer.uploadPartial(succeeded, list.length), succeeded > 0 ? 'info' : 'err');
     } else if (succeeded > 0) {
-      onToast(list.length === 1 ? t.transfer.uploadOk : t.transfer.uploadPartial(succeeded, list.length), 'ok');
+      onToast(t.transfer.uploadOk, 'ok');
     }
     await refresh(dir);
   }
@@ -449,17 +461,22 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
               variant="primary"
               label={t.files.uploadHere}
               multiple
+              disabled={uploadPct !== null || mutating}
               onFiles={(files) => void uploadList(files)}
             >
               <Upload size={ICON_SIZE.sm} />
             </FileButton>
-            <IconButton label={t.files.newFolder} onClick={() => setMkdirOpen(true)}>
+            <IconButton
+              label={t.files.newFolder}
+              onClick={() => setMkdirOpen(true)}
+              disabled={uploadPct !== null || mutating}
+            >
               <FolderPlus size={ICON_SIZE.md} />
             </IconButton>
             <IconButton
               label={t.common.refresh}
               onClick={() => void refresh(dir)}
-              disabled={loading}
+              disabled={loading || uploadPct !== null}
             >
               <RefreshCw size={ICON_SIZE.md} />
             </IconButton>

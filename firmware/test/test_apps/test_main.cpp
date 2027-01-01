@@ -35,12 +35,13 @@ public:
     static constexpr size_t kMaxNodes = 16;
     static constexpr size_t kMaxBytes = 4096;
 
+    bool readOnly = false;
     bool isMounted() const override { return true; }
-    bool isReadOnly() const override { return false; }
+    bool isReadOnly() const override { return readOnly; }
     core::VfsStat stat(const char* p) const override {
-        if (std::strcmp(p, "/") == 0) return {0u, true, true, false};
+        if (std::strcmp(p, "/") == 0) return {0u, true, true, readOnly};
         const int i = find(p);
-        return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, nodes_[i].isDir, false};
+        return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, nodes_[i].isDir, readOnly};
     }
     size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
         ++readCalls;
@@ -87,7 +88,9 @@ public:
         std::snprintf(nodes_[i].path, sizeof(nodes_[i].path), "%s", p);
         return true;
     }
+    bool failRemove = false;
     bool remove(const char* p) override {
+        if (failRemove) return false;
         const int i = find(p);
         if (i < 0) return false;
         nodes_[i] = {};
@@ -133,6 +136,29 @@ public:
         }
         return cnt;
     }
+    size_t listDirStream(const char* dir, core::DirEntryVisitor visitor, void* user,
+                         size_t maxOut) const override {
+        if (!visitor || maxOut == 0u) return 0u;
+        const size_t dl = std::strlen(dir);
+        const bool isRoot = (dl == 1u && dir[0] == '/');
+        size_t cnt = 0;
+        for (size_t i = 0; i < kMaxNodes && cnt < maxOut; ++i) {
+            if (!nodes_[i].used) continue;
+            const char* p = nodes_[i].path;
+            const char* child = nullptr;
+            if (isRoot) {
+                if (p[0] != '/' || p[1] == '\0') continue;
+                child = p + 1;
+            } else {
+                if (std::strncmp(p, dir, dl) != 0 || p[dl] != '/') continue;
+                child = p + dl + 1;
+            }
+            if (std::strchr(child, '/') != nullptr) continue;
+            ++cnt;
+            if (!visitor(user, child, nodes_[i].size, nodes_[i].isDir, false)) break;
+        }
+        return cnt;
+    }
     uint64_t overrideTotalBytes = 0u;
     uint64_t overrideUsedBytes = 0u;
     mutable unsigned storageStatsCalls = 0;
@@ -147,7 +173,7 @@ private:
         bool used = false;
         bool isDir = false;
         uint32_t size = 0;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         uint8_t data[kMaxBytes]{};
     };
     class Writer final : public core::IStreamWriter {
@@ -173,7 +199,7 @@ private:
         void abort() override { active_ = false; }
     private:
         SimBackend* o_ = nullptr;
-        char path_[128]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
         uint8_t buf_[kMaxBytes]{};
         size_t len_ = 0;
         bool active_ = false;
@@ -220,8 +246,10 @@ public:
     uint32_t refreshCalls = 0u;
     void refreshStorageStats() override { ++refreshStorageStatsCalls; }
     uint32_t refreshStorageStatsCalls = 0u;
+    SimBackend* boundBackend = nullptr;
     void setReadOnly(bool ro) override {
         for (uint8_t i = 0; i < count; ++i) parts[i].readOnly = ro;
+        if (boundBackend) boundBackend->readOnly = ro;
     }
 };
 
@@ -3816,6 +3844,12 @@ void test_files_recent_image_persists_only_successful_previews() {
     reopen(true, "b.bmp");
     TEST_ASSERT_TRUE(fs.writeAll(vfs::kRecentImageStatePath, bmp, sizeof(bmp)));
     reopen(false, "a.bmp");  // The corrupt primary falls back to the last valid backup.
+    struct LegacyImage { uint32_t version; char path[160]; uint32_t checksum; };
+    LegacyImage legacy{1u, "/books/b.bmp", 0u};
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&legacy);
+    legacy.checksum = core::checksum32(bytes, offsetof(LegacyImage, checksum));
+    TEST_ASSERT_TRUE(fs.writeAll(vfs::kRecentImageStatePath, bytes, sizeof(legacy)));
+    reopen(true, "b.bmp");
 }
 
 template <uint16_t W, uint16_t H>
@@ -4228,7 +4262,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     auto* ws = rt.arena().files();
     TEST_ASSERT_NOT_NULL(ws);
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
-    TEST_ASSERT_EQUAL_STRING("internal.txt", ws->entries[0].name);
+    TEST_ASSERT_EQUAL_STRING("internal.txt", ws->entries.nameAt(0));
     rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
     rt.processCommands();
     act(core::Action::kBack);  // resume /books without checking the card
@@ -4246,13 +4280,13 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     // First SD entry is partition 2 because its start LBA is lower.
     ws = rt.arena().files();
     TEST_ASSERT_NOT_NULL(ws);
-    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", ws->entries[1].name);
+    TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", ws->entries.nameAt(1));
     act(core::Action::kNext);
     act(core::Action::kConfirm);
     TEST_ASSERT_EQUAL_STRING("SD 卡分区 2 - 我的电子书1", rt.topScreen()->barTitle());
     ws = rt.arena().files();
     TEST_ASSERT_EQUAL_UINT(1u, ws->count);
-    TEST_ASSERT_EQUAL_STRING("books", ws->entries[0].name);
+    TEST_ASSERT_EQUAL_STRING("books", ws->entries.nameAt(0));
     act(core::Action::kConfirm);  // enter SD books
     const auto beforeMenu = sd.refreshCalls;
     act(core::Action::kConfirm);
@@ -4286,7 +4320,7 @@ void test_files_simple_mode_and_multi_partition_navigation() {
     ws = rt.arena().files();
     TEST_ASSERT_NOT_NULL(ws);
     TEST_ASSERT_EQUAL_UINT(4u, ws->count);  // books, fonts, mnt/mmcblk0p2, mnt/mmcblk0p1
-    TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p2", ws->entries[2].name);
+    TEST_ASSERT_EQUAL_STRING("mnt/mmcblk0p2", ws->entries.nameAt(2));
     expectedCanvas.clear(true);
     refList.configure({0, barH, static_cast<int16_t>(canvas.width()),
                        static_cast<int16_t>(canvas.height() - barH)}, 6u, rowH);
@@ -4787,6 +4821,7 @@ void verify_transfer_ap_password_viewport() {
 
     // In STA mode, apPass is never displayed even if non-empty.
     ws->isApMode = false;
+    std::snprintf(ws->staSsid, sizeof(ws->staSsid), "HomeWiFi");
     std::snprintf(ws->staIp, sizeof(ws->staIp), "192.168.1.42");
     std::snprintf(ws->url, sizeof(ws->url), "http://192.168.1.42");
     std::snprintf(ws->apPass, sizeof(ws->apPass), "wxyz6789");
@@ -4798,6 +4833,21 @@ void verify_transfer_ap_password_viewport() {
     rt.compositor().invalidateFull(true);
     rt.render(canvas, font, panel);
     TEST_ASSERT_EQUAL_MEMORY(frameStaWithPass.bytes, fb.bytes, sizeof(fb.bytes));
+
+    // In STA mode, the network line displays staSsid instead of duplicating staIp.
+    std::snprintf(ws->staSsid, sizeof(ws->staSsid), "Office-5G");
+    rt.compositor().invalidate(rt.compositor().contentRect());
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(std::memcmp(frameStaWithPass.bytes, fb.bytes, sizeof(fb.bytes)) != 0);
+    const auto frameStaSsidPartial = fb;
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameStaSsidPartial.bytes, fb.bytes, sizeof(fb.bytes));
+
+    std::snprintf(ws->staIp, sizeof(ws->staIp), "10.0.0.99");
+    rt.compositor().invalidateFull(true);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_MEMORY(frameStaSsidPartial.bytes, fb.bytes, sizeof(fb.bytes));
 }
 
 void test_transfer_screen_displays_ap_password_on_dual_viewports() {
@@ -5170,6 +5220,285 @@ void test_toc_fast_paging_and_window_navigation() {
     TEST_ASSERT_TRUE(ws.chapters.entry(0).byteOffset >= offsets[90]);
 }
 
+void test_files_delete_on_readonly_sd_and_active_reading_book() {
+    SimBackend flash;
+    SimBackend sdBackend;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &sdBackend, false));
+    TEST_ASSERT_TRUE(vfs.mkdir("/books"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/fonts"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/etc"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/state"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/state/books"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/cache"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/var/cache/idx"));
+    const uint8_t novel[] = "Chapter 1\nThe quick brown fox jumps over the lazy dog.\n";
+    TEST_ASSERT_TRUE(vfs.writeAll("/mnt/mmcblk0p1/novel.txt", novel, sizeof(novel) - 1u));
+    // Mirror hardware policy: MicroSD is mounted strictly read-only during reading.
+    sdBackend.readOnly = true;
+
+    FakeSdStorage sd;
+    sd.count = 1u;
+    sd.boundBackend = &sdBackend;
+    sd.parts[0] = {};
+    sd.parts[0].number = 1u;
+    sd.parts[0].startLba = 2048u;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    sd.parts[0].totalBytes = 4u * 1024u * 1024u;
+    sd.parts[0].freeBytes = 2u * 1024u * 1024u;
+    sd.parts[0].readOnly = true;
+    std::snprintf(sd.parts[0].path, sizeof(sd.parts[0].path), "/mnt/mmcblk0p1");
+    std::snprintf(sd.parts[0].label, sizeof(sd.parts[0].label), "Books");
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapSd);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+
+    static gfx::StaticFramebuffer<296, 128> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t nowMs = 1000u;
+    rt.start(canvas.bounds(), nowMs);
+
+    // Open the SD book in ReaderScreen so it becomes the currently reading book.
+    rt.commands().push(core::Command::openBook("/mnt/mmcblk0p1/novel.txt"));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kReader),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+    TEST_ASSERT_EQUAL_STRING("/mnt/mmcblk0p1/novel.txt", rt.config().lastBookPath);
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+
+    const char* path = rt.config().lastBookPath;
+    auto* readerWs = rt.arena().reader();
+    TEST_ASSERT_NOT_NULL(readerWs);
+    const auto id = readerWs->doc.identity();
+    reader::BookRepository repo(vfs);
+    readerWs->state.setResume(5u);
+    TEST_ASSERT_TRUE(repo.saveBookState(path, readerWs->state, id));
+    readerWs->state.setResume(10u);
+    TEST_ASSERT_TRUE(readerWs->state.toggleBookmark(12u));
+    TEST_ASSERT_TRUE(repo.saveBookState(path, readerWs->state, id));
+    char statePath[64], indexPath[64];
+    TEST_ASSERT_TRUE(vfs::bookStatePathByIdentity(id.contentKey(), id.fileSize, statePath, sizeof(statePath)));
+    TEST_ASSERT_TRUE(vfs::pageIndexPathByIdentity(id.contentKey(), id.fileSize, indexPath, sizeof(indexPath)));
+    const auto backup = std::string(statePath) + ".bak";
+    TEST_ASSERT_TRUE(vfs.exists(backup.c_str()));
+    rt.config().lastBookOffset = 10u;
+
+    // Push FilesScreen on top of ReaderScreen (as from Reader menu -> Books).
+    rt.commands().push(core::Command::pushApp(core::AppId::kFiles));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kFiles),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+
+    auto act = [&](core::Action a) {
+        nowMs += 100u;
+        rt.dispatchEvent(core::Event::makeAction(a, nowMs));
+        rt.render(canvas, font, panel);
+    };
+
+    // Simple mode root: row 0 = Internal, row 1 = SD Partition 1.
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // enter /mnt/mmcblk0p1
+    TEST_ASSERT_TRUE(vfs.writeAll(indexPath, novel, 4u));
+    auto confirmDelete = [&]() {
+        act(core::Action::kConfirm);  // open ActionSheet for novel.txt (row 0)
+        act(core::Action::kNext);     // select Delete (item 1)
+        act(core::Action::kConfirm);  // open ConfirmDialog
+        act(core::Action::kNext);     // focus Delete confirm button
+        act(core::Action::kConfirm);  // confirm deletion
+    };
+    sdBackend.failRemove = true;
+    confirmDelete();
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+    TEST_ASSERT_EQUAL_STRING("/mnt/mmcblk0p1/novel.txt", rt.config().lastBookPath);
+    TEST_ASSERT_EQUAL_UINT32(10u, rt.config().lastBookOffset);
+    TEST_ASSERT_TRUE(vfs.exists(path));
+    TEST_ASSERT_TRUE(vfs.exists(statePath));
+    TEST_ASSERT_TRUE(vfs.exists(backup.c_str()));
+    TEST_ASSERT_TRUE(vfs.exists(indexPath));
+    reader::BookState recovered;
+    reader::TxtDocument doc;
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, recovered));
+    TEST_ASSERT_EQUAL_UINT32(10u, recovered.resumeOffset());
+    TEST_ASSERT_TRUE(recovered.containsBookmark(12u));
+    doc.close();
+
+    sdBackend.failRemove = false;
+    confirmDelete();
+    TEST_ASSERT_FALSE(vfs.exists(statePath));
+    TEST_ASSERT_FALSE(vfs.exists(backup.c_str()));
+    TEST_ASSERT_FALSE(vfs.exists(indexPath));
+    services::Config saved{};
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, saved));
+    TEST_ASSERT_EQUAL_STRING("", saved.lastBookPath);
+    TEST_ASSERT_EQUAL_UINT32(0u, saved.lastBookOffset);
+
+    // The currently reading book on read-only SD must be deleted, readOnly restored, and lastBookPath cleared.
+    TEST_ASSERT_FALSE(vfs.exists("/mnt/mmcblk0p1/novel.txt"));
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+    TEST_ASSERT_EQUAL_STRING("", rt.config().lastBookPath);
+    TEST_ASSERT_EQUAL_UINT32(0u, rt.config().lastBookOffset);
+
+    // Popping FilesScreen back to ReaderScreen must unwind cleanly to Launcher instead of leaving a dead reader.
+    act(core::Action::kBack);  // back to simple root
+    act(core::Action::kBack);  // pop FilesScreen -> ReaderScreen::onResume -> pop ReaderScreen
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+}
+
+void test_files_open_long_utf8_book_path_and_config_roundtrip() {
+    SimBackend internal;
+    SimBackend sdBackend;
+    internal.mkdir("/etc");
+    internal.mkdir("/books");
+    internal.mkdir("/fonts");
+    internal.mkdir("/var");
+    internal.mkdir("/var/state");
+    internal.mkdir("/var/state/books");
+    internal.mkdir("/var/cache");
+    internal.mkdir("/var/cache/idx");
+
+    // Exercise the last usable byte, including the mount prefix and extension.
+    std::string name;
+    for (int i = 0; i < 71; ++i) name += "书";
+    name += ".txt";
+    const std::string relative = "/小说/" + name;
+    const std::string absolute = "/mnt/mmcblk0p1" + relative;
+    const char* kLongName = name.c_str();
+    const char* kRelPath = relative.c_str();
+    const char* kFullPath = absolute.c_str();
+    TEST_ASSERT_EQUAL_UINT(vfs::MountTable::kMaxPathLen - 1u, absolute.size());
+    TEST_ASSERT_GREATER_THAN_UINT(150u, std::strlen(kLongName));
+    TEST_ASSERT_GREATER_THAN_UINT(180u, std::strlen(kFullPath));
+
+    sdBackend.mkdir("/小说");
+    const char* bookText = "Chapter 1\nLong UTF-8 filename book body on MicroSD.\n";
+    TEST_ASSERT_TRUE(sdBackend.writeAll(
+        kRelPath, reinterpret_cast<const uint8_t*>(bookText), std::strlen(bookText)));
+    sdBackend.readOnly = true;
+
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &internal));
+    TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &sdBackend));
+
+    FakeSdStorage sd;
+    sd.count = 1u;
+    sd.boundBackend = &sdBackend;
+    sd.parts[0] = {};
+    sd.parts[0].number = 1u;
+    sd.parts[0].startLba = 2048u;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    sd.parts[0].totalBytes = 4u * 1024u * 1024u;
+    sd.parts[0].freeBytes = 2u * 1024u * 1024u;
+    sd.parts[0].readOnly = true;
+    std::snprintf(sd.parts[0].path, sizeof(sd.parts[0].path), "/mnt/mmcblk0p1");
+
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapSd);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+
+    static gfx::StaticFramebuffer<296, 128> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t nowMs = 1000u;
+    rt.start(canvas.bounds(), nowMs);
+
+    rt.commands().push(core::Command::pushApp(core::AppId::kFiles));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+
+    auto act = [&](core::Action a) {
+        nowMs += 100u;
+        rt.dispatchEvent(core::Event::makeAction(a, nowMs));
+        rt.render(canvas, font, panel);
+    };
+
+    // Simple root: row 0 = Internal, row 1 = SD Partition 1.
+    act(core::Action::kNext);
+    act(core::Action::kConfirm);  // enter /mnt/mmcblk0p1
+    act(core::Action::kConfirm);  // enter /mnt/mmcblk0p1/小说
+    const auto* fws = rt.arena().files();
+    TEST_ASSERT_NOT_NULL(fws);
+    TEST_ASSERT_EQUAL_UINT(1u, fws->count);
+    TEST_ASSERT_EQUAL_STRING(kLongName, fws->entries.nameAt(0));
+
+    act(core::Action::kConfirm);  // open file ActionSheet
+    act(core::Action::kConfirm);  // choose Open (item 0)
+
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kReader),
+                            static_cast<uint8_t>(rt.topScreen()->appId()));
+    const auto* rws = rt.arena().reader();
+    TEST_ASSERT_NOT_NULL(rws);
+    TEST_ASSERT_TRUE(rws->doc.isOpen());
+    TEST_ASSERT_EQUAL_STRING(kFullPath, rws->doc.vfsPath());
+    TEST_ASSERT_EQUAL_STRING(kFullPath, rt.config().lastBookPath);
+
+    // ConfigStore must round-trip the full path without line overflow.
+    services::Config loaded{};
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+    TEST_ASSERT_EQUAL_STRING(kFullPath, loaded.lastBookPath);
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.state().transferActive);
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+    TEST_ASSERT_NOT_NULL(rt.arena().reader());
+    TEST_ASSERT_EQUAL_STRING(kFullPath, rt.arena().reader()->doc.vfsPath());
+    act(core::Action::kBack);
+    TEST_ASSERT_NOT_NULL(rt.arena().files());
+    TEST_ASSERT_EQUAL_STRING(kLongName, rt.arena().files()->entries.nameAt(0));
+
+    // Exercise the same mutations as the HTTP handlers while Reader is suspended.
+    act(core::Action::kConfirm);
+    act(core::Action::kConfirm);
+    auto* readerWs = rt.arena().reader();
+    TEST_ASSERT_NOT_NULL(readerWs);
+    reader::BookRepository repo(vfs);
+    TEST_ASSERT_TRUE(readerWs->state.toggleBookmark(8u));
+    TEST_ASSERT_TRUE(repo.saveBookState(kFullPath, readerWs->state, readerWs->doc.identity()));
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.state().transferActive);
+    const std::string moved = std::string("/mnt/mmcblk0p1/小说/新") + name.substr(sizeof("书") - 1u);
+    TEST_ASSERT_TRUE(vfs.rename(kFullPath, moved.c_str()));
+    TEST_ASSERT_TRUE(services::updateFileReferences(rt.config(), kFullPath, moved.c_str()));
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kSaveConfig));
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+    TEST_ASSERT_NOT_NULL(rt.arena().reader());
+    TEST_ASSERT_EQUAL_STRING(moved.c_str(), rt.arena().reader()->doc.vfsPath());
+    TEST_ASSERT_TRUE(rt.arena().reader()->state.containsBookmark(8u));
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+    TEST_ASSERT_EQUAL_STRING(moved.c_str(), loaded.lastBookPath);
+
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.state().transferActive);
+    TEST_ASSERT_TRUE(repo.removeFile(moved.c_str()));
+    TEST_ASSERT_TRUE(services::updateFileReferences(rt.config(), moved.c_str(), nullptr));
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kSaveConfig));
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(sdBackend.readOnly);
+    TEST_ASSERT_NOT_NULL(rt.arena().files());
+    TEST_ASSERT_EQUAL_UINT(0u, rt.arena().files()->count);
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+    TEST_ASSERT_EQUAL_STRING("", loaded.lastBookPath);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_toc_fast_paging_and_window_navigation);
@@ -5187,6 +5516,8 @@ int main() {
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
     RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
     RUN_TEST(test_transfer_screen_displays_ap_password_on_dual_viewports);
+    RUN_TEST(test_files_delete_on_readonly_sd_and_active_reading_book);
+    RUN_TEST(test_files_open_long_utf8_book_path_and_config_roundtrip);
     RUN_TEST(test_i18n_ui_switching_and_reader_experience_features);
     RUN_TEST(test_settings_wifi_pages_and_failed_save);
     RUN_TEST(test_settings_screen_exposes_all_configurable_options);

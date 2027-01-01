@@ -120,6 +120,29 @@ public:
         }
         return cnt;
     }
+    size_t listDirStream(const char* dir, core::DirEntryVisitor visitor, void* user,
+                         size_t maxOut) const override {
+        if (!visitor || maxOut == 0u) return 0u;
+        const size_t dl = std::strlen(dir);
+        const bool isRoot = (dl == 1u && dir[0] == '/');
+        size_t cnt = 0;
+        for (size_t i = 0; i < kMaxNodes && cnt < maxOut; ++i) {
+            if (!nodes_[i].used) continue;
+            const char* p = nodes_[i].path;
+            const char* child = nullptr;
+            if (isRoot) {
+                if (p[0] != '/' || p[1] == '\0') continue;
+                child = p + 1;
+            } else {
+                if (std::strncmp(p, dir, dl) != 0 || p[dl] != '/') continue;
+                child = p + dl + 1;
+            }
+            if (std::strchr(child, '/') != nullptr) continue;
+            ++cnt;
+            if (!visitor(user, child, nodes_[i].size, nodes_[i].isDir, false)) break;
+        }
+        return cnt;
+    }
     core::StorageStats storageStats() const override { return {kMaxNodes * kMaxBytes, 0u, true, false}; }
 
 private:
@@ -127,7 +150,7 @@ private:
         bool used = false;
         bool isDir = false;
         uint32_t size = 0;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         uint8_t data[kMaxBytes]{};
     };
     class Writer final : public core::IStreamWriter {
@@ -152,7 +175,7 @@ private:
         void abort() override { active_ = false; }
     private:
         MemBackend* o_ = nullptr;
-        char path_[128]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
         uint8_t buf_[kMaxBytes]{};
         size_t len_ = 0;
         bool active_ = false;
@@ -669,6 +692,48 @@ void test_storage_failure_during_reader_to_transfer_aborts_cleanly_and_allows_re
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kReader),
                             static_cast<uint8_t>(rt.topScreen()->appId()));
     TEST_ASSERT_EQUAL_UINT32(advancedOffset, rdr->currentOffset());
+}
+
+void test_open_book_queue_keeps_long_paths_owned_and_rejects_overflow() {
+    core::CommandQueue<3> queue{};
+    char path[vfs::MountTable::kMaxPathLen + 1];
+    std::memset(path, 'a', sizeof(path));
+    path[0] = '/';
+    path[sizeof(path) - 1] = '\0';
+    TEST_ASSERT_FALSE(queue.pushOpenBook(path));
+    TEST_ASSERT_FALSE(queue.push(core::Command::openBook(path)));
+    path[sizeof(path) - 2] = '\0';
+    TEST_ASSERT_TRUE(queue.pushOpenBook(path));
+    path[1] = 'b';
+    TEST_ASSERT_FALSE(queue.pushOpenBook(path));
+    TEST_ASSERT_TRUE(queue.pushOpenBook("/books/b.txt"));
+    core::Command cmd{};
+    TEST_ASSERT_TRUE(queue.pop(cmd));
+    path[1] = 'a';
+    TEST_ASSERT_EQUAL_STRING(path, queue.bookPath(cmd));
+    TEST_ASSERT_TRUE(queue.pop(cmd));
+    TEST_ASSERT_EQUAL_STRING("/books/b.txt", queue.bookPath(cmd));
+    TEST_ASSERT_TRUE(queue.pushOpenBook(path));
+    queue.clear();
+    TEST_ASSERT_TRUE(queue.pushOpenBook(path));
+}
+
+void test_file_mutations_update_only_matching_config_paths() {
+    services::Config cfg{};
+    std::strcpy(cfg.lastBookPath, "/mnt/mmcblk0p1/books/长书.txt");
+    cfg.lastBookOffset = 42u;
+    std::strcpy(cfg.uiFontPath, "/mnt/mmcblk0p1/books2/a.rfnt");
+    std::strcpy(cfg.readingFontPath, "/mnt/mmcblk0p1/books/a.rfnt");
+    TEST_ASSERT_TRUE(services::updateFileReferences(cfg, "/mnt/mmcblk0p1/books", "/mnt/mmcblk0p1/novels"));
+    TEST_ASSERT_EQUAL_STRING("/mnt/mmcblk0p1/novels/长书.txt", cfg.lastBookPath);
+    TEST_ASSERT_EQUAL_UINT32(42u, cfg.lastBookOffset);
+    TEST_ASSERT_EQUAL_STRING("/mnt/mmcblk0p1/novels/a.rfnt", cfg.readingFontPath);
+    TEST_ASSERT_FALSE(services::updateFileReferences(cfg, "/mnt/mmcblk0p1/books", nullptr));
+    TEST_ASSERT_TRUE(services::updateFileReferences(cfg, "/mnt/mmcblk0p1/novels", nullptr));
+    TEST_ASSERT_EQUAL_STRING("", cfg.readingFontPath);
+    TEST_ASSERT_EQUAL_STRING("", cfg.lastBookPath);
+    TEST_ASSERT_EQUAL_UINT32(0u, cfg.lastBookOffset);
+    TEST_ASSERT_EQUAL_STRING("/mnt/mmcblk0p1/books2/a.rfnt", cfg.uiFontPath);
 }
 
 void test_reader_queue_helpers_copy_text_and_preserve_critical_commands() {
@@ -1327,6 +1392,8 @@ int main() {
     RUN_TEST(test_lifecycle_roundtrips_overlay_preservation_and_module_hooks);
     RUN_TEST(test_work_arena_generation_handles_stale_events_and_stack_limits);
     RUN_TEST(test_storage_failure_during_reader_to_transfer_aborts_cleanly_and_allows_retry);
+    RUN_TEST(test_open_book_queue_keeps_long_paths_owned_and_rejects_overflow);
+    RUN_TEST(test_file_mutations_update_only_matching_config_paths);
     RUN_TEST(test_reader_queue_helpers_copy_text_and_preserve_critical_commands);
     RUN_TEST(test_cooperative_tasks_budget_cancel_error_and_panel_busy_deferral);
     RUN_TEST(test_failed_standby_restores_reader_and_allows_retry);

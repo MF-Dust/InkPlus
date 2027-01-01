@@ -6,27 +6,20 @@
 
 namespace net {
 
-bool TransferServer::appendFonts(const char* dir, runtime::TransferWorkspace& ws, size_t& count) {
-    if (!rt_.vfs() || count >= runtime::TransferWorkspace::kMaxFileEntries) return true;
-    static_assert(sizeof(ws.ioBuf) >=
-                  sizeof(core::VfsDirEntry) * runtime::TransferWorkspace::kMaxFileEntries +
-                      vfs::MountTable::kMaxPathLen);
-    auto* entries = reinterpret_cast<core::VfsDirEntry*>(ws.ioBuf);
-    char* path = reinterpret_cast<char*>(ws.ioBuf + sizeof(core::VfsDirEntry) *
-                                                        runtime::TransferWorkspace::kMaxFileEntries);
-    const size_t n = rt_.vfs()->listDir(dir, entries,
-                                         runtime::TransferWorkspace::kMaxFileEntries);
-    for (size_t i = 0; i < n && count < runtime::TransferWorkspace::kMaxFileEntries; ++i) {
-        if (entries[i].isDir || !vfs::hasExtensionIgnoreCase(entries[i].name, ".rfnt")) continue;
-        if (!vfs::joinPath(dir, entries[i].name, path, vfs::MountTable::kMaxPathLen)) continue;
-        const size_t pathLen = std::strlen(path);
-        if (pathLen >= sizeof(ws.fileEntries[count].name)) continue;
-        std::memcpy(ws.fileEntries[count].name, path, pathLen + 1u);
-        ws.fileEntries[count].size = entries[i].size;
-        ws.fileEntries[count].isDir = false;
-        ++count;
-    }
-    return true;
+void TransferServer::appendFonts(const char* dir, runtime::TransferWorkspace::Directory& entries) {
+    if (entries.count >= entries.kMaxItems) return;
+    struct Collector {
+        const char* dir;
+        runtime::TransferWorkspace::Directory& entries;
+    } collector{dir, entries};
+    auto collect = [](void* user, const char* name, uint32_t size, bool isDir, bool) {
+        if (isDir || !vfs::hasExtensionIgnoreCase(name, ".rfnt")) return true;
+        auto& c = *static_cast<Collector*>(user);
+        char path[vfs::MountTable::kMaxPathLen];
+        if (!vfs::joinPath(c.dir, name, path, sizeof(path))) return true;
+        return c.entries.append(path, size, false, false) && c.entries.count < c.entries.kMaxItems;
+    };
+    rt_.vfs()->listDirStream(dir, collect, &collector, entries.kMaxItems * 4u);
 }
 
 void TransferServer::handleFontsList() {
@@ -36,9 +29,10 @@ void TransferServer::handleFontsList() {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
-    size_t count = 0u;
-    appendFonts(vfs::kSystemFontsDir, *ws, count);
-    appendFonts(vfs::kFontsDir, *ws, count);
+    auto& entries = ws->beginRequest<runtime::TransferWorkspace::Directory>();
+    const auto& count = entries.count;
+    appendFonts(vfs::kSystemFontsDir, entries);
+    appendFonts(vfs::kFontsDir, entries);
     if (auto* sd = rt_.sdStorage(); sd && count < runtime::TransferWorkspace::kMaxFileEntries &&
                                      sd->ensureLoaded()) {
         const uint8_t total = sd->partitionCount();
@@ -47,7 +41,7 @@ void TransferServer::handleFontsList() {
             if (!sd->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
             char dir[48]{};
             if (std::snprintf(dir, sizeof(dir), "%s/fonts", info.path) > 0) {
-                appendFonts(dir, *ws, count);
+                appendFonts(dir, entries);
             }
         }
     }
@@ -61,17 +55,18 @@ void TransferServer::handleFontsList() {
     w.key(PGM_C(api::kModelFontsListResponseEntries));
     w.arrayStart();
     for (size_t i = 0; i < count; ++i) {
-        const auto& entry = ws->fileEntries[i];
+        const auto& entry = entries.items[i];
+        const char* entryPath = entries.nameAt(i);
         w.objectStart();
         w.key(PGM_C(api::kModelFontEntryPath));
-        w.str(entry.name);
+        w.str(entryPath);
         w.key(PGM_C(api::kModelFontEntrySize));
         w.u32(entry.size);
-        const bool system = vfs::pathHasPrefix(entry.name, vfs::kSystemFontsDir);
+        const bool system = vfs::pathHasPrefix(entryPath, vfs::kSystemFontsDir);
         w.key(PGM_C(api::kModelFontEntrySystem));
         w.boolean(system);
         w.key(PGM_C(api::kModelFontEntryValid));
-        w.boolean(services::ResourcePackageValidator::validateRfntFile(*rt_.vfs(), entry.name).ok());
+        w.boolean(services::ResourcePackageValidator::validateRfntFile(*rt_.vfs(), entryPath).ok());
         w.objectEnd();
     }
     w.arrayEnd();
@@ -271,7 +266,7 @@ void TransferServer::handleWeatherPut() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    auto& snap = ws->stagedWeather;
+    auto& snap = ws->beginRequest<services::WeatherSnapshot>();
     if (!services::parseWeatherJson(body.c_str(), rt_.state().utcSeconds, snap)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
@@ -415,7 +410,7 @@ void TransferServer::handleRss(bool write) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
-    auto& cfg = ws->rss;
+    auto& cfg = ws->beginRequest<services::RssConfig>();
     const bool loaded = cfg.load(*rt_.vfs());
     if (!write) {
         JsonWriter w;
@@ -447,13 +442,14 @@ void TransferServer::handleMemoGet() {
         return;
     }
     vfs::VfsRecordStore store(*rt_.vfs(), vfs::kMemoSlipStatePath);
-    if (!services::MemoSlipStore::loadRecord(store, ws->memoRecord)) {
+    auto& memo = ws->beginRequest<services::MemoSlipStore::Record>();
+    if (!services::MemoSlipStore::loadRecord(store, memo)) {
         sendError(api::kErrNotFound, api::kErrNotFoundStatus);
         return;
     }
     JsonWriter w;
     beginJson(200, w);
-    (void)services::writeMemoSlipJson(ws->memoRecord.slip, w);
+    (void)services::writeMemoSlipJson(memo.slip, w);
     endJson(w);
 }
 
@@ -469,12 +465,13 @@ void TransferServer::handleMemoPut() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    if (!services::parseMemoSlipJson(body.c_str(), ws->memoRecord.slip)) {
+    auto& memo = ws->beginRequest<services::MemoSlipStore::Record>();
+    if (!services::parseMemoSlipJson(body.c_str(), memo.slip)) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
     vfs::VfsRecordStore store(*rt_.vfs(), vfs::kMemoSlipStatePath);
-    if (!services::MemoSlipStore::saveRecord(store, ws->memoRecord)) {
+    if (!services::MemoSlipStore::saveRecord(store, memo)) {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }

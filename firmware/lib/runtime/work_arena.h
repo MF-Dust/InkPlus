@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <type_traits>
 #include "image_preview.h"
 #include "rss_workspace.h"
 #include "book_state.h"
@@ -48,6 +49,9 @@ struct ReaderHistory {
     }
 };
 
+static_assert(sizeof(services::Config::readingFontPath) <= vfs::FontReadStream::kPathBytes);
+static_assert(sizeof(services::Config::uiFontPath) <= vfs::FontReadStream::kPathBytes);
+
 struct ReaderWorkspace {
     ReaderHistory history;
     reader::TxtDocument doc;
@@ -55,19 +59,22 @@ struct ReaderWorkspace {
     reader::PageIndex pageIndex;
     reader::ChapterScanner chapters;
     gfx::StreamRfntFont externalFont;
-    vfs::VfsReadStream fontStream;
+    vfs::FontReadStream fontStream;
     uint32_t fontId = 0;
     char lineUtf8[reader::TextPaginator::kMaxLineBytes + 1]{};
 };
 
 struct FilesWorkspace {
     static constexpr size_t kMaxEntries = 48;
-    core::VfsDirEntry entries[kMaxEntries]{};
+    // 48 full legacy names plus 256 bytes for longer names. The preview
+    // decoder must stay alive alongside the entire browsable directory.
+    static constexpr size_t kNamePoolBytes = 3328;
+    core::DirEntryList<kMaxEntries, kNamePoolBytes> entries{};
     size_t count = 0;
     uint32_t imageCompletedMs = 0u;
     uint8_t pendingImage = 0u;  // Directory index + 1, or zero when saved.
     bool saveImageWhenIdle = false;
-    char currentDir[160]{};
+    char currentDir[vfs::MountTable::kMaxPathLen]{};
     char storageText[36]{};  // Internal capacity at the simple root, partition title inside an SD root.
     vfs::VfsReadStream previewStream;
     gfx::ImagePreview preview;
@@ -77,14 +84,24 @@ struct FilesWorkspace {
 
 struct TransferWorkspace {
     static constexpr size_t kIoBufBytes = 2048;
-    static constexpr size_t kMaxFileEntries = 16;
+    static constexpr size_t kMaxFileEntries = FilesWorkspace::kMaxEntries;
+    using Directory = core::DirEntryList<kMaxFileEntries, 3840>;
+    struct ConfigEdit {
+        services::Config stagedConfig;
+        services::WifiPage originalWifiPage;
+    };
+
+    // One synchronous HTTP handler at a time. A new request ends the previous
+    // scratch object's lifetime. Never retain a reference across callbacks.
+    template <typename T>
+    T& beginRequest() {
+        static_assert(std::is_trivially_destructible_v<T>);
+        static_assert(sizeof(T) <= sizeof(request_) && alignof(T) <= alignof(std::max_align_t));
+        return *new (request_) T{};
+    }
+
+    alignas(std::max_align_t) uint8_t request_[sizeof(Directory)]{};
     alignas(uint32_t) uint8_t ioBuf[kIoBufBytes]{};
-    services::RssConfig rss{};
-    services::Config stagedConfig{};
-    services::MemoSlipStore::Record memoRecord{};
-    services::WeatherSnapshot stagedWeather{};
-    services::WifiPage originalWifiPage{};
-    core::VfsDirEntry fileEntries[kMaxFileEntries]{};
     reader::BookState bookState{};
     reader::BookIdentity bookIdentity{};
     vfs::VfsReadStream bookStream{};

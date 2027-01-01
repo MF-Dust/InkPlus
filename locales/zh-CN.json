@@ -120,7 +120,7 @@
         "useFont": "设为阅读字库",
         "useUiFont": "设为界面字库",
         "deleteTitle": "删除文件",
-        "deleteMsg": "确认删除该文件？此操作不可撤销。",
+        "deleteMsg": "删除文件及相关进度和书签？",
         "deleted": "文件已删除",
         "fontActivated": "阅读字库已启用",
         "uiFontActivated": "界面字库已启用",
@@ -179,7 +179,7 @@
       },
       "transfer": {
         "title": "传书模式",
-        "lanLabel": "局域网",
+        "lanLabel": "网络",
         "apLabel": "热点",
         "passLabel": "密码",
         "pinLabel": "配对码",
@@ -384,7 +384,7 @@
       },
       "error": {
         "saveFailed": "保存失败：写入存储异常",
-        "deleteFailed": "删除失败：书籍正在阅读",
+        "deleteFailed": "删除失败，请检查存储",
         "readError": "读取失败：存储不可用",
         "readErrorHint": "按返回键或主页键恢复",
         "stackFull": "界面层级已满，请先返回",
@@ -726,7 +726,7 @@
           "ok:number",
           "total:number"
         ],
-        "template": "部分上传成功（{ok}/{total}），已中止后续上传"
+        "template": "已上传 {ok}/{total} 个文件"
       },
       "uploadingProgress": {
         "params": [
@@ -784,7 +784,7 @@
       "downloadFail": "下载失败，请重试",
       "cfmPurgeTitle": "彻底删除",
       "cfmRmdirTitle": "删除空目录",
-      "delFail": "删除失败：文件正被阅读器使用或目录非空",
+      "delFail": "删除失败，请检查存储是否可写，目录是否为空",
       "purged": "已删除",
       "dropOverlay": "松开鼠标以上传到当前目录",
       "itemCount": {
@@ -798,7 +798,7 @@
         "params": [
           "name:string"
         ],
-        "template": "彻底删除「{name}」？此操作不可撤销。"
+        "template": "彻底删除「{name}」？相关阅读进度和书签也会删除，此操作不可撤销。"
       },
       "cfmRmdir": {
         "params": [
@@ -807,6 +807,7 @@
         "template": "确认删除空目录「{name}」？"
       },
       "loadFail": "读取目录失败：路径不可访问或存储卡已移除",
+      "pathTooLong": "文件名或路径过长",
       "invalidPath": "目标路径不在允许的书库、字库或已挂载 SD 分区范围内",
       "downloading": {
         "params": [

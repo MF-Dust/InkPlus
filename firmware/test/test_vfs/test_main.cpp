@@ -122,6 +122,30 @@ public:
         return count;
     }
 
+    size_t listDirStream(const char* relPath, core::DirEntryVisitor visitor, void* user,
+                         size_t maxEntries) const override {
+        if (!mounted || !visitor || maxEntries == 0u) return 0u;
+        const size_t dirLen = std::strlen(relPath);
+        const bool isRoot = (dirLen == 1u && relPath[0] == '/');
+        size_t count = 0;
+        for (size_t i = 0; i < kMaxNodes && count < maxEntries; ++i) {
+            if (!nodes_[i].used) continue;
+            const char* p = nodes_[i].path;
+            const char* child = nullptr;
+            if (isRoot) {
+                if (p[0] != '/' || p[1] == '\0') continue;
+                child = p + 1;
+            } else {
+                if (std::strncmp(p, relPath, dirLen) != 0 || p[dirLen] != '/') continue;
+                child = p + dirLen + 1;
+            }
+            if (std::strchr(child, '/') != nullptr) continue;
+            ++count;
+            if (!visitor(user, child, nodes_[i].size, nodes_[i].isDir, false)) break;
+        }
+        return count;
+    }
+
     core::StorageStats storageStats() const override {
         uint64_t used = 0;
         for (size_t i = 0; i < kMaxNodes; ++i) {
@@ -135,7 +159,7 @@ private:
         bool used = false;
         bool isDir = false;
         uint32_t size = 0;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         uint8_t data[kMaxFileBytes]{};
     };
 
@@ -164,7 +188,7 @@ private:
         }
     private:
         MemoryVfsBackend* owner_ = nullptr;
-        char path_[128]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
         uint8_t buf_[kMaxFileBytes]{};
         size_t len_ = 0;
         bool active_ = false;
@@ -678,6 +702,9 @@ void test_file_browser_lists_mounted_partitions_in_lba_order() {
     vfs::FileBrowser browser(vfs);
     core::VfsDirEntry entries[8]{};
     TEST_ASSERT_EQUAL_UINT(2u, browser.list("/", entries, 2));
+    core::DirEntryList<2, 32> roots;
+    auto two = roots.view();
+    TEST_ASSERT_EQUAL_UINT(2u, browser.list("/", two));
     TEST_ASSERT_EQUAL_UINT(0u, browser.list("/books", entries, 8));
     TEST_ASSERT_EQUAL_UINT(0u, sd.refreshCalls);
     const size_t n = browser.list("/", entries, 8);
@@ -806,6 +833,37 @@ void test_record_store_suffixes_fit_maximum_path_and_failed_rebind_clears_path()
     TEST_ASSERT_EQUAL_UINT8(8, value);
     TEST_ASSERT_TRUE(store.remove());
     TEST_ASSERT_FALSE(store.readBackup(&value, 1, got));
+}
+
+void test_streamed_directory_keeps_complete_names_beyond_sixteen_entries() {
+    MemoryVfsBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    TEST_ASSERT_TRUE(fs.mkdir("/books"));
+    const uint8_t data[1] = {42};
+    for (int i = 19; i >= 0; --i) {
+        char path[32];
+        std::snprintf(path, sizeof(path), "/books/book%02d.txt", i);
+        TEST_ASSERT_TRUE(fs.writeAll(path, data, sizeof(data)));
+    }
+    vfs::FileBrowser browser(fs);
+    core::DirEntryList<48, 3840> entries;
+    auto view = entries.view();
+    TEST_ASSERT_EQUAL_UINT(20u, browser.list("/books", view));
+    entries.syncFrom(view);
+    TEST_ASSERT_EQUAL_STRING("book00.txt", entries.nameAt(0));
+    TEST_ASSERT_EQUAL_STRING("book19.txt", entries.nameAt(19));
+    TEST_ASSERT_EQUAL_UINT(0u, browser.list("/etc", view));
+    TEST_ASSERT_EQUAL_UINT(0u, view.count);
+
+    core::DirEntryList<3, 15> tiny;
+    auto small = tiny.view();
+    TEST_ASSERT_EQUAL_UINT(1u, browser.list("/books", small));
+    TEST_ASSERT_EQUAL_STRING("book19.txt", small.nameAt(0));
+    TEST_ASSERT_EQUAL_UINT(11u, small.poolUsed);
+    TEST_ASSERT_FALSE(small.append("中文", 0u, false, false));
+    TEST_ASSERT_EQUAL_UINT(11u, small.poolUsed);
+    TEST_ASSERT_EQUAL_UINT(1u, small.count);
 }
 
 void test_file_browser_hides_system_dirs_and_sorts() {
@@ -976,6 +1034,7 @@ int main() {
     RUN_TEST(test_record_store_atomic_replace_and_backup_recovery);
     RUN_TEST(test_record_store_routes_normalized_names_again_after_mount_changes);
     RUN_TEST(test_record_store_suffixes_fit_maximum_path_and_failed_rebind_clears_path);
+    RUN_TEST(test_streamed_directory_keeps_complete_names_beyond_sixteen_entries);
     RUN_TEST(test_file_browser_hides_system_dirs_and_sorts);
     RUN_TEST(test_fat32_fsinfo_parsing_and_scan_metadata);
     RUN_TEST(test_decode_gb2312_sfn_to_utf8);

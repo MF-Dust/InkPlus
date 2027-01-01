@@ -1,5 +1,6 @@
 #include "book_repository.h"
 #include "fhs_paths.h"
+#include "file_browser.h"
 #include "record_store.h"
 
 namespace reader {
@@ -71,15 +72,30 @@ bool BookRepository::saveBookState(const char* vfsPath, BookState& state,
     return bindBookStateStore(store, vfs_, identity) && state.save(store, identity);
 }
 
+bool BookRepository::removeFile(const char* vfsPath) {
+    char norm[vfs::MountTable::kMaxPathLen];
+    if (!vfs::normalizePath(vfsPath, norm, sizeof(norm)) || !vfs::isUserVisiblePath(norm)) return false;
+    // The content key is only available before unlink. Never drop records if
+    // the card disappears or the backend refuses to remove the file.
+    BookIdentity id{};
+    const bool identified = computeIdentityForPath(vfs_, norm, id);
+    if (!vfs::FileBrowser(vfs_).remove(norm)) return false;
+    (void)removeRecords(norm, identified ? &id : nullptr);
+    return true;
+}
+
 bool BookRepository::deleteBookState(const char* vfsPath) {
     char norm[vfs::MountTable::kMaxPathLen];
-    char statePath[64];
     if (!vfs::normalizePath(vfsPath, norm, sizeof(norm))) return false;
-    bool removed = false;
-
-    // If book file still exists, remove its identity-keyed state and PageIndex.
     BookIdentity id{};
-    if (computeIdentityForPath(vfs_, norm, id)) {
+    return removeRecords(norm, computeIdentityForPath(vfs_, norm, id) ? &id : nullptr);
+}
+
+bool BookRepository::removeRecords(const char* norm, const BookIdentity* identity) {
+    char statePath[64];
+    bool removed = false;
+    if (identity) {
+        const BookIdentity& id = *identity;
         vfs::VfsRecordStore store;
         if (bindBookStateStore(store, vfs_, id)) removed = store.remove() || removed;
         if (vfs::pageIndexPathByIdentity(id.contentKey(), id.fileSize, statePath, sizeof(statePath))) {

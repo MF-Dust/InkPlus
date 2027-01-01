@@ -1,9 +1,12 @@
 #pragma once
 #include "FS.h"
 #include "SDFS.h"
+#include "utf8.h"
+#include <set>
 #include <cstdint>
 #include <cstring>
 
+using oflag_t = int;
 enum {
     O_RDONLY = 0,
     O_WRONLY = 1,
@@ -115,17 +118,45 @@ struct FatVolume;
 struct FatFile {
     static inline bool full = false, failSync = false, failClose = false;
     static inline int handles = 0;
+    static inline std::set<String> directories{"/"};
     String name;
     uint32_t pos = 0u;
+    uint16_t index = 0u;
+    bool writable = false;
     explicit operator bool() const { return !name.empty(); }
+    String child(const char* leaf) const { return (name == "/" ? name : name + "/") + leaf; }
     bool open(FatVolume* vol, const char* path, int flags);
-    bool open(FatFile*, const char*, int) { return false; }
-    bool open(FatFile*, uint16_t, int) { return false; }
-    bool openRoot(FatVolume*) { return false; }
-    bool openNext(FatFile*, int) { return false; }
+    bool open(FatFile* parent, const char* leaf, int flags) {
+        return parent->isDir() && open(static_cast<FatVolume*>(nullptr), parent->child(leaf).c_str(), flags);
+    }
+    bool openRoot(FatVolume* vol) { return open(vol, "/", O_RDONLY); }
+    bool openNext(FatFile* parent, int flags) {
+        if (!SPI.present || !parent->isDir()) return false;
+        uint16_t i = 0u;
+        for (const auto& item : files) {
+            const String& path = item.first;
+            if (path.substr(0, path.rfind('/') + 1) != parent->child("")) continue;
+            if (i++ < parent->pos) continue;
+            index = i - 1;
+            parent->pos = i;
+            name = path;
+            pos = 0u;
+            writable = flags & O_WRONLY;
+            ++handles;
+            return true;
+        }
+        return false;
+    }
+    uint16_t dirIndex() const { return index; }
     void rewind() { pos = 0u; }
-    bool isLFN() const { return true; }
-    bool isDir() const { return false; }
+    bool isLFN() const { return gfx::isValidUtf8(name.data(), name.size()); }
+    bool isDir() const { return directories.count(name) != 0; }
+    bool mkdir(FatFile* parent, const char* leaf, bool) {
+        return parent->isDir() && directories.insert(parent->child(leaf)).second;
+    }
+    bool rmdir() { return isDir() && name != "/" && directories.erase(name); }
+    bool remove() { return writable && SDFS.remove(name.c_str()); }
+    bool rename(FatFile* parent, const char* leaf);
     bool isSystem() const { return false; }
     bool isHidden() const { return false; }
     bool contiguousRange(uint32_t*, uint32_t*) { return false; }
@@ -155,10 +186,11 @@ struct FatFile {
         return !failClose;
     }
     size_t getName(char* out, size_t cap) const {
-        const size_t len = name.size();
+        const String leaf = name.substr(name.rfind('/') + 1);
+        const size_t len = leaf.size();
         if (out && cap > 0) {
             const size_t copy = len < cap - 1 ? len : cap - 1;
-            std::memcpy(out, name.data(), copy);
+            std::memcpy(out, leaf.data(), copy);
             out[copy] = '\0';
         }
         return len;
@@ -199,16 +231,19 @@ struct FatVolume {
 };
 
 inline bool FatFile::open(FatVolume*, const char* path, int flags) {
-    if (!SPI.present || !path) return false;
+    if (!SPI.present || !path || !gfx::isValidUtf8(path, std::strlen(path))) return false;
     if (flags & O_CREAT) {
-        if (!(flags & O_EXCL)) return false;
-        if (!files.emplace(path, "").second) return false;
-        name = path;
-        ++handles;
-        return true;
+        if (!(flags & O_EXCL) || directories.count(path) || !files.emplace(path, "").second) return false;
+    } else if (!files.count(path) && !directories.count(path)) {
+        return false;
     }
-    if (!files.count(path)) return false;
     name = path;
+    pos = 0u;
+    writable = flags & O_WRONLY;
     ++handles;
     return true;
+}
+
+inline bool FatFile::rename(FatFile* parent, const char* leaf) {
+    return parent->isDir() && FatVolume{}.rename(name.c_str(), parent->child(leaf).c_str());
 }

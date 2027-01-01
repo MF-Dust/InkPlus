@@ -37,7 +37,7 @@ enum class CommandType : uint8_t {
 };
 
 struct Command {
-    static constexpr size_t kTextCap = 128;
+    static constexpr size_t kTextCap = 96;
 
     CommandType type;
     AppId appId;
@@ -71,7 +71,8 @@ struct Command {
     static Command openBook(const char* vfsPath) {
         Command cmd{};
         cmd.type = CommandType::kOpenBook;
-        if (vfsPath) std::snprintf(cmd.text, sizeof(cmd.text), "%.127s", vfsPath);
+        // Inline paths only. Use pushOpenBook() for paths of arbitrary supported length.
+        if (vfsPath && std::strlen(vfsPath) < sizeof(cmd.text)) std::strcpy(cmd.text, vfsPath);
         return cmd;
     }
 
@@ -131,6 +132,12 @@ public:
     static_assert(Capacity >= 2, "CommandQueue requires Capacity >= 2");
 
     bool push(const Command& cmd) {
+        if (cmd.type == CommandType::kOpenBook && (!cmd.text[0] || cmd.arg16)) return false;
+        return enqueue(cmd);
+    }
+
+private:
+    bool enqueue(const Command& cmd) {
         if (count_ >= Capacity) {
             ++overflowCount_;
             lastOverflowType_ = cmd.type;
@@ -147,21 +154,42 @@ public:
         return true;
     }
 
+public:
     // Share construction so event handlers do not hold a full Command across I/O.
     bool pushToast(const char* message) { return push(Command::toast(message)); }
     bool pushSimple(CommandType type) { return push(Command::simple(type)); }
     bool pushApp(AppId id) { return push(Command::pushApp(id)); }
     bool pushSleep(SleepReason reason) { return push(Command::sleep(reason)); }
+    static constexpr size_t kOpenBookPathCap = 240;
+
+    bool pushOpenBook(const char* vfsPath) {
+        if (!vfsPath || !vfsPath[0]) return false;
+        const size_t len = std::strlen(vfsPath);
+        if (len < Command::kTextCap) return push(Command::openBook(vfsPath));
+        if (len >= kOpenBookPathCap || pathPending_) return false;
+        Command cmd{};
+        cmd.type = CommandType::kOpenBook;
+        cmd.arg16 = 1u;
+        if (!enqueue(cmd)) return false;
+        pathPending_ = true;
+        std::memcpy(openBookPath_, vfsPath, len + 1u);
+        return true;
+    }
+
+    // Borrowed by AppRuntime for this synchronous dispatch, until the next long open.
+    const char* bookPath(const Command& cmd) const { return cmd.arg16 ? openBookPath_ : cmd.text; }
 
     bool pop(Command& out) {
         if (count_ == 0u) return false;
         out = items_[head_];
+        if (out.type == CommandType::kOpenBook && out.arg16) pathPending_ = false;
         head_ = (head_ + 1u) % Capacity;
         --count_;
         return true;
     }
 
     void clear() {
+        pathPending_ = false;
         head_ = 0u;
         tail_ = 0u;
         count_ = 0u;
@@ -197,12 +225,14 @@ private:
     }
 
     Command items_[Capacity];
+    char openBookPath_[kOpenBookPathCap];
     size_t head_;
     size_t tail_;
     size_t count_;
     size_t peak_ = 0;
     uint32_t overflowCount_;
     CommandType lastOverflowType_;
+    bool pathPending_ = false;
 };
 
 }  // namespace core

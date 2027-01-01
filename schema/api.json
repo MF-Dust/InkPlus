@@ -7,6 +7,9 @@
     "cacheControl": "no-store"
   },
   "vfsPolicy": {
+    "pathCapacity": 240,
+    "internalUploadNameBytes": 63,
+    "esp8266UploadNameBytes": 31,
     "userRoots": ["/books", "/fonts"],
     "sdPartitionPrefix": "/mnt/mmcblk0p",
     "protectedRoots": ["/etc", "/usr", "/var"],

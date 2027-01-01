@@ -137,6 +137,29 @@ public:
         }
         return cnt;
     }
+    size_t listDirStream(const char* dir, core::DirEntryVisitor visitor, void* user,
+                         size_t maxOut) const override {
+        if (!visitor || maxOut == 0u) return 0u;
+        const size_t dl = std::strlen(dir);
+        const bool isRoot = (dl == 1u && dir[0] == '/');
+        size_t cnt = 0;
+        for (size_t i = 0; i < kMaxNodes && cnt < maxOut; ++i) {
+            if (!nodes_[i].used) continue;
+            const char* p = nodes_[i].path;
+            const char* child = nullptr;
+            if (isRoot) {
+                if (p[0] != '/' || p[1] == '\0') continue;
+                child = p + 1;
+            } else {
+                if (std::strncmp(p, dir, dl) != 0 || p[dl] != '/') continue;
+                child = p + dl + 1;
+            }
+            if (std::strchr(child, '/') != nullptr) continue;
+            ++cnt;
+            if (!visitor(user, child, nodes_[i].size, nodes_[i].isDir, false)) break;
+        }
+        return cnt;
+    }
     core::StorageStats storageStats() const override { return {kMaxNodes * kMaxBytes, 0u, true, false}; }
 
 private:
@@ -145,7 +168,7 @@ private:
         bool used = false;
         bool isDir = false;
         uint32_t size = 0;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         uint8_t data[kMaxBytes]{};
     };
     class Writer final : public core::IStreamWriter {
@@ -170,7 +193,7 @@ private:
         void abort() override { active_ = false; }
     private:
         SimMemBackend* o_ = nullptr;
-        char path_[128]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
         uint8_t buf_[kMaxBytes]{};
         size_t len_ = 0;
         bool active_ = false;

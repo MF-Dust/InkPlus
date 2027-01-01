@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   displayResolution,
+  fitsUploadPath,
   formatBytes,
   formatUptime,
   formatUtcDateTime,
@@ -61,4 +62,15 @@ test('ditherTo1Bit produces exact framebuffer sizes for 296x128 and 400x300', ()
   assert.equal(small.byteLength, 4736);
   const large = ditherTo1Bit(new Uint8ClampedArray(400 * 300 * 4), 400, 300, 'bayer', 128, false);
   assert.equal(large.byteLength, 15000);
+});
+
+test('upload checks UTF-8 byte lengths for the target volume and entire path', () => {
+  const path = '/mnt/mmcblk0p1/' + '书'.repeat(73) + 'A.txt';
+  assert.equal(new TextEncoder().encode(path).length, 239);
+  assert.equal(fitsUploadPath(path, 'esp8266'), true);
+  assert.equal(fitsUploadPath('/books/' + '书'.repeat(10) + 'a', 'esp8266'), true);
+  assert.equal(fitsUploadPath('/books/' + '书'.repeat(10) + 'ab', 'esp8266'), false);
+  assert.equal(fitsUploadPath(path + 'a'), false);
+  assert.equal(fitsUploadPath('/books/' + '书'.repeat(21)), true);
+  assert.equal(fitsUploadPath('/books/' + '书'.repeat(21) + 'a'), false);
 });

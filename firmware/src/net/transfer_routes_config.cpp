@@ -196,7 +196,7 @@ void TransferServer::handleConfigPatch() {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    auto& ws = *rt_.arena().transfer();
+    auto& ws = rt_.arena().transfer()->beginRequest<runtime::TransferWorkspace::ConfigEdit>();
     auto& scratch = ws.stagedConfig;
     scratch = rt_.config();
     bool suppliedPassword = false;
@@ -220,7 +220,7 @@ void TransferServer::handleConfigPatch() {
         }
         if (!scratch.wifiSsid[0]) scratch.wifiPassword[0] = 0;
         else if (!pass) history_.page.entries[history_.page.find(scratch.wifiSsid)].apply(scratch);
-        commitWifiConfig();
+        commitWifiConfig(ws);
         return;
     }
     if (!rt_.commands().push(core::Command::simple(core::CommandType::kSaveConfig))) {
@@ -241,8 +241,7 @@ void TransferServer::handleConfigReset() {
     sendOk();
 }
 
-void TransferServer::commitWifiConfig() {
-    auto& ws = *rt_.arena().transfer();
+void TransferServer::commitWifiConfig(runtime::TransferWorkspace::ConfigEdit& ws) {
     auto& fs = *rt_.vfs();
     // Signal success only after publication. kApplyConfig only reapplies runtime settings.
     if (!rt_.commands().push(core::Command::simple(core::CommandType::kApplyConfig)) ||
@@ -372,7 +371,7 @@ void TransferServer::changeSavedWifi(const char* ssid, bool forget) {
         sendError(api::kErrNotFound, api::kErrNotFoundStatus);
         return;
     }
-    auto& ws = *rt_.arena().transfer();
+    auto& ws = rt_.arena().transfer()->beginRequest<runtime::TransferWorkspace::ConfigEdit>();
     ws.stagedConfig = rt_.config();
     const bool active = std::strcmp(ws.stagedConfig.wifiSsid, ssid) == 0;
     if (forget) {
@@ -389,7 +388,7 @@ void TransferServer::changeSavedWifi(const char* ssid, bool forget) {
         ws.originalWifiPage = {};
         history_.page.entries[slot].apply(ws.stagedConfig);
     }
-    commitWifiConfig();
+    commitWifiConfig(ws);
 }
 
 }  // namespace net

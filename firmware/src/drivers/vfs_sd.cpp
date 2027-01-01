@@ -154,6 +154,8 @@ struct VfsSd::Impl {
         bool remove(const char* relPath) override;
         bool rename(const char* oldRelPath, const char* newRelPath) override;
         size_t listDir(const char* relPath, core::VfsDirEntry* out, size_t maxEntries) const override;
+        size_t listDirStream(const char* relPath, core::DirEntryVisitor visitor, void* user,
+                             size_t maxEntries) const override;
         core::StorageStats storageStats() const override;
     };
 
@@ -171,7 +173,7 @@ struct VfsSd::Impl {
         uint32_t bgnLba = 0u;
         uint32_t endLba = 0u;
         uint32_t lastUse = 0u;
-        char path[128]{};
+        char path[vfs::MountTable::kMaxPathLen]{};
         bool open = false;
         bool contiguous = false;
         bool valid = false;
@@ -180,7 +182,7 @@ struct VfsSd::Impl {
 
     class StreamWriter final : public core::IStreamWriter {
     public:
-        bool open(Impl* owner, uint8_t partNumber, const char* relPath);
+        bool open(Impl* owner, uint8_t partNumber, const char* relPath, bool upload);
         bool write(const uint8_t* data, size_t len) override;
         bool commit() override;
         void abort() override;
@@ -197,8 +199,8 @@ struct VfsSd::Impl {
         int8_t slot_ = -1;
         uint8_t number_ = 0u;
         FatFile file_{};
-        char path_[160]{};
-        char part_[168]{};
+        char path_[vfs::MountTable::kMaxPathLen]{};
+        char part_[vfs::MountTable::kMaxPathLen + 8u]{};
         uint32_t bytes_ = 0u;
         State state_ = State::kIdle;
         uint8_t removeRetries_ = 0u;
@@ -648,12 +650,47 @@ struct VfsSd::Impl {
         return idx >= 0 && info[idx].state == core::PartitionState::kMounted;
     }
 
-    // Opens a read-only file/dir on vol, falling back to segment-by-segment GB2312 SFN
+    // An OEM short name is not a UTF-8 path. For writes replay the matching
+    // directory entry under the same BusGuard, bypassing the path parser.
+    bool openChildLocked(FatFile& parent, const char* name, oflag_t flags, FatFile& out) {
+        if (out.open(&parent, name, flags)) return true;
+        // An 8.3 name cannot exceed 17 UTF-8 bytes after GB2312 conversion.
+        if (!parent.isDir() || std::strlen(name) > 17u) return false;
+        const char* p = name;
+        while (*p && static_cast<uint8_t>(*p) < 0x80u) ++p;
+        if (!*p) return false;
+        parent.rewind();
+        while (true) {
+            const uint32_t pos = parent.curPosition();
+            entFile_.close();
+            if (!entFile_.openNext(&parent, O_RDONLY)) return false;
+            if (entFile_.isLFN()) continue;
+            char raw[16]{};
+            char decoded[32]{};
+            const size_t len = entFile_.getName(raw, sizeof(raw));
+            if (!len || len >= sizeof(raw) || gfx::isValidUtf8(raw, len) ||
+                !vfs::decodeGb2312ToUtf8(raw, len, decoded, sizeof(decoded)) ||
+                std::strcmp(decoded, name) != 0) continue;
+            if (flags == O_RDONLY) {
+                out = entFile_;
+                entFile_ = FatFile{};
+                return true;
+            }
+            const uint16_t index = entFile_.dirIndex();
+            entFile_.close();
+            if (!parent.seekSet(pos) || !out.openNext(&parent, flags)) return false;
+            if (out.dirIndex() == index) return true;
+            out.close();
+            return false;
+        }
+    }
+
+    // Opens a file/dir on vol with `oflag`, falling back to segment-by-segment GB2312 SFN
     // matching when a path component is a FAT 8.3 short name without an LFN entry.
-    bool openReadOnlyLocked(FatVolume* vol, const char* relPath, FatFile& outFile) {
+    bool openPathLocked(FatVolume* vol, const char* relPath, oflag_t oflag, FatFile& outFile) {
         if (!vol || !relPath || !relPath[0]) return false;
         outFile.close();
-        if (outFile.open(vol, relPath, O_RDONLY)) return true;
+        if (outFile.open(vol, relPath, oflag)) return true;
 
         bool hasNonAscii = false;
         for (const char* p = relPath; *p; ++p) {
@@ -670,9 +707,7 @@ struct VfsSd::Impl {
 
         const char* p = relPath;
         bool walkedAny = false;
-        char seg[64]{};
-        char rawName[64]{};
-        char utf8Name[64]{};
+        char seg[vfs::MountTable::kMaxPathLen]{};
         while (*p) {
             while (*p == '/') ++p;
             if (!*p) break;
@@ -683,37 +718,21 @@ struct VfsSd::Impl {
                 walkCur_.close();
                 return false;
             }
+            const char* tail = p;
+            while (*tail == '/') ++tail;
+            const bool isLast = (*tail == '\0');
+            const oflag_t segFlag = isLast ? oflag : O_RDONLY;
+
             std::memcpy(seg, start, segLen);
             seg[segLen] = '\0';
             walkedAny = true;
 
             walkNext_.close();
-            if (!walkNext_.open(&walkCur_, seg, O_RDONLY)) {
-                bool found = false;
-                if (walkCur_.isDir()) {
-                    walkCur_.rewind();
-                    while (true) {
-                        entFile_.close();
-                        if (!entFile_.openNext(&walkCur_, O_RDONLY)) break;
-                        rawName[0] = '\0';
-                        entFile_.getName(rawName, sizeof(rawName));
-                        const size_t rawLen = std::strlen(rawName);
-                        if (!entFile_.isLFN() && !gfx::isValidUtf8(rawName, rawLen) &&
-                            vfs::decodeGb2312ToUtf8(rawName, rawLen, utf8Name, sizeof(utf8Name)) &&
-                            std::strcmp(utf8Name, seg) == 0) {
-                            walkNext_ = entFile_;
-                            entFile_ = FatFile{};
-                            found = true;
-                            break;
-                        }
-                    }
-                    entFile_.close();
-                }
-                if (!found) {
-                    walkCur_.close();
-                    return false;
-                }
+            if (!openChildLocked(walkCur_, seg, segFlag, walkNext_)) {
+                walkCur_.close();
+                return false;
             }
+            walkCur_.close();
             walkCur_ = walkNext_;
             walkNext_ = FatFile{};
         }
@@ -723,6 +742,36 @@ struct VfsSd::Impl {
         }
         outFile = walkCur_;
         walkCur_ = FatFile{};
+        return true;
+    }
+
+    bool openReadOnlyLocked(FatVolume* vol, const char* relPath, FatFile& outFile) {
+        return openPathLocked(vol, relPath, O_RDONLY, outFile);
+    }
+
+    // Opens the parent directory of `relPath` (resolving GB2312 SFN components) and returns
+    // a pointer into `relPath` for the final leaf segment.
+    bool openParentLocked(FatVolume* vol, const char* relPath, FatFile& outParent,
+                          const char*& outLeaf) {
+        outParent.close();
+        outLeaf = nullptr;
+        if (!vol || !relPath || !relPath[0]) return false;
+        const char* lastSlash = std::strrchr(relPath, '/');
+        if (!lastSlash || lastSlash == relPath) {
+            outLeaf = (relPath[0] == '/') ? (relPath + 1) : relPath;
+            return outLeaf[0] != '\0' && outParent.openRoot(vol);
+        }
+        const size_t parentLen = static_cast<size_t>(lastSlash - relPath);
+        if (parentLen == 0u || parentLen >= vfs::MountTable::kMaxPathLen) return false;
+        char parent[vfs::MountTable::kMaxPathLen]{};
+        std::memcpy(parent, relPath, parentLen);
+        parent[parentLen] = '\0';
+        outLeaf = lastSlash + 1;
+        if (outLeaf[0] == '\0') return false;
+        if (!openPathLocked(vol, parent, O_RDONLY, outParent) || !outParent.isDir()) {
+            outParent.close();
+            return false;
+        }
         return true;
     }
 
@@ -860,7 +909,7 @@ struct VfsSd::Impl {
     }
 
     bool writeAll(uint8_t number, const char* relPath, const uint8_t* data, size_t len) {
-        auto* w = openWrite(number, relPath);
+        auto* w = openWrite(number, relPath, false);
         if (!w) return false;
         if (!w->write(data, len)) {
             w->abort();
@@ -869,9 +918,9 @@ struct VfsSd::Impl {
         return w->commit();
     }
 
-    core::IStreamWriter* openWrite(uint8_t number, const char* relPath) {
+    core::IStreamWriter* openWrite(uint8_t number, const char* relPath, bool upload) {
         if (!relPath || readOnly || !isPartitionAvailable(number)) return nullptr;
-        return writer_.open(this, number, relPath) ? &writer_ : nullptr;
+        return writer_.open(this, number, relPath, upload) ? &writer_ : nullptr;
     }
 
     bool mkdir(uint8_t number, const char* relPath) {
@@ -882,7 +931,17 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         FatVolume* vol = slots[slot].vol;
-        const bool ok = vol->exists(relPath) || vol->mkdir(relPath);
+        if (openPathLocked(vol, relPath, O_RDONLY, readFile_)) {
+            const bool isDir = readFile_.isDir();
+            readFile_.close();
+            return isDir;
+        }
+        const char* leaf = nullptr;
+        if (!openParentLocked(vol, relPath, dirFile_, leaf)) return false;
+        readFile_.close();
+        const bool ok = readFile_.mkdir(&dirFile_, leaf, false);
+        readFile_.close();
+        dirFile_.close();
         if (ok) invalidateFreeStatsLocked(number);
         return ok;
     }
@@ -895,7 +954,19 @@ struct VfsSd::Impl {
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
         FatVolume* vol = slots[slot].vol;
-        const bool ok = vol->remove(relPath) || vol->rmdir(relPath);
+        if (!openPathLocked(vol, relPath, O_RDONLY, readFile_)) return false;
+        const bool isDir = readFile_.isDir();
+        bool ok = false;
+        if (isDir) {
+            ok = readFile_.rmdir();
+            readFile_.close();
+        } else {
+            readFile_.close();
+            if (openPathLocked(vol, relPath, O_WRONLY, readFile_)) {
+                ok = readFile_.remove();
+                readFile_.close();
+            }
+        }
         if (ok) invalidateFreeStatsLocked(number);
         return ok;
     }
@@ -907,13 +978,23 @@ struct VfsSd::Impl {
         closeReadCacheForPartitionLocked(number);
         const int8_t slot = ensureSlotLocked(number, true);
         if (slot < 0) return false;
-        const bool ok = slots[slot].vol->rename(oldRel, newRel);
+        FatVolume* vol = slots[slot].vol;
+        if (!openPathLocked(vol, oldRel, O_RDONLY, readFile_)) return false;
+        const char* dstLeaf = nullptr;
+        if (!openParentLocked(vol, newRel, dirFile_, dstLeaf)) {
+            readFile_.close();
+            return false;
+        }
+        const bool ok = readFile_.rename(&dirFile_, dstLeaf);
+        readFile_.close();
+        dirFile_.close();
         if (ok) invalidateFreeStatsLocked(number);
         return ok;
     }
 
-    size_t listDir(uint8_t number, const char* relPath, core::VfsDirEntry* out, size_t maxEntries) {
-        if (!relPath || !out || maxEntries == 0u || !isPartitionAvailable(number)) return 0u;
+    size_t listDirStream(uint8_t number, const char* relPath, core::DirEntryVisitor visitor,
+                         void* user, size_t maxEntries) {
+        if (!relPath || !visitor || maxEntries == 0u || !isPartitionAvailable(number)) return 0u;
         BusGuard guard(bus, BusMode::kSpiSd);
         if (!guard.acquired()) return 0u;
         const int8_t slot = ensureSlotLocked(number, true);
@@ -925,30 +1006,62 @@ struct VfsSd::Impl {
             return 0u;
         }
         size_t count = 0u;
+        char full[vfs::MountTable::kMaxPathLen]{};
+        char decoded[64]{};
         while (count < maxEntries) {
             entFile_.close();
             if (!entFile_.openNext(&dirFile_, O_RDONLY)) break;
-            out[count] = {};
-            char full[192]{};
-            entFile_.getName(full, sizeof(full));
+            full[0] = '\0';
+            // SdFat stops before an incomplete UTF-8 scalar. An overlong
+            // component cannot fit with the mandatory /mnt/mmcblk0pN/ prefix.
+            const size_t bytes = entFile_.getName(full, sizeof(full));
+            if (!bytes || bytes + sizeof(vfs::kSdMountPrefix) + 1u >= vfs::MountTable::kMaxPathLen) {
+                entFile_.close();
+                ++count;
+                continue;
+            }
             const char* base = vfs::baseName(full);
             const size_t baseLen = std::strlen(base);
+            const char* outName = base;
             if (!entFile_.isLFN() && !gfx::isValidUtf8(base, baseLen) &&
-                vfs::decodeGb2312ToUtf8(base, baseLen, out[count].name, sizeof(out[count].name))) {
+                vfs::decodeGb2312ToUtf8(base, baseLen, decoded, sizeof(decoded))) {
                 // Decoded GB2312 8.3 short name to UTF-8 (openReadOnlyLocked resolves it back).
-            } else {
-                gfx::copyUtf8Truncated(out[count].name, sizeof(out[count].name), base);
+                outName = decoded;
             }
-            out[count].isDir = entFile_.isDir();
-            out[count].isHidden = entFile_.isSystem() || entFile_.isHidden();
-            out[count].size = out[count].isDir ? 0u : static_cast<uint32_t>(entFile_.fileSize());
+            const bool isDir = entFile_.isDir();
+            const bool isHidden = entFile_.isSystem() || entFile_.isHidden();
+            const uint32_t size = isDir ? 0u : static_cast<uint32_t>(entFile_.fileSize());
             entFile_.close();
             ++count;
+            if (!visitor(user, outName, size, isDir, isHidden)) break;
         }
         dirFile_.close();
         if (count == 0u) (void)probeCardAliveLocked();
         platform::yieldCpu();
         return count;
+    }
+
+    size_t listDir(uint8_t number, const char* relPath, core::VfsDirEntry* out, size_t maxEntries) {
+        if (!out || maxEntries == 0u) return 0u;
+        struct Ctx {
+            core::VfsDirEntry* out;
+            size_t maxEntries;
+            size_t count;
+        } ctx{out, maxEntries, 0u};
+        auto cb = [](void* user, const char* name, uint32_t size,
+                     bool isDir, bool isHidden) -> bool {
+            auto* c = static_cast<Ctx*>(user);
+            if (c->count >= c->maxEntries) return false;
+            c->out[c->count] = {};
+            gfx::copyUtf8Truncated(c->out[c->count].name, sizeof(c->out[c->count].name), name);
+            c->out[c->count].size = size;
+            c->out[c->count].isDir = isDir;
+            c->out[c->count].isHidden = isHidden;
+            ++c->count;
+            return c->count < c->maxEntries;
+        };
+        (void)listDirStream(number, relPath, cb, &ctx, maxEntries);
+        return ctx.count;
     }
 
     core::StorageStats storageStats(uint8_t number) {
@@ -997,7 +1110,8 @@ struct VfsSd::Impl {
 
 // ---- StreamWriter ----
 
-bool VfsSd::Impl::StreamWriter::open(Impl* owner, uint8_t partNumber, const char* relPath) {
+bool VfsSd::Impl::StreamWriter::open(Impl* owner, uint8_t partNumber, const char* relPath,
+                                     bool upload) {
     if (pendingAbort()) abort();
     if (state_ != State::kIdle || !owner || owner->readOnly || !relPath || !relPath[0] ||
         std::strlen(relPath) >= sizeof(path_)) return false;
@@ -1009,9 +1123,32 @@ bool VfsSd::Impl::StreamWriter::open(Impl* owner, uint8_t partNumber, const char
     FatVolume* vol = owner->slots[slot].vol;
     owner->closeReadCacheForPartitionLocked(partNumber);
     std::strcpy(path_, relPath);
-    std::snprintf(part_, sizeof(part_), "%s.part", path_);
-    if (vol->exists(part_)) return false;
-    if (!file_.open(vol, part_, O_WRONLY | O_CREAT | O_EXCL)) {
+    const char* leaf = nullptr;
+    if (!owner->openParentLocked(vol, path_, owner->dirFile_, leaf)) return false;
+    // A pre-existing .part or .old can hold unrelated user data. Only
+    // uploads may switch to a numbered pair. Never truncate a collision.
+    const size_t len = std::strlen(leaf);
+    std::memcpy(part_, leaf, len);
+    bool opened = false;
+    for (uint8_t i = 0; i < (upload ? 3u : 1u); ++i) {
+        char* ext = part_ + len;
+        if (i) {
+            *ext++ = '.';
+            *ext++ = static_cast<char>('0' + i);
+        }
+        std::strcpy(ext, ".old");
+        if (owner->readFile_.open(&owner->dirFile_, part_, O_RDONLY)) {
+            owner->readFile_.close();
+            continue;
+        }
+        std::strcpy(ext, ".part");
+        if (file_.open(&owner->dirFile_, part_, O_WRONLY | O_CREAT | O_EXCL)) {
+            opened = true;
+            break;
+        }
+    }
+    owner->dirFile_.close();
+    if (!opened) {
         (void)owner->probeCardAliveLocked();
         return false;
     }
@@ -1054,30 +1191,57 @@ bool VfsSd::Impl::StreamWriter::write(const uint8_t* data, size_t len) {
 bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol) {
     if (!vol) return false;
     owner_->closeReadCacheForPartitionLocked(number_);
+    const char* leaf = nullptr;
+    if (!owner_->openParentLocked(vol, path_, owner_->dirFile_, leaf)) return false;
     owner_->readFile_.close();
-    if (!owner_->readFile_.open(vol, part_, O_RDONLY)) return false;
+    if (!owner_->readFile_.open(&owner_->dirFile_, part_, O_RDONLY)) {
+        owner_->dirFile_.close();
+        return false;
+    }
     const bool complete = !owner_->readFile_.isDir() &&
                           static_cast<uint32_t>(owner_->readFile_.fileSize()) == bytes_;
     owner_->readFile_.close();
-    if (!complete) return false;
-    char backup[sizeof(path_) + 4];
-    std::snprintf(backup, sizeof(backup), "%s.old", path_);
-    if (vol->exists(backup)) return false;
-    const bool replace = vol->exists(path_);
-    if (replace) {
-        owner_->readFile_.close();
-        if (!owner_->readFile_.open(vol, path_, O_RDONLY) || owner_->readFile_.isDir()) {
-            owner_->readFile_.close();
-            return false;
-        }
-        owner_->readFile_.close();
-        if (!vol->rename(path_, backup)) return false;
-    }
-    if (!vol->rename(part_, path_)) {
-        if (replace) (void)vol->rename(backup, path_);
+    if (!complete) {
+        owner_->dirFile_.close();
         return false;
     }
-    return !replace || vol->remove(backup);
+    char backup[sizeof(part_)];
+    std::strcpy(backup, part_);
+    std::strcpy(std::strrchr(backup, '.'), ".old");
+    const bool replace = owner_->openChildLocked(owner_->dirFile_, leaf, O_RDONLY, owner_->readFile_);
+    if (replace) {
+        const bool saved = !owner_->readFile_.isDir() &&
+                           owner_->readFile_.rename(&owner_->dirFile_, backup);
+        owner_->readFile_.close();
+        if (!saved) {
+            owner_->dirFile_.close();
+            return false;
+        }
+    }
+    bool renamed = false;
+    if (owner_->readFile_.open(&owner_->dirFile_, part_, O_RDONLY)) {
+        renamed = owner_->readFile_.rename(&owner_->dirFile_, leaf);
+        owner_->readFile_.close();
+    }
+    if (!renamed) {
+        if (replace && owner_->readFile_.open(&owner_->dirFile_, backup, O_RDONLY)) {
+            (void)owner_->readFile_.rename(&owner_->dirFile_, leaf);
+            owner_->readFile_.close();
+        }
+        owner_->dirFile_.close();
+        return false;
+    }
+    bool ok = true;
+    if (replace) {
+        if (owner_->readFile_.open(&owner_->dirFile_, backup, O_WRONLY)) {
+            ok = owner_->readFile_.remove();
+            owner_->readFile_.close();
+        } else {
+            ok = false;
+        }
+    }
+    owner_->dirFile_.close();
+    return ok;
 }
 
 bool VfsSd::Impl::StreamWriter::commit() {
@@ -1112,17 +1276,30 @@ bool VfsSd::Impl::StreamWriter::commit() {
 
 void VfsSd::Impl::StreamWriter::discardLocked(FatVolume* vol) {
     file_.close();
-    if (vol && vol->exists(part_) && !vol->remove(part_)) {
-        if (owner_ && !owner_->probeCardAliveLocked()) {
-            state_ = State::kIdle;
-            if (owner_->activeWriterSlot_ == slot_) owner_->activeWriterSlot_ = -1;
-            slot_ = -1;
-            return;
-        }
-        if (removeRetries_ && vol->exists(part_)) {
-            --removeRetries_;
-            state_ = State::kAborting;
-            return;
+    if (vol && owner_) {
+        const char* leaf = nullptr;
+        if (owner_->openParentLocked(vol, path_, owner_->dirFile_, leaf)) {
+            bool exists = false;
+            bool removed = true;
+            if (owner_->readFile_.open(&owner_->dirFile_, part_, O_WRONLY)) {
+                exists = true;
+                removed = owner_->readFile_.remove();
+                owner_->readFile_.close();
+            }
+            owner_->dirFile_.close();
+            if (exists && !removed) {
+                if (!owner_->probeCardAliveLocked()) {
+                    state_ = State::kIdle;
+                    if (owner_->activeWriterSlot_ == slot_) owner_->activeWriterSlot_ = -1;
+                    slot_ = -1;
+                    return;
+                }
+                if (removeRetries_) {
+                    --removeRetries_;
+                    state_ = State::kAborting;
+                    return;
+                }
+            }
         }
     }
     state_ = State::kIdle;
@@ -1158,7 +1335,7 @@ bool VfsSd::Impl::Backend::writeAll(const char* relPath, const uint8_t* data, si
     return owner && owner->writeAll(number, relPath, data, len);
 }
 core::IStreamWriter* VfsSd::Impl::Backend::openWriteStream(const char* relPath) {
-    return owner ? owner->openWrite(number, relPath) : nullptr;
+    return owner ? owner->openWrite(number, relPath, true) : nullptr;
 }
 bool VfsSd::Impl::Backend::mkdir(const char* relPath) {
     return owner && owner->mkdir(number, relPath);
@@ -1172,6 +1349,10 @@ bool VfsSd::Impl::Backend::rename(const char* oldRelPath, const char* newRelPath
 size_t VfsSd::Impl::Backend::listDir(const char* relPath, core::VfsDirEntry* out,
                                      size_t maxEntries) const {
     return owner ? owner->listDir(number, relPath, out, maxEntries) : 0u;
+}
+size_t VfsSd::Impl::Backend::listDirStream(const char* relPath, core::DirEntryVisitor visitor,
+                                           void* user, size_t maxEntries) const {
+    return owner ? owner->listDirStream(number, relPath, visitor, user, maxEntries) : 0u;
 }
 core::StorageStats VfsSd::Impl::Backend::storageStats() const {
     return owner ? owner->storageStats(number) : core::StorageStats{};

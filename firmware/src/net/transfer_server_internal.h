@@ -45,6 +45,8 @@ using HttpServer = WebServer;
 namespace net {
 
 constexpr size_t kMaxAuthBodyBytes = 64u;
+constexpr size_t kErrorCodeBytes = 32u;
+static_assert(vfs::MountTable::kMaxPathLen == api::kVfsPathCapacity);
 using JsonWriter = services::ChunkedJsonWriter<128>;
 
 #if INKSLIP_USE_PROGMEM
@@ -105,6 +107,9 @@ private:
 
     void sendOk();
     bool authorize(services::AuthLevel level, bool csrfRequired);
+    bool checkAuthNoSend(services::AuthLevel level, bool csrfRequired,
+                         uint16_t& errStatus, char (&errCode)[kErrorCodeBytes]);
+    void finishFileMutation(const char* from, const char* to);
     bool isApMode() const { return wifi_.mode() == WifiManager::Mode::kAp; }
     void tickCaptiveDns();
     void stopCaptiveDns();
@@ -132,7 +137,7 @@ private:
     void handleBookStateDelete();
 
     // Fonts, standby media & OTA routes (transfer_routes_media.cpp)
-    bool appendFonts(const char* dir, runtime::TransferWorkspace& ws, size_t& count);
+    void appendFonts(const char* dir, runtime::TransferWorkspace::Directory& entries);
     void handleFontsList();
     void handleFontsSetActive();
     void handleFontsInstallSystem();
@@ -157,7 +162,7 @@ private:
     void handleConfigGet();
     void handleConfigPatch();
     void handleConfigReset();
-    void commitWifiConfig();
+    void commitWifiConfig(runtime::TransferWorkspace::ConfigEdit& edit);
     void changeSavedWifi(const char* ssid, bool forget);
     void handleWifiScan();
     void handleWifiNetworks();
@@ -173,10 +178,11 @@ private:
     bool dnsAttempted_ = false;
     services::AuthService auth_;
     core::IStreamWriter* uploadWriter_ = nullptr;
-    char uploadPath_[vfs::MountTable::kMaxPathLen]{};
+    bool uploadSeen_ = false;
     bool uploadAuthorized_ = false;
-    bool uploadResponded_ = false;
     bool uploadFailed_ = false;
+    uint16_t uploadErrStatus_ = 0u;
+    char uploadErrCode_[kErrorCodeBytes]{};
     core::IStreamWriter* wallpaperWriter_ = nullptr;
     uint32_t wallpaperBytes_ = 0u;
     bool wallpaperAuthorized_ = false;

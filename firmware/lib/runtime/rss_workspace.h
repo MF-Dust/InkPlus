@@ -47,7 +47,7 @@ struct RssWorkspace {
     RssWindow window;
     reader::PageLayout page;
     gfx::EmergencyFont emergency;
-    vfs::VfsReadStream fontStream;
+    vfs::FontReadStream fontStream;
     gfx::UiStreamRfntFont font;
     uikit::ListView list;
     static constexpr uint16_t kHistory = 256;

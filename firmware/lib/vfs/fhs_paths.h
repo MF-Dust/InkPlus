@@ -6,6 +6,7 @@
 #include <cstring>
 #include "progmem.h"
 #include "types.h"
+#include "mount_table.h"
 
 namespace vfs {
 
@@ -159,7 +160,7 @@ inline bool parentDir(const char* normalizedPath, char* out, size_t cap) {
 
 inline bool joinPath(const char* dir, const char* name, char* out, size_t cap) {
     if (!dir || !name || !name[0] || !out || cap < 2u) return false;
-    char raw[192];
+    char raw[MountTable::kMaxPathLen];
     if (std::strcmp(dir, "/") == 0) {
         const int n = std::snprintf(raw, sizeof(raw), "/%s", name);
         if (n <= 0 || static_cast<size_t>(n) >= sizeof(raw)) return false;

@@ -50,7 +50,7 @@ private:
     core::ISdStorage* sd_ = nullptr;
     runtime::WorkArena* arenaRef_ = nullptr;
     runtime::ArenaHandle<runtime::FilesWorkspace> wsHandle_{};
-    char savedDir_[128]{};
+    char savedDir_[vfs::MountTable::kMaxPathLen]{};
     uint16_t savedSelected_ = 0u;
     uint8_t simpleView_ = kSimpleNone;
     uint8_t simpleRootNumbers_[5]{};

@@ -264,6 +264,7 @@ export interface Messages {
     readonly cfmPurge: (name:string) => string;
     readonly cfmRmdir: (name:string) => string;
     readonly loadFail: string;
+    readonly pathTooLong: string;
     readonly invalidPath: string;
     readonly downloading: (name:string) => string;
     readonly renaming: string;
@@ -602,7 +603,7 @@ const _STR_KEYS: Record<string, string> = {
   weather: "cardTitle,lblCity,phCity,lblCond,lblTemp,lblMin,lblMax,lblHumi,hint,syncBtn,syncOk,syncFail,indoorLabel,indoorUnsupported,indoorInvalid,syncLabel,syncIdle,syncSyncing,syncOkState,syncErrState,syncStale,syncLastSuccess,syncCfgTitle,lblAutoSync,hintAutoSync,lblProvider,providerSeniverse,providerAmap,providerXiaomi,providerCustom,lblSyncInterval,lblLocationUrl,lblLocationAdcode,lblLocationXiaomi,lblLocationCity,phLocationUrl,phLocationAdcode,phLocationXiaomi,lblCitySearch,phCitySearch,citySearchBtn,citySearchingBtn,citySearchEmpty,citySearchOffline,citySearchFail,phLocationCity,lblApiKey,phApiKey,syncNowBtn,syncingNowBtn,saveSyncCfgBtn,savingSyncCfgBtn,syncTriggered,syncCfgSaved,syncCfgSaveFail,manualSaveBtn,savingManualBtn,errDisabled,errMissingConfig,errHttpsUnsupported,errNoWifiCreds,errWifiTimeout,errHttpConnect,errHttpStatus,errHttpTimeout,errResponseTooLarge,errParseFailed,errStorageFailed,errCanceled,errUnknown,forecastHint,lblWindScale,lblPopPct",
   transfer: "emptyFile,uploading,uploadOk,uploadFail",
   library: "manageBookmarks,bookmarksTitle,resetProgress,progressResetOk",
-  files: "title,desc,sortAsc,sortDesc,moreActions,rootBooks,rootFonts,rootSd,sdUnavailable,bookProgress,bookNoState,mkdirHint,uploadHere,newFolder,search,sortName,sortSize,emptyDir,noMatch,badgeDir,actDownload,actRename,actPurge,mkdirTitle,mkdirPlaceholder,mkdirOk,mkdirFail,renameTitle,renameHint,renameOk,renameFail,downloadFail,cfmPurgeTitle,cfmRmdirTitle,delFail,purged,dropOverlay,loadFail,invalidPath,renaming,deleting,creatingDir,renamingBtn,readingDir,downloadingNow,autoUtf8,parentDir",
+  files: "title,desc,sortAsc,sortDesc,moreActions,rootBooks,rootFonts,rootSd,sdUnavailable,bookProgress,bookNoState,mkdirHint,uploadHere,newFolder,search,sortName,sortSize,emptyDir,noMatch,badgeDir,actDownload,actRename,actPurge,mkdirTitle,mkdirPlaceholder,mkdirOk,mkdirFail,renameTitle,renameHint,renameOk,renameFail,downloadFail,cfmPurgeTitle,cfmRmdirTitle,delFail,purged,dropOverlay,loadFail,pathTooLong,invalidPath,renaming,deleting,creatingDir,renamingBtn,readingDir,downloadingNow,autoUtf8,parentDir",
   fonts: "title,pageDesc,desc,nameTooLong,uploadBtn,uploadOk,badgeDefault,badgeInvalid,installSystem,cfmInstallSystemTitle,cfmInstallSystemMsg,installSystemOk,activeReading,activeUi,useReading,useUi,empty,switched,switchFail,switching,installing,installSystemFail,loading",
   standby: "cardTitle,desc,tabMemo,tabWallpaper,memoTitleLbl,memoTitlePh,memoBodyLbl,memoBodyPh,memoQrLbl,memoQrPh,memoSaveBtn,memoSaved,memoSaveFail,memoHint,memoOverLimit,wallPickBtn,wallDitherLbl,wallOptAtkinson,wallOptFs,wallOptBayer,wallThresholdLbl,wallInvertLbl,wallUploadBtn,wallClearBtn,wallUploaded,wallUploadFail,wallCleared,wallEmptyHint,cfmWallClearTitle,cfmWallClearMsg,wallSaveBtn,wallSavingBtn,memoSavingBtn,wallClearFail,wallFitLbl,wallFitCover,wallFitContain",
   settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssRelayHint,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssErrRelay,rssErrKey,rssMissing,rssLimit,rssErrName,rssErrUrl,rssUp,rssDown,rssEdit,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
@@ -843,10 +844,11 @@ export const I18N: Record<LocaleCode, Messages> = {
       "下载失败，请重试",
       "彻底删除",
       "删除空目录",
-      "删除失败：文件正被阅读器使用或目录非空",
+      "删除失败，请检查存储是否可写，目录是否为空",
       "已删除",
       "松开鼠标以上传到当前目录",
       "读取目录失败：路径不可访问或存储卡已移除",
+      "文件名或路径过长",
       "目标路径不在允许的书库、字库或已挂载 SD 分区范围内",
       "正在更新路径...",
       "正在删除...",
@@ -1158,7 +1160,7 @@ export const I18N: Record<LocaleCode, Messages> = {
         forecastRangeLbl: (idx:number) => `第 ${idx} 天最低 / 最高温`,
       },
       transfer: {
-        uploadPartial: (ok:number, total:number) => `部分上传成功（${ok}/${total}），已中止后续上传`,
+        uploadPartial: (ok:number, total:number) => `已上传 ${ok}/${total} 个文件`,
         uploadingProgress: (done:number, total:number, name:string) => `上传 (${done}/${total}) - ${name}`,
       },
       library: {
@@ -1166,7 +1168,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       },
       files: {
         itemCount: (n:number) => `${n} 项`,
-        cfmPurge: (name:string) => `彻底删除「${name}」？此操作不可撤销。`,
+        cfmPurge: (name:string) => `彻底删除「${name}」？相关阅读进度和书签也会删除，此操作不可撤销。`,
         cfmRmdir: (name:string) => `确认删除空目录「${name}」？`,
         downloading: (name:string) => `正在下载 ${name}...`,
       },
@@ -1406,10 +1408,11 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Download failed. Please retry.",
       "Delete Permanently",
       "Delete Empty Folder",
-      "Delete failed. File may be open or directory not empty.",
+      "Delete failed. Check that storage is writable and the folder is empty.",
       "Deleted",
       "Drop files to upload to this folder",
       "Failed to list folder. Path unavailable or SD card removed.",
+      "Filename or path too long",
       "Path must stay inside books, fonts, or a mounted SD partition.",
       "Updating path...",
       "Deleting...",
@@ -1721,7 +1724,7 @@ export const I18N: Record<LocaleCode, Messages> = {
         forecastRangeLbl: (idx:number) => `Day ${idx} Low / High`,
       },
       transfer: {
-        uploadPartial: (ok:number, total:number) => `Partial upload (${ok}/${total} succeeded); stopped remaining files`,
+        uploadPartial: (ok:number, total:number) => `Uploaded ${ok}/${total} files`,
         uploadingProgress: (done:number, total:number, name:string) => `Uploading (${done}/${total}) - ${name}`,
       },
       library: {
@@ -1729,7 +1732,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       },
       files: {
         itemCount: (n:number) => (n === 1 ? `${n} item` : `${n} items`),
-        cfmPurge: (name:string) => `Permanently delete "${name}"? This cannot be undone.`,
+        cfmPurge: (name:string) => `Permanently delete "${name}" and any reading progress and bookmarks? This cannot be undone.`,
         cfmRmdir: (name:string) => `Delete empty folder "${name}"?`,
         downloading: (name:string) => `Downloading ${name}...`,
       },
