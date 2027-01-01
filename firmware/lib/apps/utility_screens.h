@@ -28,9 +28,6 @@ private:
     uint32_t lastCleanMinute_ = 0;
     uint16_t lastIndoorGen_ = 0;
     uint16_t lastWeatherGen_ = 0;
-    int16_t lastIndoorTempTenths_ = -32768;
-    uint8_t lastIndoorHumiPct_ = 255u;
-    bool lastIndoorValid_ = false;
     bool validTime_ = false;
     bool lastStale_ = false;
     uint8_t lastDay_ = 0;

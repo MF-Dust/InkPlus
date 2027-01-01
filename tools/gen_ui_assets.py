@@ -1147,10 +1147,14 @@ namespace gfx {
 enum class DisplayNumeralSize : uint8_t {
     kMedium = 0,  // ~18px cap-height (Weather/Indoor temps, Jump %, Timezone)
     kLarge  = 1,  // Clock HH:MM
-    kLarge150,    // 1.5x and 2x use the same Flash glyphs.
+    kLarge150,    // All clock sizes share the same Flash glyphs.
     kLarge200,
     kMedium150,  // Decimal temperatures use the medium set with a decimal point.
     kMedium200,
+    kLarge160,
+    kLarge175,
+    kLarge225,
+    kLarge238,
 };
 
 uint16_t measureDisplayNumerals(const char* text, DisplayNumeralSize size);
@@ -1191,6 +1195,13 @@ uint16_t drawDisplayNumerals(Canvas& canvas, int16_t x, int16_t y,
         "static const NumeralGlyph kLargeGlyphs[kLargeCount] DISP_NUM_PROGMEM = {",
     ]
     for cp, bo, gw, gh, adv, ox, oy in large_entries:
+        # Center clock punctuation on the visible ink. The dash bitmap includes
+        # space below the stroke down to the font baseline.
+        if chr(cp) in ":-":
+            bitmap = large_bmp[bo:bo + ((gw + 7) // 8) * gh]
+            left, top, right, bottom = Image.frombytes("1", (gw, gh), bitmap).getbbox()
+            ox = (adv - (right - left)) // 2 - left
+            oy = (large_h - (bottom - top) + 1) // 2 - top
         cpp.append(f"    {{0x{cp:04X}u, {bo}u, {gw}u, {gh}u, {adv}u, {ox}, {oy}}},")
     cpp.append("};")
     cpp.append(f"static const uint8_t kLargeBitmaps[{len(large_bmp)}] DISP_NUM_PROGMEM = {{")
@@ -1234,6 +1245,10 @@ bool findGlyph(uint32_t cp, DisplayNumeralSize size, NumeralGlyph& out, const ui
 }
 
 int16_t scaled(int16_t value, DisplayNumeralSize size) {
+    if (size == DisplayNumeralSize::kLarge160) return static_cast<int16_t>(value * 8 / 5);
+    if (size == DisplayNumeralSize::kLarge175) return static_cast<int16_t>(value * 7 / 4);
+    if (size == DisplayNumeralSize::kLarge225) return static_cast<int16_t>(value * 9 / 4);
+    if (size == DisplayNumeralSize::kLarge238) return static_cast<int16_t>(value * 238 / 100);
     if (size == DisplayNumeralSize::kLarge200 || size == DisplayNumeralSize::kMedium200) return static_cast<int16_t>(value * 2);
     if (size == DisplayNumeralSize::kLarge150 || size == DisplayNumeralSize::kMedium150) return static_cast<int16_t>(value + value / 2);
     return value;

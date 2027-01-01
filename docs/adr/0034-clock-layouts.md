@@ -6,6 +6,8 @@ status: accepted
 
 [ADR-0034](README.md) | [视觉与双键操作](0022-eink-ui-design-system-and-interaction.md) | [时钟与恢复](0023-clock-and-resume.md)
 
+> [ADR-0041](0041-eink-focus.md) 已修订默认布局。现有两版均横排时分，默认布局上方显示日期，下方分列显示天气和可用的室内读数。极简布局放大时分，只保留下方日期。
+
 ## 背景
 
 A7 的默认时钟将时分上下排列，左右分别显示温度和湿度，简洁时钟使用横排大数字。InkSlip 已有极简时钟开关、独立的顶栏电量设置和双尺寸视口。ESP8266 的静态 RAM 预算余量只有 44 B。

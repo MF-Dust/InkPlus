@@ -96,9 +96,9 @@ void AppRuntime::requestWeatherSync(bool manual) {
 }
 
 void AppRuntime::notifyWeatherUpdated() {
+    // Clock and Weather invalidate their own visible regions on the next tick.
     ++state_.weatherGen;
     syncSystemBar();
-    compositor_.invalidate(compositor_.contentRect());
 }
 
 bool AppRuntime::screenSnapshot(const uint8_t*& data, size_t& bytes, uint16_t& width,

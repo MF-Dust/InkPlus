@@ -10,10 +10,14 @@ namespace gfx {
 enum class DisplayNumeralSize : uint8_t {
     kMedium = 0,  // ~18px cap-height (Weather/Indoor temps, Jump %, Timezone)
     kLarge  = 1,  // Clock HH:MM
-    kLarge150,    // 1.5x and 2x use the same Flash glyphs.
+    kLarge150,    // All clock sizes share the same Flash glyphs.
     kLarge200,
     kMedium150,  // Decimal temperatures use the medium set with a decimal point.
     kMedium200,
+    kLarge160,
+    kLarge175,
+    kLarge225,
+    kLarge238,
 };
 
 uint16_t measureDisplayNumerals(const char* text, DisplayNumeralSize size);

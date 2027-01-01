@@ -41,84 +41,83 @@ const char* localizedLunarFestival(services::i18n::Lang lang, services::LunarFes
     }
 }
 
-// The display and minute damage calculations must use the same face bounds.
+// Render and invalidate exactly the same digit cells and caption columns.
 struct ClockLayout {
-    core::Rect face;
-    core::Rect line1;  // Calendar line (date, weekday, lunar)
-    core::Rect line2;  // Optional outdoor + indoor summary line (empty in minimal mode)
+    core::Rect time;
+    core::Rect calendar;
+    core::Rect outdoor;
+    core::Rect indoor;
+    DisplayNumeralSize size;
     bool large;
 };
 
-ClockLayout clockLayout(core::Rect viewport, bool minimal) {
-    const int16_t top = compositor::SystemBar::heightFor(viewport);
+ClockLayout clockLayout(core::Rect viewport, bool minimal, const runtime::AppState& state) {
+    const int16_t top = static_cast<int16_t>(viewport.y + compositor::SystemBar::heightFor(viewport));
     const int16_t margin = compositor::SystemBar::marginXFor(viewport);
     const int16_t width = static_cast<int16_t>(viewport.w - 2 * margin);
     const int16_t x = static_cast<int16_t>(viewport.x + margin);
     const bool large = viewport.h >= 200 && width >= 340;
+    const int16_t lineH = large ? 24 : (minimal ? 16 : 14);
+    const int16_t bodyH = static_cast<int16_t>(viewport.bottom() - top);
+    const int16_t available = static_cast<int16_t>(bodyH - (minimal ? 1 : 2) * lineH);
 
-    if (minimal) {
-        const int16_t lineH = large ? 22 : 16;
-        const int16_t footerH = large ? 58 : 24;
-        const int16_t faceH = static_cast<int16_t>(viewport.h - top - footerH);
-        const int16_t l1y = static_cast<int16_t>(viewport.y + top + faceH + (footerH - lineH) / 2);
-        return {{x, static_cast<int16_t>(viewport.y + top), width, faceH},
-                {x, l1y, width, lineH},
-                {},
-                large};
+    using Size = DisplayNumeralSize;
+    const auto preferred = large ? (minimal ? Size::kLarge238 : Size::kLarge225)
+                                 : (minimal ? Size::kLarge175 : Size::kLarge160);
+    // Fit the full time, even while the narrower "--:--" placeholder is visible.
+    const Size sizes[] = {preferred, Size::kLarge150, Size::kLarge, Size::kMedium};
+    Size size;
+    int16_t timeW, timeH;
+    for (Size candidate : sizes) {
+        size = candidate;
+        timeW = static_cast<int16_t>(gfx::measureDisplayNumerals("00:00", size));
+        timeH = gfx::displayNumeralsHeight(size);
+        if (timeW <= width && timeH + 6 <= available) break;
     }
+    if (!state.timeValid) timeW = static_cast<int16_t>(gfx::measureDisplayNumerals("--:--", size));
 
-    const int16_t lineH = large ? 22 : 14;
-    const int16_t gap = large ? 10 : 2;
-    const int16_t bottomPad = large ? 20 : 4;
-    const int16_t footerH = static_cast<int16_t>(lineH * 2 + gap + bottomPad);
-    const int16_t faceH = static_cast<int16_t>(viewport.h - top - footerH);
-    const int16_t l1y = static_cast<int16_t>(viewport.y + top + bottomPad / 2);
-    const int16_t faceY = static_cast<int16_t>(l1y + lineH + gap / 2);
-    const int16_t l2y = static_cast<int16_t>(faceY + faceH + gap / 2);
-    return {{x, faceY, width, faceH},
-            {x, l1y, width, lineH},
-            {x, l2y, width, lineH},
-            large};
-}
-
-DisplayNumeralSize clockSize(const ClockLayout& layout, const char* time) {
-    const auto preferred = layout.large ? DisplayNumeralSize::kLarge200 : DisplayNumeralSize::kLarge150;
-    if (gfx::measureDisplayNumerals(time, preferred) <= layout.face.w) return preferred;
-    return gfx::measureDisplayNumerals(time, DisplayNumeralSize::kLarge) <= layout.face.w
-               ? DisplayNumeralSize::kLarge
-               : DisplayNumeralSize::kMedium;
+    // Minimal mode groups the date with the digits. Reserve a little more
+    // room between rows on compact displays by reducing the outside padding.
+    const int16_t spare = static_cast<int16_t>(available - timeH);
+    const int16_t pad = minimal ? (spare - spare / 4) / 2 : (large ? spare / 4 : 2);
+    const int16_t lowerY = static_cast<int16_t>(viewport.bottom() - pad - lineH);
+    int16_t timeY = static_cast<int16_t>(top + (minimal ? pad : (bodyH - timeH) / 2));
+    // Avoid an extra 8-row refresh band on every minute change when the
+    // aligned start is within two pixels and still leaves a caption gap.
+    const int16_t alignedY = static_cast<int16_t>(viewport.y + ((timeY - viewport.y + 7) & ~7));
+    if (alignedY - timeY <= 2 && alignedY + timeH + 2 <= lowerY) timeY = alignedY;
+    ClockLayout layout{
+        {static_cast<int16_t>(x + (width - timeW) / 2), timeY, timeW, timeH},
+        {x, static_cast<int16_t>(minimal ? lowerY : top + pad), width, lineH},
+        {}, {}, size, large};
+    if (!minimal) {
+        layout.outdoor = {x, lowerY, width, lineH};
+        if (state.boardCaps & core::kCapTempHumi) {
+            const int16_t column = static_cast<int16_t>((width - (large ? 16 : 12)) / 2);
+            layout.outdoor.w = column;
+            layout.indoor = {static_cast<int16_t>(x + width - column), lowerY, column, lineH};
+        }
+    }
+    return layout;
 }
 
 core::Rect minuteBounds(const ClockLayout& layout, bool oneDigit) {
-    // Display numerals have equal digit advances; match the renderer's exact centering.
-    const auto& face = layout.face;
-    const auto size = clockSize(layout, "00:00");
-    const int16_t height = gfx::displayNumeralsHeight(size);
-    const int16_t width = static_cast<int16_t>(gfx::measureDisplayNumerals("00:00", size));
-    const int16_t changed = static_cast<int16_t>(gfx::measureDisplayNumerals(oneDigit ? "0" : "00", size));
-    const int16_t x = static_cast<int16_t>(face.x + (face.w - width) / 2 + width - changed);
-    const int16_t y = static_cast<int16_t>(face.y + (face.h - height) / 2);
-    return {x, y, changed, height};
+    const int16_t changed = static_cast<int16_t>(gfx::measureDisplayNumerals(oneDigit ? "0" : "00", layout.size));
+    return {static_cast<int16_t>(layout.time.right() - changed), layout.time.y, changed, layout.time.h};
 }
 
 void drawCenteredLine(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                       core::Rect area, const char* text) {
-    if (!text || !text[0] || area.empty()) return;
     const int16_t y = static_cast<int16_t>(area.y + (area.h - font.pixelSize()) / 2);
-    if (font.measureText(text) <= static_cast<uint16_t>(area.w)) {
-        font.drawTextCentered(canvas, area.x, y, area.w, text, true);
-    } else {
-        font.drawTextEllipsis(canvas, area.x, y, static_cast<uint16_t>(area.w), text, true);
-    }
+    font.drawTextCentered(canvas, area.x, y, area.w, text, true);
 }
 
 bool staleWeather(const runtime::AppState& state) {
     return state.timeValid && state.weather.isStale(state.utcSeconds);
 }
 
-void formatEnvLine(char* out, size_t cap, const runtime::AppState& state, services::i18n::Lang lang) {
+void formatOutdoor(char* out, size_t cap, const runtime::AppState& state, services::i18n::Lang lang) {
     const auto& weather = state.weather;
-    char outdoor[64]{};
     if (weather.hasData()) {
         char temp[detail::kTempDigitsCapacity];
         services::WeatherStore::formatTenths(weather.tempTenths, temp, sizeof(temp));
@@ -126,31 +125,24 @@ void formatEnvLine(char* out, size_t cap, const runtime::AppState& state, servic
                                     ? services::i18n::weatherConditionName(lang, weather.condCode)
                                     : weather.condition;
         const auto label = staleWeather(state) ? StrId::kWeatherStaleTag : StrId::kClockOutdoor;
-        INKSLIP_SNPRINTF_P(outdoor, sizeof(outdoor), INKSLIP_PSTR("%s %s%s %s"),
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %s%s %s"),
                            tr(lang, label), temp, uikit::kUnitCelsius, condition);
     } else {
-        INKSLIP_SNPRINTF_P(outdoor, sizeof(outdoor), INKSLIP_PSTR("%s"),
-                           tr(lang, StrId::kClockToWeatherHint));
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s"), tr(lang, StrId::kClockToWeatherHint));
     }
+}
 
-    const bool hasSensor = (state.boardCaps & core::kCapTempHumi) != 0;
-    if (!hasSensor) {
-        std::snprintf(out, cap, "%s", outdoor);
-        return;
-    }
-
-    char indoor[48]{};
+void formatIndoor(char* out, size_t cap, const runtime::AppState& state, services::i18n::Lang lang) {
     if (state.indoorValid) {
         char temp[detail::kTempDigitsCapacity];
         formatTempDigits(state.indoorTempC, temp, sizeof(temp));
-        INKSLIP_SNPRINTF_P(indoor, sizeof(indoor), INKSLIP_PSTR("%s %s%s %u%%"),
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %s%s %u%%"),
                            tr(lang, StrId::kClockIndoor), temp, uikit::kUnitCelsius,
                            detail::roundedHumidityPct(state.indoorHumiPct));
     } else {
-        INKSLIP_SNPRINTF_P(indoor, sizeof(indoor), INKSLIP_PSTR("%s --"),
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s --"),
                            tr(lang, StrId::kClockIndoor));
     }
-    INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s  %s"), outdoor, indoor);
 }
 
 }  // namespace
@@ -198,15 +190,6 @@ void ClockScreen::onEnter(runtime::ScreenContext& ctx) {
     validTime_ = ctx.state.timeValid;
     lastCleanMinute_ = lastMinute_ = static_cast<uint32_t>(ctx.state.utcSeconds / 60ULL);
     lastIndoorGen_ = ctx.state.indoorSampleGen;
-    lastIndoorValid_ = ctx.state.indoorValid;
-    lastIndoorTempTenths_ = ctx.state.indoorValid
-                                ? static_cast<int16_t>(ctx.state.indoorTempC >= 0.0f
-                                                           ? ctx.state.indoorTempC * 10.0f + 0.5f
-                                                           : ctx.state.indoorTempC * 10.0f - 0.5f)
-                                : static_cast<int16_t>(-32768);
-    lastIndoorHumiPct_ = ctx.state.indoorValid
-                             ? static_cast<uint8_t>(detail::roundedHumidityPct(ctx.state.indoorHumiPct))
-                             : 255u;
     lastWeatherGen_ = ctx.state.weatherGen;
     lastStale_ = staleWeather(ctx.state);
     refreshCalendar();
@@ -228,8 +211,7 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
         const bool weatherChanged = lastWeatherGen_ != state.weatherGen || lastStale_ != stale;
         if (!timeChanged && !indoorChanged && !weatherChanged) return;
 
-        const bool minimal = ctx.config.clockMinimalEnabled;
-        const auto layout = clockLayout(ctx.compositor.viewport(), minimal);
+        const auto layout = clockLayout(ctx.compositor.viewport(), ctx.config.clockMinimalEnabled, state);
         if (timeChanged) {
             const bool clean = minute < lastCleanMinute_ ||
                                (minute - lastCleanMinute_) >= ctx.config.clockFullCleanMinutes;
@@ -245,29 +227,12 @@ void ClockScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
             } else if (previousHour == lastHour_) {
                 ctx.compositor.invalidate(minuteBounds(layout, previousTens == lastMinuteTens_));
             } else {
-                ctx.compositor.invalidate(layout.face);
+                ctx.compositor.invalidate(layout.time);
             }
         }
-        if (!minimal && indoorChanged && (state.boardCaps & core::kCapTempHumi)) {
-            const int16_t curT = state.indoorValid
-                                     ? static_cast<int16_t>(state.indoorTempC >= 0.0f
-                                                                ? state.indoorTempC * 10.0f + 0.5f
-                                                                : state.indoorTempC * 10.0f - 0.5f)
-                                     : static_cast<int16_t>(-32768);
-            const uint8_t curH = state.indoorValid
-                                     ? static_cast<uint8_t>(detail::roundedHumidityPct(state.indoorHumiPct))
-                                     : 255u;
-            if (state.indoorValid != lastIndoorValid_ || curT != lastIndoorTempTenths_ ||
-                curH != lastIndoorHumiPct_) {
-                ctx.compositor.invalidate(layout.line2);
-            }
-            lastIndoorValid_ = state.indoorValid;
-            lastIndoorTempTenths_ = curT;
-            lastIndoorHumiPct_ = curH;
-        }
-        if (!minimal && weatherChanged) {
-            ctx.compositor.invalidate(layout.line2);
-        }
+        // AppRuntime already compares the displayed precision and validity.
+        if (indoorChanged) ctx.compositor.invalidate(layout.indoor);
+        if (weatherChanged) ctx.compositor.invalidate(layout.outdoor);
         lastIndoorGen_ = state.indoorSampleGen;
         lastWeatherGen_ = state.weatherGen;
         lastStale_ = stale;
@@ -299,31 +264,19 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                          core::Rect viewport, core::Rect damage) {
     if (!state_ || !config_) return;
     const auto lang = activeLang(config_);
-    const bool minimal = config_->clockMinimalEnabled;
-    const auto layout = clockLayout(viewport, minimal);
-    const bool paintFace = layout.face.intersects(damage);
-    const bool paintLine1 = layout.line1.intersects(damage);
-    const bool paintLine2 = !layout.line2.empty() && layout.line2.intersects(damage);
-    if (!paintFace && !paintLine1 && !paintLine2) return;
-
-    const uint8_t prevPx = font.pixelSize();
-    font.setTargetPixelSize(layout.large ? 16 : 12);
-
-    if (paintFace) {
+    const auto layout = clockLayout(viewport, config_->clockMinimalEnabled, *state_);
+    if (layout.time.intersects(damage)) {
         char time[9] = "--:--";
         if (state_->timeValid) {
             services::formatTime(*config_, state_->utcSeconds, time);
             time[5] = '\0';  // 12-hour AM/PM suffix lives in SystemBar.
         }
-        const auto size = clockSize(layout, time);
-        const int16_t width = static_cast<int16_t>(gfx::measureDisplayNumerals(time, size));
-        const int16_t height = gfx::displayNumeralsHeight(size);
-        const int16_t tx = static_cast<int16_t>(layout.face.x + (layout.face.w - width) / 2);
-        const int16_t ty = static_cast<int16_t>(layout.face.y + (layout.face.h - height) / 2);
-        gfx::drawDisplayNumerals(canvas, tx, ty, time, size);
+        gfx::drawDisplayNumerals(canvas, layout.time.x, layout.time.y, time, layout.size);
     }
 
-    if (paintLine1) {
+    const uint8_t prevPx = font.targetPixelSize();
+    font.setTargetPixelSize(layout.large ? 16 : 12);
+    if (layout.calendar.intersects(damage)) {
         char date[16] = "--";
         const char* weekday = "--";
         if (state_->timeValid) {
@@ -336,13 +289,17 @@ void ClockScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         char calendar[64]{};
         INKSLIP_SNPRINTF_P(calendar, sizeof(calendar), INKSLIP_PSTR("%s  %s%s%s"),
                            date, weekday, lunar_[0] ? "  " : "", lunar_);
-        drawCenteredLine(canvas, font, layout.line1, calendar);
+        drawCenteredLine(canvas, font, layout.calendar, calendar);
     }
 
-    if (paintLine2) {
-        char env[96]{};
-        formatEnvLine(env, sizeof(env), *state_, lang);
-        drawCenteredLine(canvas, font, layout.line2, env);
+    char summary[64];
+    if (layout.outdoor.intersects(damage)) {
+        formatOutdoor(summary, sizeof(summary), *state_, lang);
+        drawCenteredLine(canvas, font, layout.outdoor, summary);
+    }
+    if (layout.indoor.intersects(damage)) {
+        formatIndoor(summary, sizeof(summary), *state_, lang);
+        drawCenteredLine(canvas, font, layout.indoor, summary);
     }
 
     font.setTargetPixelSize(prevPx);

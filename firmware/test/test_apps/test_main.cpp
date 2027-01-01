@@ -1728,33 +1728,39 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     constexpr bool large = H >= 200;
     const int16_t top = compositor::SystemBar::heightFor(canvas.bounds());
     const int16_t margin = compositor::SystemBar::marginXFor(canvas.bounds());
-    const int16_t lineH = minimal ? (large ? 22 : 16) : (large ? 22 : 14);
-    const int16_t lineGap = large ? 10 : 2;
-    const int16_t bottomPad = large ? 20 : 4;
-    const int16_t footerH = minimal ? (large ? 58 : 24) : static_cast<int16_t>(lineH * 2 + lineGap + bottomPad);
-    // Standard clock has one caption above and one below. Minimal has only the footer.
-    const int16_t faceTop = minimal ? top : top + footerH / 2;
-    const int16_t faceBottom = minimal ? H - footerH : H - footerH / 2;
-    const int16_t l1y = minimal ? faceBottom + (footerH - lineH) / 2 : top + bottomPad / 2;
-    const int16_t l2y = H - bottomPad / 2 - lineH;
+    const int16_t lineH = large ? 24 : (minimal ? 16 : 14);
+    const int16_t pad = minimal ? (large ? 56 : 6) : (large ? 32 : 2);
+    const int16_t l2y = H - lineH - pad;
+    const int16_t l1y = minimal ? l2y : top + pad;
+    const int16_t faceTop = minimal ? top : l1y + lineH;
+    const int16_t faceBottom = l2y;
+    const int16_t digitY = minimal ? (large ? 80 : 24) : (large ? 112 : 40);
+    const int16_t areaW = W - 2 * margin;
+    const int16_t colW = (areaW - (large ? 16 : 12)) / 2;
     using Size = gfx::DisplayNumeralSize;
+    const auto size = large ? (minimal ? Size::kLarge238 : Size::kLarge225)
+                            : (minimal ? Size::kLarge175 : Size::kLarge160);
     auto checkTime = [&](const char* horizontal) {
         full.clear();
-        const auto size = large ? Size::kLarge200 : Size::kLarge150;
-        const int16_t height = gfx::displayNumeralsHeight(size);
+        TEST_ASSERT_EQUAL_INT(large ? (minimal ? 104 : 99) : (minimal ? 77 : 70), gfx::displayNumeralsHeight(size));
+        TEST_ASSERT_TRUE(gfx::measureDisplayNumerals(horizontal, size) <= areaW);
         const int16_t x = static_cast<int16_t>((W - gfx::measureDisplayNumerals(horizontal, size)) / 2);
-        gfx::drawDisplayNumerals(full, x, faceTop + (faceBottom - faceTop - height) / 2, horizontal, size);
+        gfx::drawDisplayNumerals(full, x, digitY, horizontal, size);
         checkBox(0, faceTop, W, faceBottom - faceTop);
     };
-    auto checkFooterLine = [&](int16_t lineY, const char* expected) {
+    auto checkFooterLine = [&](int16_t lineY, const char* expected, const char* indoor = nullptr) {
         full.clear();
         font.setTargetPixelSize(large ? 16 : 12);
         const int16_t y = static_cast<int16_t>(lineY + (lineH - font.pixelSize()) / 2);
-        const int16_t areaW = static_cast<int16_t>(W - 2 * margin);
-        if (font.measureText(expected) <= static_cast<uint16_t>(areaW)) {
-            font.drawTextCentered(full, margin, y, areaW, expected, true);
+        const int16_t width = indoor ? colW : areaW;
+        if (font.measureText(expected) <= width) {
+            font.drawTextCentered(full, margin, y, width, expected, true);
         } else {
-            font.drawTextEllipsis(full, margin, y, static_cast<uint16_t>(areaW), expected, true);
+            font.drawTextEllipsis(full, margin, y, width, expected, true);
+        }
+        if (indoor) {
+            TEST_ASSERT_TRUE(font.measureText(indoor) <= colW);
+            font.drawTextCentered(full, W - margin - colW, y, colW, indoor, true);
         }
         checkBox(margin, lineY, areaW, lineH);
         font.setTargetPixelSize(12);
@@ -1774,23 +1780,27 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     rt.recordIndoorReading(true, -0.25f, 48.5f);
     TEST_ASSERT_TRUE(render() == (showIndoor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
     if (showIndoor) {
-        checkFooterLine(l2y, "确认切换天气  室内 -0.3°C 49%");
+        checkFooterLine(l2y, "确认切换天气", "室内 -0.3°C 49%");
     }
     rt.recordIndoorReading(true, -40.0f, 100.0f);
     render();
     for (int i = 0; i < 3; ++i) rt.recordIndoorReading(false, 0, 0);
     TEST_ASSERT_TRUE(render() == (showIndoor ? core::RefreshMode::kPartialRect : core::RefreshMode::kNone));
     if (showIndoor) {
-        checkFooterLine(l2y, "确认切换天气  室内 --");
+        checkFooterLine(l2y, "确认切换天气", "室内 --");
     }
 
     st.utcSeconds += 60u;
     rt.tick(++now);
     const auto minuteDamage = rt.compositor().pendingDamage();
     TEST_ASSERT_TRUE(minuteDamage.y >= faceTop && minuteDamage.bottom() <= faceBottom);
-    const auto digitSize = large ? Size::kLarge200 : Size::kLarge150;
-    TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals("0", digitSize), minuteDamage.w);
-    TEST_ASSERT_EQUAL_INT(gfx::displayNumeralsHeight(digitSize), minuteDamage.h);
+    TEST_ASSERT_EQUAL_INT(digitY, minuteDamage.y);
+    const auto aligned = compositor::RefreshScheduler::alignTo8(minuteDamage, canvas.bounds());
+    TEST_ASSERT_EQUAL_INT((minuteDamage.h + 7) & ~7, aligned.h);
+    TEST_ASSERT_EQUAL_INT(large ? (minimal ? 88 : 80) : 64, aligned.w);
+    TEST_ASSERT_TRUE(aligned.y >= faceTop && aligned.bottom() <= faceBottom);
+    TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals("0", size), minuteDamage.w);
+    TEST_ASSERT_EQUAL_INT(gfx::displayNumeralsHeight(size), minuteDamage.h);
     TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
     checkTime("11:59");
     st.utcSeconds += 60u;
@@ -1799,22 +1809,31 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     checkTime("12:00");
     checkFooterLine(l1y, "2026-02-17  周二  春节");
     if (!minimal) {
-        checkFooterLine(l2y, showIndoor ? "确认切换天气  室内 --" : "确认切换天气");
+        checkFooterLine(l2y, "确认切换天气", showIndoor ? "室内 --" : nullptr);
     }
 
     st.weather.tempTenths = -12;
     std::snprintf(st.weather.condition, sizeof(st.weather.condition), "Snow");
     st.weather.updatedUtcSec = st.utcSeconds - 21599u;
-    ++st.weatherGen;
+    rt.notifyWeatherUpdated();
+    rt.tick(++now);
+    const auto weatherDamage = rt.compositor().pendingDamage();
+    if (minimal) {
+        TEST_ASSERT_TRUE(weatherDamage.empty());
+    } else {
+        TEST_ASSERT_EQUAL_INT(l2y, weatherDamage.y);
+        TEST_ASSERT_EQUAL_INT(lineH, weatherDamage.h);
+        TEST_ASSERT_EQUAL_INT(showIndoor ? colW : areaW, weatherDamage.w);
+    }
     const auto weatherMode = minimal ? core::RefreshMode::kNone : core::RefreshMode::kPartialRect;
     TEST_ASSERT_TRUE(render() == weatherMode);
     if (!minimal) {
-        checkFooterLine(l2y, showIndoor ? "室外 -1.2°C Snow  室内 --" : "室外 -1.2°C Snow");
+        checkFooterLine(l2y, "室外 -1.2°C Snow", showIndoor ? "室内 --" : nullptr);
     }
     ++st.utcSeconds;  // The cache can expire between minute ticks.
     TEST_ASSERT_TRUE(render() == weatherMode);
     if (!minimal) {
-        checkFooterLine(l2y, showIndoor ? "已过期 -1.2°C Snow  室内 --" : "已过期 -1.2°C Snow");
+        checkFooterLine(l2y, "已过期 -1.2°C Snow", showIndoor ? "室内 --" : nullptr);
     }
 
     uikit::ConfirmDialog dialog(1, "Clock", "Test");
@@ -1842,7 +1861,41 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
     checkTime("00:00");
     checkFooterLine(l1y, "2026-02-17  Tue");
     if (!minimal) {
-        checkFooterLine(l2y, showIndoor ? "Stale -1.2°C Snow  Indoor --" : "Stale -1.2°C Snow");
+        checkFooterLine(l2y, "Stale -1.2°C Snow", showIndoor ? "Indoor --" : nullptr);
+    }
+
+    if (showIndoor) {
+        // Long outdoor text must not clip the indoor humidity or move the time.
+        std::strcpy(st.weather.condition, "Heavy thunderstorms");
+        rt.notifyWeatherUpdated();
+        rt.tick(++now);
+        const auto left = rt.compositor().pendingDamage();
+        TEST_ASSERT_EQUAL_INT(margin, left.x);
+        TEST_ASSERT_EQUAL_INT(colW, left.w);
+        TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+        rt.recordIndoorReading(true, -40.0f, 100.0f);
+        rt.tick(++now);
+        const auto right = rt.compositor().pendingDamage();
+        TEST_ASSERT_EQUAL_INT(W - margin - colW, right.x);
+        TEST_ASSERT_EQUAL_INT(colW, right.w);
+        TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+        checkFooterLine(l2y, "Stale -1.2°C Heavy thunderstorms", "Indoor -40.0°C 100%");
+        checkTime("00:00");
+
+        // A sample arriving during minimal mode must not hide the next change
+        // back to the last value that was visible before switching layouts.
+        auto toggle = [&]() {
+            rt.dispatchEvent(core::Event::makeAction(core::Action::kPrev, ++now));
+            TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+        };
+        toggle();
+        rt.recordIndoorReading(true, 19.0f, 43.0f);
+        TEST_ASSERT_TRUE(render() == core::RefreshMode::kNone);
+        toggle();
+        checkFooterLine(l2y, "Stale -1.2°C Heavy thunderstorms", "Indoor 19.0°C 43%");
+        rt.recordIndoorReading(true, -40.0f, 100.0f);
+        TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+        checkFooterLine(l2y, "Stale -1.2°C Heavy thunderstorms", "Indoor -40.0°C 100%");
     }
 
     // Every digit, including tens carry, coalesced updates, and a full hour rollover.
@@ -1855,6 +1908,10 @@ void checkClockLayout(bool minimal, core::BoardCaps caps) {
             // At :21 the pending rectangle still contains the :19 -> :20 carry.
             const bool both = minute % 10 == 0 || minute == 21;
             TEST_ASSERT_EQUAL_INT(minuteDamage.w * (both ? 2 : 1), change.w);
+            TEST_ASSERT_EQUAL_INT(minuteDamage.h, change.h);
+        } else {
+            TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals("01:00", size), change.w);
+            TEST_ASSERT_EQUAL_INT(digitY, change.y);
             TEST_ASSERT_EQUAL_INT(minuteDamage.h, change.h);
         }
         if (minute == 19) panel.busy = true;
@@ -2165,7 +2222,7 @@ void checkWeatherLayout(core::BoardCaps caps) {
     w.dayLabelSlots[0] = w.dayCondCodes[0] = 0;
     std::snprintf(w.days[0].label, sizeof(w.days[0].label), "12/21");
     std::snprintf(w.days[0].cond, sizeof(w.days[0].cond), "Heavy rain");
-    ++st.weatherGen;
+    rt.notifyWeatherUpdated();
     render();
     checkDigits("-60.0");
     checkStatus("Upd --:--");

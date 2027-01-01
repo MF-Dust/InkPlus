@@ -39,7 +39,7 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0031 | 资源 | [ESP32 系列的链接选项与数值格式化](0031-esp32-flash-budget.md) | ESP32 系列使用精简运行库和整数格式化，ESP32-C3 启用 LTO |
 | 0032 | 显示 | [A7 兼容的 BMP 待机回退](0032-bmp-standby-fallback.md) | 裸 1-bit 壁纸优先，缺失时流式居中解码内部 BMP |
 | 0033 | 显示 | [文件管理器中的基线 JPEG 预览](0033-jpeg-file-preview.md) | 固定解码池、单 MCU 协作任务和 BMP/JPEG 互斥复用 WorkArena |
-| 0034 | 时钟 | [桌面时钟的双布局](0034-clock-layouts.md) | 用极简开关选择纵排或横排时分，复用数字字形和 SystemBar |
+| 0034 | 时钟 | [桌面时钟的双布局](0034-clock-layouts.md) | 默认与极简布局复用数字字形和 SystemBar，时分排布见 ADR-0041 |
 | 0035 | 天气 | [天气页的实况、状态横条与逐日预报](0035-weather-layout.md) | 实况居中，快照时间与同步状态共用横条，下方预报与室内读数并排（修订 0030 的布局） |
 | 0036 | RSS | [RSS 订阅、离线阅读与缓存发布](0036-rss-reading.md) | 文件根入口、双键翻页、私有订阅与按源校验的离线缓存 |
 | 0037 | 模拟 | [A7 LX106 的本机模拟网络](0037-a7-sim-network.md) | 仅在传书期间开放回环端口，复用固件配对、HTTP 路由和 LittleFS |

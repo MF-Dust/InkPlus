@@ -1,3 +1,50 @@
+# InkSlip v2 桌面时钟优化（2026-12-31）
+
+## 当前总目标与验收标准
+
+优先突出默认和极简时钟的时间，保留顶栏、日期、温湿度、天气及按键行为，两种屏幕上的局刷须与全绘逐字节一致，四目标通过既有资源预算。[双尺寸前后对照图](firmware/sim_out/clock-comparison.png)、[当前布局](firmware/sim_out/clock-layouts.png)与[40 组界面对照页](firmware/sim_out/ui-review.html)在本机，均为 Git 忽略的模拟输出。
+
+## 已完成改动清单
+
+- `firmware/lib/apps/clock_screen.cpp` 的 `clockLayout`、`minuteBounds`、`ClockScreen::onEvent` 与 `render` 共用数字和文字区域。默认布局分列显示天气与室内温湿度，缺传感器时天气占满底栏。极简布局将日期放在放大的时间下方。296×128 两版字高由 66 px 改为 70 和 77 px，400×300 由 88 px 改为 99 和 104 px。
+- `firmware/lib/apps/utility_screens.h` 移除时钟重复缓存的室内数值，复用 `AppRuntime::recordIndoorReading` 维护的采样世代。`firmware/lib/runtime/app_runtime.cpp` 的 `notifyWeatherUpdated` 保留世代更新与顶栏同步，内容由时钟或天气在下一次 Tick 按可见区域失效。
+- `tools/gen_ui_assets.py` 与生成的 `firmware/lib/gfx/display_numerals.{h,cpp}` 复用原始字形，按实际着墨范围居中冒号和未校时横线。基于原有 Segoe UI Bold 重新生成，大小两套位图与改动前逐字节相同。
+- `firmware/test/test_apps/test_main.cpp`、`firmware/test/test_gfx/test_main.cpp`、`tools/check_sim.py` 覆盖双尺寸字高、标点、长天气与湿度、传感器变化、天气更新、按键切换和局刷范围。更新 `docs/{architecture-v2,development,user-guide}.md`、`docs/adr/{0034-clock-layouts,README}.md` 和 `docs/images/clock_296x128.png`。
+
+## 已运行验证与真实结果
+
+- PASS 在 `firmware/` 运行 `python -m platformio test -e native_test`（158/158）、`python -m platformio run -e native_sim`、`python ../tools/check_sim.py .pio/build/native_sim/program`。修复前天气入口触发过大重绘，错误为 `Expected 111 Was 18`。切回默认后相同历史读数漏刷曾报 `Memory Mismatch. Byte 4238 Expected 0xF8 Was 0xFF`。修复后两项通过。
+- PASS 主机按每分钟推进一次，其他状态固定，清屏间隔设为 120 分钟。两尺寸两模式共 5,760 次局刷或定时清屏均与全绘逐字节一致。各组合 24 小时有 1,428 次局刷、12 次定时清屏。下表以 10:00 至 11:00 整整 60 次提交为准，面积为对齐窗口累计像素数。
+
+| 尺寸与模式 | 分钟个位局刷窗口 | 一小时面积改动前 → 最终 | 变化 |
+| --- | --- | ---: | ---: |
+| 296×128 默认 | 64×72 | 312,832 → 311,040 | -0.6% |
+| 296×128 极简 | 64×80 | 315,200 → 350,080 | +11.1% |
+| 400×300 默认 | 80×104 | 522,240 → 569,088 | +9.0% |
+| 400×300 极简 | 88×104 | 494,592 → 625,664 | +26.5% |
+
+- PASS 根目录 `python tools/test_drivers.py`（4/4）、`python tools/gen_schema.py --check`、`python tools/gen_i18n.py --check`、`python tools/gen_ui_assets.py --check`、独立生成数字文件比对、`node tools/check_web.mjs` 和 `git diff --check`。Web 构建与测试 NOT RUN，本次时钟任务未修改 Web 或嵌入头。
+- PASS 在 `firmware/` 运行 `python -m platformio run -e a7_sim -e esp8266 -e esp32 -e esp32c3 -e esp32s3 -j 9`，根目录 `python tools/check_budget.py esp8266 esp32 esp32c3 esp32s3 --check --top 2`。基线为下方界面优化后的实际产物，单位 B。
+
+| 目标 | BIN 基线 → 本次 | Flash 预算余量 | 静态 RAM 基线 → 本次 | RAM 预算余量 |
+| --- | ---: | ---: | ---: | ---: |
+| esp8266 | 819,648 → 819,328 | 5,672 | 52,496 → 52,508 | 740 |
+| esp32 | 1,180,448 → 1,180,240 | 24,760 | 74,520 → 74,520 | 40,168 |
+| esp32c3 | 1,193,168 → 1,192,992 | 12,008 | 58,268 → 58,260 | 56,428 |
+| esp32s3 | 1,125,632 → 1,125,408 | 79,592 | 74,172 → 74,172 | 40,516 |
+
+- PASS A7 LX106 以 813,792 B 模拟固件和独立存档完成 38 次按键、41 帧。两版均核对未校时、手动设置 23:59、切换天气往返、自然跨至 00:00 和日期更新。模拟器 rtc=0，使用软件时钟。模拟采样最低空闲堆 27,904 B，最大连续块最小值 27,904 B，最低栈余量 1,216 B。早期脚本出现按键超时、漏算续读入口和并行构建时长按被判为短按。修正路径并在构建完成后以更长按键间隔复测通过，未修改固件按键逻辑。
+
+## 未完成事项与下一步第一条指令
+
+PENDING HARDWARE VALIDATION。取得匹配板卡和授权后，按 `docs/hardware-validation.md` 的 HW-07、HW-08 复测两种布局的辨识度、真实 RTC 走时、SHT30、分钟进位和跨午夜，记录残影、显像延迟、功耗、最小空闲堆、最大块和栈余量。
+
+## 关键约束与已排雷结论
+
+保留工作区原有未提交改动，未提交、推送、开串口或刷机。模拟窗口面积无法直接推算电流或残影。A7 镜像仅供模拟。大屏极简按 238% 缩放，235% 试排会让分钟个位多跨一个 8 像素区间。临时验证目录 `/tmp/ink-clock.aozV77ph/` 可随系统清理。下方为先前交接。
+
+---
+
 # InkSlip v2 界面信息密度优化交接（2026-12-31）
 
 本节记录相对 `772ef0e` 的未提交改动。软件验收已完成，下面的“双栏外壳阶段”与更早记录仅供追溯。离线[界面对照页](firmware/sim_out/ui-review.html)在本机模拟器输出目录，可切换双尺寸固件、桌面和手机截图。该文件由 Git 忽略，不随固件发布。

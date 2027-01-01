@@ -33,8 +33,8 @@ static const NumeralGlyph kLargeGlyphs[kLargeCount] DISP_NUM_PROGMEM = {
     {0x0037u, 1515u, 35u, 42u, 35u, 0, 1},
     {0x0038u, 1725u, 35u, 44u, 35u, 0, 0},
     {0x0039u, 1945u, 35u, 44u, 35u, 0, 0},
-    {0x003Au, 2165u, 16u, 31u, 18u, 0, 13},
-    {0x002Du, 2227u, 24u, 19u, 26u, 0, 24},
+    {0x003Au, 2165u, 16u, 31u, 18u, 0, 7},
+    {0x002Du, 2227u, 24u, 19u, 26u, 1, 19},
 };
 static const uint8_t kLargeBitmaps[2284] DISP_NUM_PROGMEM = {
     0x00, 0x03, 0xFC, 0x00, 0x00, 0x00, 0x1F, 0xFF, 0x80, 0x00, 0x00, 0x7F,
@@ -347,6 +347,10 @@ bool findGlyph(uint32_t cp, DisplayNumeralSize size, NumeralGlyph& out, const ui
 }
 
 int16_t scaled(int16_t value, DisplayNumeralSize size) {
+    if (size == DisplayNumeralSize::kLarge160) return static_cast<int16_t>(value * 8 / 5);
+    if (size == DisplayNumeralSize::kLarge175) return static_cast<int16_t>(value * 7 / 4);
+    if (size == DisplayNumeralSize::kLarge225) return static_cast<int16_t>(value * 9 / 4);
+    if (size == DisplayNumeralSize::kLarge238) return static_cast<int16_t>(value * 238 / 100);
     if (size == DisplayNumeralSize::kLarge200 || size == DisplayNumeralSize::kMedium200) return static_cast<int16_t>(value * 2);
     if (size == DisplayNumeralSize::kLarge150 || size == DisplayNumeralSize::kMedium150) return static_cast<int16_t>(value + value / 2);
     return value;

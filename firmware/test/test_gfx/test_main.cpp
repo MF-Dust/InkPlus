@@ -583,6 +583,32 @@ void test_scaled_clock_glyphs_use_the_same_grid_under_clipping() {
     }
 }
 
+void test_clock_punctuation_centers_visible_ink_on_the_digit_height() {
+    using Size = gfx::DisplayNumeralSize;
+    gfx::StaticFramebuffer<64, 112> fb;
+    auto canvas = fb.makeCanvas();
+    for (auto size : {Size::kLarge160, Size::kLarge175, Size::kLarge225, Size::kLarge238}) {
+        const int height = gfx::displayNumeralsHeight(size);
+        for (const char* mark : {":", "-"}) {
+            canvas.clear();
+            const int width = gfx::drawDisplayNumerals(canvas, 0, 0, mark, size);
+            TEST_ASSERT_EQUAL_INT(gfx::measureDisplayNumerals(mark, size), width);
+            int first = height, last = -1, bands = 0;
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    if (!canvas.getPixel(x, y)) continue;
+                    if (last < 0) first = y;
+                    if (last < 0 || y > last + 1) ++bands;
+                    last = y;
+                    break;
+                }
+            }
+            TEST_ASSERT_EQUAL_INT(*mark == ':' ? 2 : 1, bands);
+            TEST_ASSERT_INT_WITHIN(1, first, height - 1 - last);
+        }
+    }
+}
+
 void test_scaled_temperatures_keep_sign_and_decimal_under_clipping() {
     using Size = gfx::DisplayNumeralSize;
     gfx::StaticFramebuffer<80, 24> source;
@@ -897,6 +923,7 @@ int main() {
     RUN_TEST(test_stream_rfnt_punct_probe_near_table_tail);
     RUN_TEST(test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph);
     RUN_TEST(test_scaled_clock_glyphs_use_the_same_grid_under_clipping);
+    RUN_TEST(test_clock_punctuation_centers_visible_ink_on_the_digit_height);
     RUN_TEST(test_scaled_temperatures_keep_sign_and_decimal_under_clipping);
     RUN_TEST(test_stream_rfnt_lookup_reads_and_no_double_search_on_missing);
     RUN_TEST(test_font_renderer_fffd_draws_hollow_box_not_font_glyph);

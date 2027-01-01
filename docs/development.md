@@ -64,7 +64,7 @@ python ../tools/check_sim.py .pio/build/native_sim/program
 
 回归输出位于 `.pio/build/native_sim/sim_checks/`（并写入 `sim_preview.pbm`）。README 六张预览图（`docs/images/`）分别由同名前缀的 `launcher_296x128.pbm`、`reader_menu_296x128.pbm`、`clock_296x128.pbm`、`weather_296x128.pbm`、`reader_296x128.pbm` 和 `transfer_296x128.pbm` 无损转 PNG（1-bit 模式）得到。
 
-时钟回归经设置菜单切换“极简时钟”，检查两种布局的顶栏、分割线及往返天气后的帧一致性。每种尺寸的 `clock_*.pbm` 为默认纵排，`clock_minimal_*.pbm` 为极简横排，`clock_return_*.pbm` 为极简时钟从天气返回后的画面。
+时钟回归分别经设置菜单和时钟页短按左键切换“极简时钟”，检查顶栏、布局切换及往返天气后的帧一致性。两版均横排时分。每种尺寸的 `clock_*.pbm` 为默认布局，`clock_minimal_*.pbm` 为极简布局，`clock_return_*.pbm` 为极简时钟从天气返回后的画面。296×128 下两版数字字高分别为 70 和 77 px，400×300 下为 99 和 104 px。
 
 天气回归使用带更新时间、风力和逐日降水概率的模拟快照。检查状态横条、三行预报和右侧室内分割线，并逐字节比较直接打开的 `weather_*.pbm` 和往返时钟后的 `weather_return_*.pbm`。原生测试另覆盖无快照、无预报、无传感器、失效读数、过期边界和同步状态。
 

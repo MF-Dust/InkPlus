@@ -208,14 +208,20 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     returned = run_sim(exe, viewport, minimal_script + ",confirm,confirm",
                        out_dir / f"clock_return_{viewport}.pbm")
     assert returned["activeApp"] == 3 and returned["frameHash"] == plain["frameHash"], returned
-    stacked = (out_dir / f"clock_{viewport}.pbm").read_bytes().split(b"\n", 2)[2]
+    standard = (out_dir / f"clock_{viewport}.pbm").read_bytes().split(b"\n", 2)[2]
     plain_pixels = plain_path.read_bytes().split(b"\n", 2)[2]
     stride = (w + 7) // 8
-    assert stacked[:top * stride] == plain_pixels[:top * stride], "Clock SystemBar changed with layout"
-    # Minimal Zen clock (Scheme D) has no vertical dividers in either default or minimal mode.
+    assert standard[:top * stride] == plain_pixels[:top * stride], "Clock SystemBar changed with layout"
+    # The left key must produce the same frames as switching through Settings.
+    for script, expected in (("app:clock,prev", plain_pixels), ("app:clock,prev,prev", standard)):
+        toggled = out_dir / f"clock_toggle_{viewport}.pbm"
+        state = run_sim(exe, viewport, script, toggled)
+        assert state["activeApp"] == 3 and toggled.read_bytes().split(b"\n", 2)[2] == expected, state
+
+    # Neither clock layout has vertical dividers.
     bottom = h - (32 if h >= 200 else 18)
     inset = 16 if h >= 200 else 4
-    for pixels in (stacked, plain_pixels):
+    for pixels in (standard, plain_pixels):
         columns = sum(all(pixels[y * stride + x // 8] & (128 >> (x % 8))
                           for y in range(top + inset, bottom - inset)) for x in range(w))
         assert columns == 0, f"Unexpected clock dividers in {viewport}: {columns} != 0"
