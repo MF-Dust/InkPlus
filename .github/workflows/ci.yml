@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Test RSS Worker
+        run: node --test relay/worker.test.mjs
       - name: Install Web dependencies
         run: npm --prefix web install --no-package-lock
       - name: Check Web types, tests, and embedded bundle

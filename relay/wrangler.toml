@@ -1,0 +1,8 @@
+name = "inkslip-rss"
+main = "worker.mjs"
+compatibility_date = "2026-07-01"
+
+# Configure RSS_KEY as a secret. Manage feeds on the device.
+# Keep request URLs with keys out of application logs.
+[observability]
+enabled = false
