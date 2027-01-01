@@ -10,7 +10,7 @@ class FilesScreen final : public runtime::IScreen {
 public:
     FilesScreen();
     core::AppId appId() const override { return core::AppId::kFiles; }
-    core::SleepPolicy sleepPolicy() const override { return core::SleepPolicy::kFiles; }
+    core::SleepPolicy sleepPolicy() const override;
     const char* barTitle() const override;
     void formatBarTitle(char* out, size_t cap) const override;
 
@@ -37,6 +37,9 @@ private:
     void syncList(core::Rect viewport);
     bool buildSelectedPath(char* out, size_t cap) const;
     void openFileActionSheet(runtime::ScreenContext& ctx);
+    void askTimer(runtime::ScreenContext& ctx, const runtime::FilesWorkspace& ws);
+    void onAppEvent(const core::Event& ev, runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
+    uint16_t timerDialogId() const { return static_cast<uint16_t>(0x8000u | programSession_); }
     void openRecentImage(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
     void closePreview(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
     void openPreview(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws, const char* path);
@@ -51,6 +54,7 @@ private:
     runtime::WorkArena* arenaRef_ = nullptr;
     runtime::ArenaHandle<runtime::FilesWorkspace> wsHandle_{};
     char savedDir_[vfs::MountTable::kMaxPathLen]{};
+    uint32_t programSession_ = 0;
     uint16_t savedSelected_ = 0u;
     uint8_t simpleView_ = kSimpleNone;
     uint8_t simpleRootNumbers_[5]{};

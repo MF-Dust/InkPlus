@@ -23,6 +23,7 @@
 #include "memo_slip.h"
 #include "reader_screen.h"
 #include "record_store.h"
+#include "sd_program.h"
 #include "system_bar.h"
 #include "utility_screens_internal.h"
 #include "widgets.h"
@@ -3768,6 +3769,304 @@ void checkBmpNavigation() {
 
 }  // namespace
 
+void test_sd_program_validation_and_bounded_execution() {
+    using core::Action;
+    using core::ErrorCode;
+    using Program = runtime::SdProgram;
+    SimBackend card;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p1", &card, true));
+    vfs::VfsReadStream stream;
+    Program program;
+    Program::Line line;
+    auto load = [&](const std::string& source) {
+        TEST_ASSERT_TRUE(card.writeAll("/a.inkapp", reinterpret_cast<const uint8_t*>(source.data()), source.size()));
+        TEST_ASSERT_TRUE(stream.open(fs, "/mnt/mmcblk0p1/a.inkapp"));
+        return program.load(stream);
+    };
+    TEST_ASSERT_TRUE(load("\xef\xbb\xbfINKAPP 1\r\n# test\r\npage 分数: {n}%\r\n"
+                          "prev set -32768\nprev add -1\nnext set 32767\nnext add 1\n"
+                          "ok ifeq -32768 2\nok goto 1\nok set 9\npage {n}\nok exit").ok());
+    TEST_ASSERT_TRUE(program.handle(Action::kNext) == Program::Effect::kRedraw);
+    program.handle(Action::kConfirm);  // Untaken condition, self-jump yields without executing set.
+    program.formatLine(0, line);
+    TEST_ASSERT_EQUAL_STRING("分数: 32767%", line);
+    program.handle(Action::kPrev);
+    program.handle(Action::kConfirm);
+    program.formatLine(0, line);
+    TEST_ASSERT_EQUAL_STRING("-32768", line);
+    TEST_ASSERT_TRUE(program.handle(Action::kConfirm) == Program::Effect::kExit);
+
+    const std::string header = "INKAPP 1\n";
+    const std::string page = header + "page {n}\n";
+    for (const char* invalid : {"prev add -", "ok add 32768", "next set -32769", "next goto 0",
+                                "ok goto 2", "prev ifeq 0 17", "ok exit extra", "back exit", "ok run",
+                                "text {n}{n}", "text \xff", "text x\ry", "text a\ntext b\ntext c\ntext d"}) {
+        TEST_ASSERT_FALSE(load(page + invalid).ok());
+        TEST_ASSERT_EQUAL_UINT(0, program.lineCount());
+        TEST_ASSERT_TRUE(program.handle(Action::kNext) == Program::Effect::kNone);
+    }
+    TEST_ASSERT_EQUAL_UINT(4, load(page + "page unreachable\nok goto 3").detail);
+    TEST_ASSERT_TRUE(load("INKAPP 2\npage x").code == ErrorCode::kUnsupported);
+    TEST_ASSERT_FALSE(load(header).ok());
+    TEST_ASSERT_FALSE(load(header + "next exit").ok());
+    TEST_ASSERT_FALSE(load(page + '\0' + "ok exit").ok());
+    TEST_ASSERT_FALSE(load(page + "text " + std::string(97, 'x')).ok());
+    std::string many = page;
+    for (int i = 0; i < 64; ++i) many += "next add 1\n";
+    for (int i = 1; i < 16; ++i) many += "page test\n";
+    TEST_ASSERT_TRUE(load(many).ok());
+    program.handle(Action::kNext);
+    program.formatLine(0, line);
+    TEST_ASSERT_EQUAL_STRING("64", line);
+    TEST_ASSERT_TRUE(load(many + "page extra").code == ErrorCode::kResourceExhausted);
+    TEST_ASSERT_TRUE(load(many + "next exit").code == ErrorCode::kResourceExhausted);
+    many += '#';
+    many.resize(Program::kMaxBytes, 'x');
+    TEST_ASSERT_TRUE(load(many).ok());
+    TEST_ASSERT_TRUE(card.remove("/a.inkapp"));  // Removal after stat, before the read.
+    TEST_ASSERT_TRUE(program.load(stream).code == ErrorCode::kIoError);
+    const auto reads = card.readCalls;
+    TEST_ASSERT_TRUE(load(many + "x").code == ErrorCode::kResourceExhausted);
+    TEST_ASSERT_EQUAL_UINT(reads, card.readCalls);
+}
+
+template <uint16_t W, uint16_t H>
+void checkSdProgram(services::FileManagerMode mode) {
+    using core::Action;
+    SimBackend flash, card;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p2", &card, true));
+    uint8_t bmp[78]{};
+    makePreviewBmp(bmp, 0xf0);
+    TEST_ASSERT_TRUE(card.writeAll("/a.bmp", bmp, sizeof(bmp)));
+    auto install = [&](const char* source) {
+        TEST_ASSERT_TRUE(card.writeAll("/b.InkApp", reinterpret_cast<const uint8_t*>(source), std::strlen(source)));
+    };
+    install("INKAPP 1\npage Broken\nnext goto 2");
+    FakeSdStorage sd;
+    sd.count = 1;
+    sd.parts[0].number = 2;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    std::strcpy(sd.parts[0].path, "/mnt/mmcblk0p2");
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapSd | core::kCapWifi);
+    rt.setSdStorage(&sd);
+    rt.config().fileManagerMode = static_cast<uint8_t>(mode);
+    std::strcpy(rt.config().lastBookPath, "/books/keep.txt");
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    auto act = [&](Action action) {
+        rt.dispatchEvent(core::Event::makeAction(action, ++now));
+        rt.tick(++now);
+        rt.render(canvas, font, panel);
+    };
+    auto checkRedraw = [&]() {
+        rt.compositor().invalidateFull(false);
+        rt.render(full, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(full.data(), canvas.data(), canvas.bufferBytes());
+    };
+    auto run = [&](bool prompt = false) {
+        act(Action::kConfirm);
+        TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+        act(Action::kConfirm);
+        if (prompt) TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+        else TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+        TEST_ASSERT_NOT_NULL(rt.arena().files());
+    };
+    act(Action::kConfirm);
+    act(Action::kNext);
+    if (mode == services::FileManagerMode::kDirectory) act(Action::kNext);
+    act(Action::kConfirm);
+    act(Action::kNext);  // Select b.InkApp, not the image.
+    run();
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    TEST_ASSERT_FALSE(rt.arena().files()->previewActive());
+    checkRedraw();
+    rt.tick(now += 2100);
+    rt.render(canvas, font, panel);
+    checkRedraw();
+    install("INKAPP 1\npage Test {n}\nnext add 1\nok exit");
+    run();
+    TEST_ASSERT_TRUE(rt.arena().files()->programActive);
+    TEST_ASSERT_FALSE(rt.arena().files()->previewStream.isOpen());
+    TEST_ASSERT_EQUAL_STRING("b.InkApp", rt.topScreen()->barTitle());
+    const auto reads = card.readCalls;
+    checkRedraw();
+    act(Action::kNext);
+    runtime::SdProgram::Line line;
+    rt.arena().files()->program.formatLine(0, line);
+    TEST_ASSERT_EQUAL_STRING("Test 1", line);
+    checkRedraw();
+    TEST_ASSERT_EQUAL_UINT(reads, card.readCalls);
+    act(Action::kBack);
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    checkRedraw();
+
+    // Exercise the other union member from the same directory, including a
+    // deferred rejection held behind a modal overlay and a fresh re-launch.
+    install(R"({"format":"INKAPP 2.0","id":"org.test","version":"1.0.0","name":"Cards",
+        "requires":[],"optional":["timer"],"origins":[],"minimum":{},"vars":{"x":"ready"},
+        "start":"p","pages":{"p":["{x}"]},"on":{
+        "next":[{"op":"timer.after","as":"t","args":{"delayMs":1000}}],
+        "done:t":[{"op":"set","var":"x","value":"done"}],"fail:t":[{"op":"set","var":"x","value":"$reply.code"}],"ok":[{"op":"exit"}]}})");
+    run(true);
+    auto* ws = rt.arena().files();
+    TEST_ASSERT_TRUE(ws->programActive && ws->programV2);
+    TEST_ASSERT_FALSE(ws->previewStream.isOpen());
+    TEST_ASSERT_TRUE(ws->run.app.prepared() && !ws->run.app.active());
+    checkRedraw();
+    const auto firstId = ws->run.host.info().id;
+    rt.dispatchEvent(core::Event::makeDialogResult(static_cast<uint16_t>(0x8000u | firstId), true, 1));
+    TEST_ASSERT_TRUE(ws->run.app.prepared());
+    TEST_ASSERT_EQUAL_UINT32(0, ws->run.host.info().grants);
+    act(Action::kConfirm); // Default: run without the optional timer.
+    TEST_ASSERT_EQUAL_UINT32(0, ws->run.host.info().grants);
+    ws->run.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("ready", line);
+    checkRedraw();
+    rt.dispatchEvent(core::Event::makeAction(Action::kNext, ++now));
+    uikit::ConfirmDialog modal(1, "Program", "Test");
+    rt.compositor().setOverlay(&modal);
+    rt.tick(++now);
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_TRUE(ws->run.app.pending());
+    checkRedraw();
+    act(Action::kBack);
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+    TEST_ASSERT_TRUE(ws->programActive);
+    TEST_ASSERT_FALSE(ws->run.app.pending());
+    ws->run.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("denied", line);
+    checkRedraw();
+    act(Action::kConfirm);
+    TEST_ASSERT_FALSE(ws->programActive);
+    checkRedraw();
+    run(true);
+    TEST_ASSERT_TRUE(ws->programActive && ws->programV2);
+    act(Action::kBack); // Cancel even the fallback.
+    TEST_ASSERT_FALSE(ws->programActive);
+    checkRedraw();
+    run(true);
+    TEST_ASSERT_NOT_EQUAL(firstId, ws->run.host.info().id);
+    act(Action::kPrev); // Allow timing without changing the sleep policy.
+    checkRedraw();
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.topScreen()->sleepPolicy() == core::SleepPolicy::kFiles);
+    ws->run.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("ready", line);
+    act(Action::kNext);
+    const auto probes = sd.refreshCalls;
+    rt.tick(now += 998);
+    TEST_ASSERT_EQUAL_UINT(probes, sd.refreshCalls);
+    TEST_ASSERT_TRUE(ws->run.app.pending());
+    rt.compositor().setOverlay(&modal);
+    rt.tick(++now); // Deadline reached; don't dispatch behind a modal.
+    TEST_ASSERT_TRUE(ws->run.app.pending());
+    act(Action::kBack);
+    TEST_ASSERT_FALSE(ws->run.app.pending());
+    ws->run.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("done", line);
+    checkRedraw();
+    act(Action::kBack);
+
+    install(R"({"format":"INKAPP 2.0","id":"org.test","version":"1.0.0","name":"Countdown",
+        "requires":["timer"],"optional":[],"origins":[],"minimum":{},"vars":{},
+        "start":"p","pages":{"p":["running"]},"on":{
+        "start":[{"op":"timer.after","as":"t","args":{"delayMs":1500000}}],
+        "done:t":[],"fail:t":[]}})");
+    run(true);
+    act(Action::kConfirm);
+    TEST_ASSERT_FALSE(ws->programActive);
+    run(true);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(ws->run.app.pending());
+    TEST_ASSERT_TRUE(rt.topScreen()->sleepPolicy() == core::SleepPolicy::kDesk);
+    rt.tick(now += 310000);
+    TEST_ASSERT_FALSE(rt.sleepRequested());
+    TEST_ASSERT_TRUE(ws->run.app.pending());
+    rt.commands().pushSimple(core::CommandType::kEnterTransfer);
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    rt.commands().pushSimple(core::CommandType::kExitTransfer);
+    rt.processCommands();
+    ws = rt.arena().files();
+    TEST_ASSERT_TRUE(ws && !ws->programActive);
+    run(true);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    rt.tick(now += 1200000); // The old timer would have expired by now.
+    TEST_ASSERT_TRUE(ws->programActive && ws->run.app.pending());
+    rt.tick(now += 300000);
+    TEST_ASSERT_TRUE(ws->programActive && !ws->run.app.pending());
+    TEST_ASSERT_FALSE(rt.sleepRequested());
+    const auto sleepMinutes = rt.config().autoSleepMinutes;
+    rt.config().autoSleepMinutes = 0; // Check the policy boundary without leaving Files.
+    rt.tick(now += 299998);
+    TEST_ASSERT_TRUE(rt.topScreen()->sleepPolicy() == core::SleepPolicy::kDesk);
+    rt.tick(++now);
+    TEST_ASSERT_TRUE(rt.topScreen()->sleepPolicy() == core::SleepPolicy::kFiles);
+    act(Action::kBack);
+    run(true);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    sd.parts[0].state = core::PartitionState::kMountFailed;
+    rt.tick(now += 1500000);
+    TEST_ASSERT_FALSE(ws->programActive);
+    TEST_ASSERT_EQUAL_STRING("/", ws->currentDir);
+    sd.parts[0].state = core::PartitionState::kMounted;
+    rt.config().autoSleepMinutes = sleepMinutes;
+    act(Action::kBack);
+    act(Action::kConfirm);
+    act(Action::kNext);
+    if (mode == services::FileManagerMode::kDirectory) act(Action::kNext);
+    act(Action::kConfirm);
+    act(Action::kNext);
+    install("INKAPP 1\npage Test {n}\nnext add 1\nok exit");
+    act(Action::kPrev);
+    run();
+    TEST_ASSERT_TRUE(rt.arena().files()->previewActive());
+    act(Action::kBack);
+    act(Action::kNext);
+    run();
+    TEST_ASSERT_TRUE(rt.arena().files()->programActive);
+    rt.arena().files()->program.formatLine(0, line);
+    TEST_ASSERT_EQUAL_STRING("Test 0", line);
+    rt.commands().pushSimple(core::CommandType::kEnterTransfer);
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().transfer());
+    rt.commands().pushSimple(core::CommandType::kExitTransfer);
+    rt.processCommands();
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    run();
+    TEST_ASSERT_TRUE(rt.arena().files()->programActive);
+    TEST_ASSERT_TRUE(fs.isReadOnly("/mnt/mmcblk0p2"));
+    TEST_ASSERT_TRUE(fs.unmount("/mnt/mmcblk0p2"));
+    sd.parts[0].state = core::PartitionState::kMountFailed;
+    act(Action::kNext);
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    TEST_ASSERT_EQUAL_STRING("/", rt.arena().files()->currentDir);
+    TEST_ASSERT_EQUAL_STRING("/books/keep.txt", rt.config().lastBookPath);
+    TEST_ASSERT_EQUAL_UINT(0, flash.bookWrites);
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    act(Action::kHome);
+    TEST_ASSERT_NULL(rt.arena().files());
+}
+
+void test_files_sd_program_launch_recovery_and_redraw() {
+    checkSdProgram<296, 128>(services::FileManagerMode::kSimple);
+    checkSdProgram<400, 300>(services::FileManagerMode::kDirectory);
+}
+
 void test_files_bmp_navigation_cancellation_and_redraw() {
     checkBmpNavigation<296, 128>();
     checkBmpNavigation<400, 300>();
@@ -5545,6 +5844,8 @@ int main() {
     RUN_TEST(test_sd_book_and_fonts_load_only_on_demand);
     RUN_TEST(test_ui_font_default_uses_system_external_and_falls_back);
     RUN_TEST(test_files_screen_assigns_reading_and_ui_fonts_independently);
+    RUN_TEST(test_sd_program_validation_and_bounded_execution);
+    RUN_TEST(test_files_sd_program_launch_recovery_and_redraw);
     RUN_TEST(test_files_bmp_navigation_cancellation_and_redraw);
     RUN_TEST(test_files_recent_image_persists_only_successful_previews);
     RUN_TEST(test_files_jpeg_preview_navigation_and_cancel);

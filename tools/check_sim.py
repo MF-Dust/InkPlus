@@ -12,10 +12,13 @@ import sys
 
 
 def run_sim(exe: pathlib.Path, viewport: str, script: str, out_pbm: pathlib.Path,
-            image: pathlib.Path | None = None, rss: pathlib.Path | None = None) -> dict:
+            image: pathlib.Path | None = None, rss: pathlib.Path | None = None,
+            inkapp: pathlib.Path | None = None) -> dict:
     cmd = [str(exe), "--viewport", viewport, "--out", str(out_pbm)]
     if script:
         cmd.extend(["--script", script])
+    if inkapp:
+        cmd.extend(["--inkapp", str(inkapp)])
     if rss:
         cmd.extend(["--rss", str(rss)])
     if image:
@@ -145,6 +148,49 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
                      out_dir / f"reader_closed_{viewport}.pbm")
     assert closed["frameHash"] == indexed["frameHash"], "Menu dismissal left stale pixels"
     assert (out_dir / f"reader_closed_{viewport}.pbm").read_bytes() == (out_dir / f"indexed_{viewport}.pbm").read_bytes()
+
+    # Run the shipped file through the read-only simulated SD mount and the real action sheet.
+    examples = pathlib.Path(__file__).resolve().parents[1] / "examples"
+    program = examples / "counter.inkapp"
+    card = "confirm,next,next,confirm"
+    launch = card + ",confirm,confirm"
+
+    def program_frame(script: str, name: str) -> bytes:
+        path = out_dir / f"{program.stem}_{name}_{viewport}.pbm"
+        state = run_sim(exe, viewport, script, path, inkapp=program)
+        assert state["activeApp"] == 2, state
+        return path.read_bytes()
+
+    listing = program_frame(card, "files")
+    zero = program_frame(launch, "zero")
+    one = program_frame(launch + ",next", "one")
+    assert len({listing, zero, one}) == 3, "Counter did not respond to Next"
+    assert program_frame(launch + ",next,confirm", "reset") == zero
+    assert program_frame(launch + ",back", "back") == listing
+    assert program_frame(launch + ",next" * 11, "exit") == listing
+
+    program = examples / "inkapp-v2" / "score.inkapp"
+    score = program_frame(launch, "score")
+    point = program_frame(launch + ",next", "point")
+    won = program_frame(launch + ",next" * 3, "won")
+    assert len({listing, score, point, won}) == 4, "INKAPP 2 did not start, score and switch page"
+    assert program_frame(launch + ",next" * 3 + ",prev", "locked") == won
+    assert program_frame(launch + ",next" * 3 + ",confirm", "restart") == score
+    assert program_frame(launch + ",back", "return") == listing
+
+    program = examples / "inkapp-v2" / "pomodoro.inkapp"
+    prompt = program_frame(launch, "prompt")
+    assert program_frame(launch + ",confirm", "declined") == listing
+    assert program_frame(launch + ",back", "cancel") == listing
+    allow = launch + ",next,confirm"
+    ready = program_frame(allow, "ready")
+    running = program_frame(allow + ",next", "running")
+    paused = program_frame(allow + ",next,prev", "paused")
+    assert len({listing, prompt, ready, running, paused}) == 5, "Pomodoro state did not change"
+    assert program_frame(allow + ",next,prev,next", "resume") == running
+    assert program_frame(allow + ",next,confirm", "reset") == ready
+    assert program_frame(allow + ",next,back", "exit") == listing
+    assert program_frame(allow + ",next,back,confirm,confirm", "reopen") == prompt
 
     # 3c. Load a 200x100 bottom-up 24-bit BMP through Files. Check the
     # actual centered pixels so a blank frame or a loading screen cannot pass.
@@ -276,7 +322,7 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
         assert st["frameHash"] != settings_root["frameHash"], f"{page_cmd} did not render a subpage"
         seen_hashes.add(st["frameHash"])
 
-    print(f"[SIM] {viewport}: OK (8 screens + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
+    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard and Pomodoro + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
 
 
 def main() -> int:

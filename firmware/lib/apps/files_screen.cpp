@@ -26,6 +26,10 @@ bool isUnderSdPath(const char* path) {
     return path && vfs::parseSdPartitionPath(path, &number);
 }
 
+bool isSdProgram(const char* path) {
+    return vfs::hasExtensionIgnoreCase(path, ".inkapp") && isUnderSdPath(path);
+}
+
 bool isJpeg(const char* path) {
     return vfs::hasExtensionIgnoreCase(path, ".jpg") || vfs::hasExtensionIgnoreCase(path, ".jpeg");
 }
@@ -195,9 +199,20 @@ const char* formatDisplayName(const char* raw, char* buf, size_t cap) {
 // Keep the permanent screen in .bss instead of storing its buffers in the image.
 FilesScreen::FilesScreen() = default;
 
+core::SleepPolicy FilesScreen::sleepPolicy() const {
+    const auto* ws = workspace();
+    return ws && ws->programActive && ws->programV2 && ws->run.keepAwake
+               ? core::SleepPolicy::kDesk : core::SleepPolicy::kFiles;
+}
+
 const char* FilesScreen::barTitle() const {
     auto* ws = workspace();
-    if (ws && ws->previewActive() && list_.selected() < ws->count)
+    if (ws && ws->programActive && ws->programV2 && ws->run.app.prepared()) {
+        using namespace services::i18n;
+        return tr(langFromConfig(cfg_->locale), ws->run.app.required() ? StrId::kFilesTimerRequired
+                                                                      : StrId::kFilesTimerOptional);
+    }
+    if (ws && (ws->programActive || ws->previewActive()) && list_.selected() < ws->count)
         return ws->entries.nameAt(list_.selected());
     const auto lang = services::i18n::langFromConfig(cfg_ ? cfg_->locale : 0u);
     const char* title = nullptr;
@@ -292,7 +307,7 @@ const char* FilesScreen::partitionStateText(core::PartitionState state,
 
 void FilesScreen::releaseWorkspace(runtime::ScreenContext& ctx) {
     if (runtime::FilesWorkspace* ws = workspace()) {
-        stopPreview(ctx, *ws);
+        if (!ws->programActive) stopPreview(ctx, *ws);
         std::strcpy(savedDir_, ws->currentDir);
         savedSelected_ = list_.selected();
     }
@@ -525,7 +540,8 @@ bool FilesScreen::guardStorageDuringAction(runtime::ScreenContext& ctx) {
                   ctx.vfs.isMounted(prefix);
     }
     if (mounted) return true;
-    closePreview(ctx, *ws);
+    if (ws->programActive) ws->closeProgram();
+    else closePreview(ctx, *ws);
     const auto lang = services::i18n::langFromConfig(ctx.config.locale);
     (void)ctx.commands.push(core::Command::toast(
         services::i18n::tr(lang, services::i18n::StrId::kFilesSdRemoved)));
@@ -549,7 +565,8 @@ void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
 
     const bool isFont = vfs::hasExtensionIgnoreCase(entName, ".rfnt");
     const bool isDeleted = vfs::hasExtensionIgnoreCase(entName, ".del");
-    const bool isActiveBook = !isFont && !isDeleted && !isImage(ent, entName) &&
+    const bool program = (ctx.state.boardCaps & core::kCapSd) && isSdProgram(fullPath);
+    const bool isActiveBook = !program && !isFont && !isDeleted && !isImage(ent, entName) &&
                               ctx.config.lastBookPath[0] != '\0' &&
                               std::strcmp(ctx.config.lastBookPath, fullPath) == 0;
     const bool isActiveReadingFont = isFont &&
@@ -559,7 +576,7 @@ void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
                                 ctx.config.uiFontPath[0] != '\0' &&
                                 std::strcmp(ctx.config.uiFontPath, fullPath) == 0;
 
-    const uint8_t* titleIcon = fileIcon(ent, entName, isFont, isDeleted);
+    const uint8_t* titleIcon = program ? gfx::icons::kCpu16 : fileIcon(ent, entName, isFont, isDeleted);
     const char* items[4]{};
     const uint8_t* icons[4]{};
     const char* hints[4]{};
@@ -584,7 +601,7 @@ void FilesScreen::openFileActionSheet(runtime::ScreenContext& ctx) {
         icons[0] = gfx::icons::kRotateCcw16;
         hints[0] = nullptr;
     } else {
-        items[0] = tr(lang, StrId::kFilesOpen);
+        items[0] = tr(lang, program ? StrId::kCommonRun : StrId::kFilesOpen);
         icons[0] = titleIcon;
         hints[0] = isActiveBook ? tr(lang, StrId::kFilesTagReading) : nullptr;
     }
@@ -711,6 +728,58 @@ void FilesScreen::onPreviewEvent(const core::Event& ev, runtime::ScreenContext& 
     ctx.commands.push(core::Command::toast(services::i18n::tr(lang, services::i18n::StrId::kFilesSingleImage)));
 }
 
+void FilesScreen::askTimer(runtime::ScreenContext& ctx, const runtime::FilesWorkspace& ws) {
+    using namespace services::i18n;
+    const auto lang = langFromConfig(ctx.config.locale);
+    const char* items[] = {
+        tr(lang, ws.run.app.required() ? StrId::kCommonCancel : StrId::kFilesNoTimer),
+        tr(lang, StrId::kFilesTimerAwake), tr(lang, StrId::kFilesTimerOnly)
+    };
+    auto* sheet = ctx.overlaySlot.emplace<uikit::ActionSheet>(timerDialogId(), ws.run.app.name(),
+                                                             items, 3, 0, gfx::icons::kClock16);
+    ctx.compositor.setOverlay(sheet);
+}
+
+void FilesScreen::onAppEvent(const core::Event& ev, runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws) {
+    using Effect = runtime::inkapp::Program::Effect;
+    auto& run = ws.run;
+    const uint32_t now = ctx.state.nowMs;
+    run.host.advance(now);
+    if (run.keepAwake && now - run.awakeSince >= 30u * 60000u) run.keepAwake = false;
+    Effect effect;
+    if (run.app.prepared()) {
+        // Only the dismissed system sheet for this launch can authorize it.
+        if (ev.type != core::EventType::kDialogResult || ctx.compositor.activeOverlay() ||
+            ev.data.dialog.requestId != timerDialogId() || ev.data.dialog.targetScreenGen != ctx.screenGeneration) return;
+        const auto choice = ev.data.dialog.value;
+        if (!ev.data.dialog.accepted || choice < 0 || choice > 2 || (!choice && run.app.required())) {
+            ws.closeProgram();
+            ctx.compositor.invalidate(ctx.compositor.contentRect());
+            return;
+        }
+        if (!guardStorageDuringAction(ctx)) return;
+        if (choice) run.host.authorize();
+        run.keepAwake = choice == 1;
+        run.awakeSince = now;
+        effect = run.app.start() ? Effect::kRedraw : Effect::kError;
+    } else {
+        const bool tick = ev.type == core::EventType::kTick;
+        if (tick && (!run.app.pending() || ctx.compositor.activeOverlay() ||
+                     !run.host.ready(run.app.pendingCount()))) return;
+        if ((!tick && ev.type != core::EventType::kAction) || !guardStorageDuringAction(ctx)) return;
+        effect = tick ? run.app.tick() : run.app.handle(ev.data.action);
+    }
+    if (effect == Effect::kError) {
+        char error[core::Command::kTextCap];
+        const auto status = run.app.status();
+        INKSLIP_SNPRINTF_P(error, sizeof(error), INKSLIP_PSTR("%.24s:%u - %s"), run.app.eventName(),
+                           static_cast<unsigned>(status.detail), core::errorCodeTag(status.code));
+        ctx.commands.pushToast(error);
+    }
+    if (!run.app.active()) ws.closeProgram();
+    if (effect != Effect::kNone) ctx.compositor.invalidate(ctx.compositor.contentRect());
+}
+
 void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     cfg_ = &ctx.config;
     sd_ = ctx.sdStorage;
@@ -719,6 +788,19 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
     using services::i18n::tr;
     runtime::FilesWorkspace* ws = workspace();
     if (!ws) return;
+    if (ws->programActive) {
+        if (ws->programV2) {
+            onAppEvent(ev, ctx, *ws);
+            return;
+        }
+        if (ev.type != core::EventType::kAction || !guardStorageDuringAction(ctx)) return;
+        using Effect = runtime::SdProgram::Effect;
+        const auto effect = ev.data.action == core::Action::kBack ? Effect::kExit
+                                                                 : ws->program.handle(ev.data.action);
+        if (effect == Effect::kExit) ws->closeProgram();
+        if (effect != Effect::kNone) ctx.compositor.invalidate(ctx.compositor.contentRect());
+        return;
+    }
     if (ws->previewActive()) {
         onPreviewEvent(ev, ctx, *ws);
         return;
@@ -759,6 +841,26 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                 const auto& ent = ws->entries.items[list_.selected()];
                 if (ent.isDir) {
                     reloadDir(ctx, fullPath);
+                } else if ((ctx.state.boardCaps & core::kCapSd) && isSdProgram(fullPath)) {
+                    if (++programSession_ == 0) ++programSession_;
+                    const auto status = ws->openProgram(ctx.vfs, fullPath, programSession_);
+                    if (status.ok()) {
+                        if (ws->programActive && ws->programV2 && ws->run.app.prepared()) askTimer(ctx, *ws);
+                        ctx.compositor.invalidate(ctx.compositor.contentRect());
+                    } else if (guardStorageDuringAction(ctx)) {
+                        const char* reason = tr(lang, StrId::kFilesOpenFailed);
+                        char error[core::Command::kTextCap];
+                        if (ws->programV2) {
+                            INKSLIP_SNPRINTF_P(error, sizeof(error), INKSLIP_PSTR("INK2:%u - %s"),
+                                               static_cast<unsigned>(status.detail), core::errorCodeTag(status.code));
+                            reason = error;
+                        } else if (status.detail) {
+                            INKSLIP_SNPRINTF_P(error, sizeof(error), INKSLIP_PSTR("L%u - %s"),
+                                               static_cast<unsigned>(status.detail), reason);
+                            reason = error;
+                        }
+                        ctx.commands.pushToast(reason);
+                    }
                 } else if (isImage(ent, ws->entries.nameAt(list_.selected()))) {
                     openPreview(ctx, *ws, fullPath);
                 } else if (vfs::hasExtensionIgnoreCase(fullPath, ".del")) {
@@ -951,6 +1053,33 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     const int16_t top = compositor::SystemBar::heightFor(viewport);
     const core::Rect content{viewport.x, static_cast<int16_t>(viewport.y + top),
                              viewport.w, static_cast<int16_t>(viewport.h - top)};
+    if (ws && ws->programActive) {
+        if (!content.intersects(damage)) return;
+        if (ws->programV2 && ws->run.app.prepared()) {
+            // Keep the trusted source separate from the manifest name in the sheet.
+            char path[vfs::MountTable::kMaxPathLen];
+            if (buildSelectedPath(path, sizeof(path))) {
+                const auto px = font.pixelSize();
+                font.setTargetPixelSize(12);
+                font.drawTextEllipsis(canvas, content.x, static_cast<int16_t>(content.bottom() - 14),
+                                      content.w, path, true);
+                font.setTargetPixelSize(px);
+            }
+            return;
+        }
+        const uint8_t lines = ws->programV2 ? ws->run.app.lineCount() : ws->program.lineCount();
+        const int16_t step = static_cast<int16_t>(font.pixelSize() + (content.h >= 180 ? 12 : 6));
+        int16_t y = static_cast<int16_t>(content.y + (content.h - step * lines) / 2 +
+                                         (step - font.pixelSize()) / 2);
+        runtime::SdProgram::Line line;
+        for (uint8_t i = 0; i < lines; ++i) {
+            if (ws->programV2) ws->run.app.formatLine(i, line, sizeof(line));
+            else ws->program.formatLine(i, line);
+            font.drawTextCentered(canvas, content.x, y, content.w, line, true);
+            y += step;
+        }
+        return;
+    }
     if (ws && ws->previewActive()) {
         if (!content.intersects(damage)) return;
         if (ws->preview.ready()) {
@@ -1023,6 +1152,9 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
         char fullPath[vfs::MountTable::kMaxPathLen];
         const bool hasPath = vfs::joinPath(ws->currentDir, eName, fullPath, sizeof(fullPath));
+        if (hasPath && isSdProgram(fullPath)) {
+            return uikit::ListItemView::plain(displayName, tr(lang, StrId::kCommonRun), gfx::icons::kCpu16, true);
+        }
         const bool isReading = !isImage(e, eName) && hasPath && cfg_ && cfg_->lastBookPath[0] != '\0' &&
                                std::strcmp(cfg_->lastBookPath, fullPath) == 0;
         const bool isActiveFont = isFont && hasPath && cfg_ &&

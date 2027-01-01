@@ -7,6 +7,10 @@
 #include <type_traits>
 #include "image_preview.h"
 #include "rss_workspace.h"
+#include "sd_program.h"
+#include "inkapp_program.h"
+#include "inkapp_timer.h"
+#include "utf8.h"
 #include "book_state.h"
 #include "chapter_scanner.h"
 #include "document.h"
@@ -74,12 +78,68 @@ struct FilesWorkspace {
     uint32_t imageCompletedMs = 0u;
     uint8_t pendingImage = 0u;  // Directory index + 1, or zero when saved.
     bool saveImageWhenIdle = false;
+    bool programActive = false;
+    bool programV2 = false; // Also identifies the most recent load diagnostic.
     char currentDir[vfs::MountTable::kMaxPathLen]{};
     char storageText[36]{};  // Internal capacity at the simple root, partition title inside an SD root.
     vfs::VfsReadStream previewStream;
-    gfx::ImagePreview preview;
+    struct AppRun {
+        explicit AppRun(uint32_t id) : host(id) {}
+        inkapp::TimerHost host; // Construct first: app closes its host during destruction.
+        inkapp::Program app;
+        uint32_t awakeSince = 0;
+        bool keepAwake = false;
+    };
+    union {
+        gfx::ImagePreview preview;
+        SdProgram program;
+        AppRun run;
+    };
+    static_assert(sizeof(SdProgram) <= sizeof(gfx::ImagePreview) && sizeof(AppRun) <= sizeof(gfx::ImagePreview),
+                  "Program must fit the decoder slot");
 
-    bool previewActive() const { return previewStream.isOpen() || preview.ready(); }
+    FilesWorkspace() : preview() {}
+    ~FilesWorkspace() {
+        if (!programActive) preview.~ImagePreview();
+        else if (programV2) run.~AppRun();
+        else program.~SdProgram();
+    }
+    bool previewActive() const { return !programActive && (previewStream.isOpen() || preview.ready()); }
+
+    core::Status openProgram(vfs::MountTable& fs, const char* path, uint32_t sessionId) {
+        if (programActive || previewActive()) return core::Status::Fail(core::ErrorCode::kBusy);
+        programV2 = false;
+        if (!previewStream.open(fs, path)) return core::Status::Fail(core::ErrorCode::kIoError);
+        uint8_t prefix[4]{};
+        const auto size = previewStream.size();
+        if (!previewStream.readExact(0, prefix, size < sizeof(prefix) ? size : sizeof(prefix))) {
+            previewStream.close();
+            return core::Status::Fail(core::ErrorCode::kIoError);
+        }
+        // Only the original literal header can enter the v1 loader. Never retry a rejected v2 as v1.
+        programV2 = prefix[gfx::hasUtf8Bom(prefix, size) ? 3 : 0] != 'I';
+        preview.~ImagePreview();
+        programActive = true;
+        core::Status status;
+        if (programV2) {
+            new (&run) AppRun(sessionId);
+            status = run.app.prepare(previewStream, &run.host, inkapp::TimerHost::kGrant);
+            if (status && !(run.app.requested() & inkapp::TimerHost::kGrant)) status = run.app.start();
+        } else {
+            new (&program) SdProgram;
+            status = program.load(previewStream);
+        }
+        previewStream.close();
+        if (!status.ok() || (programV2 && !run.app.active() && !run.app.prepared())) closeProgram();
+        return status;
+    }
+    void closeProgram() {
+        if (!programActive) return;
+        if (programV2) run.~AppRun();
+        else program.~SdProgram();
+        new (&preview) gfx::ImagePreview();
+        programActive = false;
+    }
 };
 
 struct TransferWorkspace {

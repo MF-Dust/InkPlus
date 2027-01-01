@@ -645,6 +645,7 @@ int main(int argc, char** argv) {
     const char* script = "";
     const char* outPbm = "sim_preview.pbm";
     const char* rssPath = nullptr;
+    const char* programPath = nullptr;
     const char* imagePath = nullptr;
     const char* previewPath = nullptr;
     bool live = false;
@@ -653,7 +654,7 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--help") == 0) {
-            std::printf("Usage: native_sim [--viewport WxH] [--script actions] [--out file.pbm]\n"
+            std::printf("Usage: native_sim [--viewport WxH] [--inkapp file] [--script actions] [--out file.pbm]\n"
                         "       native_sim --live [--scale N] [--fps N] [--script actions]\n");
             std::printf("Live keys: arrows/WASD move, Enter/Space confirm, Esc/B back, H home, Q quit\n");
             return 0;
@@ -669,6 +670,9 @@ int main(int argc, char** argv) {
             script = argv[++i];
         } else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
             outPbm = argv[++i];
+        } else if (std::strcmp(argv[i], "--inkapp") == 0) {
+            if (programPath || i + 1 >= argc) return 2;
+            programPath = argv[++i];
         } else if (std::strcmp(argv[i], "--rss") == 0) {
             if (rssPath || i + 1 >= argc) return 2;
             rssPath = argv[++i];
@@ -745,6 +749,17 @@ int main(int argc, char** argv) {
     services::WeatherStore::save(weatherRec, wsnap);
 
     gSimRuntime.init(&gSimVfs, core::kCapWifi | core::kCapRtc | core::kCapTempHumi | core::kCapSd);
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> programFile(
+        programPath ? std::fopen(programPath, "rb") : nullptr, &std::fclose);
+    if (programPath) {
+        static SimMemBackend card;
+        if (!card.seedFile("/demo.inkapp", programFile.get()) || !gSimVfs.mount("/mnt/mmcblk0p1", &card, true)) {
+            std::fprintf(stderr, "Cannot mount program input %s\n", programPath);
+            return 2;
+        }
+        // Directory mode enumerates VFS mounts without a physical partition table.
+        gSimRuntime.config().fileManagerMode = static_cast<uint8_t>(services::FileManagerMode::kDirectory);
+    }
     apps::registerAllApps(gSimRuntime);
     runtime::BoardInfo simBoard;
     simBoard.boardName = "native_sim";
