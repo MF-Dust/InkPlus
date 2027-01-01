@@ -1,3 +1,141 @@
+# InkSlip v2 标准字库与阅读保存优化验收（2026-12-31）
+
+## 当前总目标与验收标准
+
+在匹配的 ESP8266 A7 上双读备份并校验，只升级正式应用，复位前确认其余扇区未变，验证已有配置启动、翻页和重开续读。**已完成授权范围内的实机短测与离线收尾。用户已结束本次实测，串口已关闭。** 以下两轮优化记录保留作历史对照。
+
+## 已完成改动清单
+
+- `tools/device.py` 的 `FLASH_IDS` 识别实测的 `20 40 16` 和 `5E 40 16`。`main` 在 `flash --backup` 写前比对整片，写后先校验程序，再核对程序末扇区之后的区域，全部通过才复位。
+- `tools/test_device.py` 的 `test_application_upgrade_checks_target_and_preserves_other_sectors` 覆盖两种型号、错误容量、未知型号、整片及保留区不一致、整扇区与跨扇区写入，按顺序检查每一步及失败时的停止位置。
+- [部署指南](docs/deployment.md) 更新升级命令、串口复位提示、Flash 门槛和 `fontBytes` 含义。[硬件验证记录](docs/hardware-validation.md#2026-12-31-标准字库与阅读保存优化复测) 分列实机、模拟条件与结果。本次离线收尾未改固件。
+
+## 已运行验证与真实结果
+
+- **PASS 单板升级**。两份 4 MiB 备份逐字节、SHA-256 和写前设备摘要一致。正式 `esp8266` BIN 为 789,712 B，静态 RAM 51,252 B。应用校验通过，复位前 `0x0C1000` 至 `0x3FFFFF` 与备份一致，包含 LittleFS。三次启动均读到原配置。
+- **PASS 实机短测**。用户确认文件界面复位为手动操作。前翻 6 次后返回首页，再次续读页码正确，未发现漏键。第 5 次翻页后栈余量 1,248 B，重开后 1,168 B。阅读最低空闲堆 25,432 B，最大连续块最低采样 25,752 B。重开后约 81 秒内 11 次采样稳定。无面板失败、超时、命令溢出或 WDT 复位。一次返回首页全刷为 2,665 ms，原因未测定。
+- **PASS A7 LX106 模拟存档复核**。UTF-8 和 UTF-16LE 各前翻 50 次，首尾开关菜单、重启续读第 51 页及回翻再前翻均逐帧一致。每份存档各 10 条 v4 BookState 通过身份、校验和与编码边界检查。两张模拟卡摘要不变。UTF-8 初次开菜单曾报 `RuntimeError: ('action c', 5, 6, [])`，独立存档完整重跑通过。
+- **PASS 测试与构建**。根目录 `python tools/test_device.py` 3/3、`python tools/test_drivers.py` 4/4。在 `firmware/` 运行 `python -m platformio test -e native_test` 167/167、`python -m platformio run -e native_sim`、`python ../tools/check_sim.py .pio/build/native_sim/program` 双尺寸通过。`python -m platformio run -e esp8266 -e a7_sim -e esp32 -e esp32c3 -e esp32s3 -j 9` 通过，五份 BIN 摘要与复核前相同。根目录 `python tools/check_budget.py esp8266 esp32 esp32c3 esp32s3 --check --top 2` 全部通过，数值见下方第二轮表格。
+- **PASS 离线产物**。在临时构建目录执行 `tools/device.py` 的 `images` 流程。正式镜像头、eboot CRC、链接分区和资源镜像解包回读通过。独立生成的 9,048 字形 ROM 数据逐字节一致。根目录 `python tools/gen_schema.py --check`、`python tools/gen_i18n.py --check`、`python tools/gen_ui_assets.py --check`、`node tools/check_web.mjs`、`git diff --check` 通过。Web 重新构建和单测 **NOT RUN**，未改 Web 或嵌入头。
+
+## 未完成事项与下一步第一条指令
+
+1. 本次工作已收尾。接手先运行 `git status --short --branch && git diff --stat`，保留两轮优化与本次验收改动。无需重新连板、刷写或重复已完成的测试。
+2. **PENDING HARDWARE VALIDATION**。若另行安排实测，按 HW-04、05、08、09、10 补测首页连续静置 60 秒、空白配置、实机 50 次翻页与菜单、写保护重试、卡内容比对、休眠唤醒、扫码和无线传书。ESP32 系列另需适配板验证 OTA 中断与恢复。
+
+## 关键约束与已排雷结论
+
+分支 `v2`，HEAD `089ba14`。未提交、未推送，保留未跟踪的 [ADR-0043](docs/adr/0043-rom-font-and-static-ram.md)。实机仅刷正式应用，未写资源镜像。`a7_sim` 仅供模拟。保留本机忽略目录中的私有备份，勿在交接或日志中披露设备标识、凭据和书名。重新开串口可能使板子复位。上次约定的实测已结束，本次离线复核未打开串口。
+
+---
+
+# InkSlip v2 RAM 与 ROM 优化第二轮
+
+## 当前总目标与验收标准
+
+以第一轮未提交版本为基线，降低 ESP8266 阅读保存路径的栈占用，四个目标的 BIN 与静态 RAM 均须下降，保留字形、分页、任务槽、队列和持久化格式，全部适用软件检查通过。
+
+**第二轮软件验收 PASS，实机 PENDING HARDWARE VALIDATION。** 分支 `v2`，HEAD 为 `089ba14`。保留工作区两轮未提交改动和未跟踪的 [ADR-0043](docs/adr/0043-rom-font-and-static-ram.md)。本节以最终镜像复测为准，第一轮与更早记录保留在下方。
+
+## 已完成改动清单
+
+- `firmware/lib/reader/text_paginator.{h,cpp}` 的 `LineSpan` 缩至 4 B，`PageLayout::lineStart` 从 32 位页首还原行首。`firmware/lib/apps/{reader_render,rss_screen}.cpp` 使用排版时计算的对齐标志。保持每页 24 行、每行 80 个字符。
+- `firmware/lib/core/{cooperative_task,command_queue}.h` 移除任务槽未读回的进度和状态，提供命令入队辅助函数。`firmware/lib/runtime/app_runtime.cpp`、`firmware/lib/apps/reader_screen.{cpp,h}` 和 `firmware/lib/apps/reader_render.cpp` 缩短临时命令的栈占用，独立生成 `showBookInfo` 的文本。
+- `firmware/lib/vfs/{mount_table,record_store}.{h,cpp}` 让 `VfsReadStream` 和 `VfsRecordStore` 复用自持的规范化路径，`makePath` 追加固定后缀。每次访问重新检查挂载，改名验证两端和写保护。公开入口仍规整输入。
+- `firmware/lib/services/config_store.cpp` 的 `loadSingleFile` 检查文件后才进入 `parseConfigFile`，避免文件状态查询与解析缓冲同时占栈。
+- `firmware/test/test_{apps,input_services,reader,runtime,vfs}/test_main.cpp` 覆盖翻页保存与写保护重试的持久记录回读、配置主文件缺失和为空、64 KiB 后的 UTF-16 排版、任务进度与取消、命令复制与溢出，以及卸载、重挂、跨卷和最长路径。更新 `docs/architecture-v2.md`、`docs/adr/0043-rom-font-and-static-ram.md` 及本文件。
+
+## 已运行验证与真实结果
+
+**构建与预算 PASS**　在 `firmware/` 运行 `python -m platformio run -e esp8266 -e a7_sim -e esp32 -e esp32c3 -e esp32s3 -j 9`，根目录运行 `python tools/check_budget.py esp8266 esp32 esp32c3 esp32s3 --check --top 20`。表中单位为 B。标准字库为 9,048 字形。ESP8266 相对原始 `089ba14` 合计节省 29,616 B BIN 和 1,256 B 静态 RAM。
+
+| 目标 | BIN 第一轮 → 第二轮 | Flash 余量 | 静态 RAM 第一轮 → 第二轮 | RAM 余量 |
+| --- | ---: | ---: | ---: | ---: |
+| ESP8266 | 789,904 → 789,712 | 35,288 | 51,368 → 51,252 | 1,996 |
+| ESP32 | 1,151,056 → 1,150,304 | 54,696 | 74,296 → 74,176 | 40,512 |
+| ESP32-C3 | 1,164,016 → 1,163,984 | 41,016 | 58,036 → 57,924 | 56,764 |
+| ESP32-S3 | 1,096,352 → 1,095,536 | 109,464 | 73,948 → 73,828 | 40,860 |
+
+- **测试 PASS**　在 `firmware/` 运行 `python -m platformio test -e native_test`，167/167。根目录 `python tools/test_drivers.py`，4/4。原生测试在退出前读回 BookState，确认第 5、10 次保存成功，第 15 次只读失败保留上一次记录，第 20 次重试成功。
+- **模拟 PASS**　在 `firmware/` 运行 `python -m platformio run -e native_sim` 和 `python ../tools/check_sim.py .pio/build/native_sim/program`，296×128 与 400×300 通过。ASan、UBSan 下对照 80,817 页和 1,938,801 行一致。两种内置字库、外置 RFNT 和 318 组二维码对照均通过。
+- **生成物 PASS**　根目录 `python tools/gen_schema.py --check`、`python tools/gen_i18n.py --check`、`python tools/gen_ui_assets.py --check`、`node tools/check_web.mjs`、`git diff --check`。Web 重新构建与单测 NOT RUN，未改 Web 或嵌入头。
+- **A7 LX106 PASS**　最终模拟 BIN 为 784,208 B。阅读与重开 19 帧、前翻 10 页再回翻 10 页并重开 29 帧、菜单 25 帧逐字节一致。20 次翻页的 4 条 v4 记录校验通过且与基线相同，模拟 SD 校验值不变。传书 18 帧中 14 帧相同，另 4 帧只在会话字段和相应二维码区域变化。STA 控制台 HTTP 200，AP 切换和退出通过。
+- **栈与堆**　ESP8266 第五次翻页改名分支的六个栈帧合计 1,472 → 1,008 B，未含后端与中断。A7 最低栈余量分别为短程阅读与重开 800 → 1,168 B，20 次翻页与重开 784 → 1,216 B，菜单 1,312 → 1,664 B，传书 1,312 → 1,424 B。阅读最低空闲堆 25,152 → 25,272 B，最大块最低采样 25,792 → 25,912 B。空白存档启动栈余量 1,312 → 1,664 B，**同一份已有配置重启 1,152 → 1,136 B**。详细对照见 ADR-0043。
+
+## 未完成事项与下一步第一条指令
+
+1. 软件验收已完成。下次先执行 `git status --short --branch && git diff --stat`，保留两轮改动。缺少已授权的匹配板卡时无需重复实施本轮优化。
+2. 获得匹配板卡和明确授权后，按 [硬件验证记录](docs/hardware-validation.md) HW-04、05、08、09、10 对比空白与已有配置启动、SD 中文连续翻页、写保护与恢复、重开页码、真实扫码和无线传书。记录最低堆、最大块、栈余量、按键丢失、翻页延迟及 WDT，核对阅读期间 SD 只读和进度完整性。
+3. ESP32 系列另测 OTA 中断、重试和重启后的配置及阅读进度。ESP8266 OTA 保持禁用。
+
+## 关键约束与已排雷结论
+
+- 未提交、推送、打开串口或刷机。`a7_sim` 只用于模拟。未调整预算、编译参数、字形覆盖和按键逻辑。禁止在日志和交接中记录会话凭据。
+- 合并 AppRuntime 布尔值没有降低对象大小。单独禁止内联 BookState 保存没有降低嵌套峰值。配置解析与文件查询分开后，已有配置启动时仍比第一轮少 16 B 栈余量。尝试改用 VfsReadStream 后进一步降至 1,120 B，未采用。
+- 基线与候选的按键脚本都曾超时。最终镜像阅读与菜单分别出现过 `RuntimeError: ('action b', ...)` 和 `RuntimeError: ('action p', ...)`，独立存档完整重跑通过。传书旧脚本的固定坐标曾报 `AssertionError: (2, 21067)`，复核时按实际布局及数字字形的着墨范围检查。未解码或记录配对码。
+- 第一轮基线产物位于 `/tmp/inkplus-memory-round2-base-0nr808/`。最终临时验证目录 `/tmp/inkplus-round2.80FIB8pu/recheck-LJhb5V/final/` 含 `report.log`、`boot.log`、`native.log`、`a7/verify_frames.py`、`a7/check_records.py` 与独立模拟结果。原生排版和字库对照见其上一级目录。临时目录可被系统清理。
+
+---
+
+# InkSlip v2 RAM 与 ROM 优化第一轮（2026-12-31）
+
+## 当前总目标与验收标准
+
+优先降低 ESP8266 的静态 RAM 和固件 BIN 占用，同时让 ESP32、ESP32-C3、ESP32-S3 在相同配置下也有净收益。保留功能、9,048 个标准字形、缓存和队列容量，四目标均须通过既有资源预算与适用回归测试。
+
+**第一轮软件验收已通过，实机验证待完成。** 分支 `v2`，基线和当前 HEAD 均为 `089ba14`。优化尚未提交。除本交接外有 22 个已跟踪文件改动和 1 个未跟踪的 ADR。接手时保留全部工作区成果。下方的时钟及更早记录仅供查阅。
+
+## 已完成改动清单
+
+- `tools/gen_builtin_fonts.py` 的 `encode_columns`、`generate_emergency_font` 和 `firmware/lib/gfx/emergency_font.cpp`、`firmware/lib/gfx/emergency_font.h` 的 `EmergencyFont` 按左 4 列、右 7 列分别去重。每 16 个字形一组，`columnIndex` 和 `rowBits` 定位并恢复单个字形，测宽不解码位图。
+- `firmware/lib/gfx/qr_code.cpp`、`firmware/lib/gfx/qr_code.h` 的 `QrCode::encode` 和 `isFunction` 按坐标判断功能区、直接构造字节码字，只清零有效网格。版本表移入 Flash。`firmware/lib/apps/apps_registry.cpp` 的 `registerAllApps` 逐个构造描述符，避免重复的常驻初始化数据。
+- `firmware/lib/runtime/app_runtime.cpp`、`firmware/lib/runtime/app_runtime.h`、`firmware/lib/runtime/screen.h` 和 `firmware/lib/apps/reader_screen.cpp` 移除 `AppState::pendingBookPath`。`pushScreen`、`replaceScreen` 仅在 `onEnter` 期间通过 `ScreenContext::requestedBookPath` 借用命令路径。Reader 自持路径供恢复使用。
+- `firmware/lib/reader/text_paginator.h` 将 `LineSpan` 从 12 B 缩至 8 B，保留每页 24 行和每行 80 个字符的容量。`firmware/lib/reader/book_repository.cpp` 的 `bindBookStateStore` 在写入前结束临时路径缓冲的生命周期，保留旧路径记录回退和身份校验。
+- `tools/gen_i18n.py` 的 `generate_fw_source` 和生成文件 `firmware/lib/services/i18n_generated.cpp` 将 8 个轮换槽按最长 UTF-8 文案加结束符定宽，当前每槽 52 B，校验上限仍为 64 B。
+- `firmware/test/test_apps/test_main.cpp` 增加 `test_open_book_path_is_scoped_to_reader_entry`。`firmware/test/test_gfx/test_main.cpp` 增加 `test_qr_byte_mode_version_boundaries_and_reuse`。`firmware/test/test_m0_foundation/test_main.cpp` 增加 `test_rom_font_reconstructs_repeated_and_unique_columns`。`firmware/test/test_reader/test_main.cpp` 增加 `test_line_span_keeps_full_length_and_break_across_window` 和 `test_book_repository_rebinds_to_legacy_state_after_invalid_primary`。
+- 新增 [docs/adr/0043-rom-font-and-static-ram.md](docs/adr/0043-rom-font-and-static-ram.md)，目前未跟踪。同步 `docs/adr/README.md`、`docs/architecture-v2.md`、`GLOSSARY.md` 和 `tools/fonts/fusion-pixel/README.md`。本次交接仅更新 `HANDOFF.md`。
+
+## 已运行验证与真实结果
+
+**构建与预算 PASS**　在 `firmware/` 运行 `python -m platformio run -e esp8266 -e esp32 -e esp32c3 -e esp32s3 -e a7_sim`。基线与优化版均在独立空目录构建，优化版与工作区的 BIN 大小、静态 RAM 和各段大小一致。根目录运行 `python tools/check_budget.py esp8266 esp32 esp32c3 esp32s3 --check`，写交接时再次通过。以下单位均为 B，余量按构建门槛计算。
+
+| 目标 | BIN 基线 → 当前 | Flash 余量 | 静态 RAM 基线 → 当前 | RAM 余量 |
+| --- | ---: | ---: | ---: | ---: |
+| esp8266 | 819,328 → 789,904 | 35,096 | 52,508 → 51,368 | 1,880 |
+| esp32 | 1,180,240 → 1,151,056 | 53,944 | 74,520 → 74,296 | 40,392 |
+| esp32c3 | 1,192,992 → 1,164,016 | 40,984 | 58,260 → 58,036 | 56,652 |
+| esp32s3 | 1,125,408 → 1,096,352 | 108,648 | 74,172 → 73,948 | 40,740 |
+
+ESP8266 节省 29,424 B Flash 和 1,140 B 静态 RAM。`.rodata` 减少 820 B，`.bss` 减少 320 B，`.data` 和 IRAM 不变。ELF 显示 `drawQrCard` 栈帧 640 → 464 B，`persistProgress` 304 → 240 B，`dispatchEvent` 144 → 160 B。
+
+- **原生测试 PASS**　在 `firmware/` 运行 `python -m platformio test -e native_test`，最终 163/163。根目录 `python tools/test_drivers.py` 通过 4/4。
+- **原生模拟 PASS**　在 `firmware/` 运行 `python -m platformio run -e native_sim` 和 `python ../tools/check_sim.py .pio/build/native_sim/program`，296×128、400×300 均通过。
+- **生成与检查 PASS**　根目录运行 `python tools/gen_schema.py --check`、`python tools/gen_i18n.py --check`、`python tools/gen_ui_assets.py --check`、`node tools/check_web.mjs` 和 `git diff --check`。Web 源码和嵌入头未修改，Web 重新构建与单测 NOT RUN。
+- **逐项对照 PASS**　ASan、UBSan 下遍历 U+0000 至 U+10FFFF，标准字库 9,048 字形从 148,229 B 降至 119,576 B，精简字库 534 字形从 10,328 B 降至 10,190 B。两套字库各自的覆盖、字宽、尺寸、偏移、像素和标识不变。标准外置 RFNT 逐字节一致。三种输入模式各测 1 至 106 B，318 组二维码矩阵一致。
+- **A7 LX106 模拟 PASS**　使用独立存档和模拟 SD。前翻 4 页、回翻 4 页、再翻一页退出，重开精确恢复第二页。阅读 19 帧和菜单 25 帧逐字节一致，SD 镜像校验值未变。传书 18 帧中 14 帧一致，其余 4 帧仅会话配对码、热点信息和对应二维码区域变化。STA 返回 HTTP 200，控制台内容与本地构建一致，AP 二维码双向切换和退出通过。
+
+| A7 流程 | 最低空闲堆 | 最大连续块最低值 | 最低栈余量 |
+| --- | ---: | ---: | ---: |
+| 阅读与重开 | 24,000 → 25,152 | 24,640 → 25,792 | 944 → 992 |
+| 传书 | 22,304 → 23,456 | 22,064 → 23,216 | 1,216 → 1,312 |
+
+**实机 PENDING HARDWARE VALIDATION**　未打开串口或刷写设备。最低空闲堆包含刷新期间的采样，最大连续块仅在遥测上报时采样。尚无实机翻页耗时、Wi-Fi 堆栈或 OTA 峰值结论。
+
+## 未完成事项与下一步第一条指令
+
+1. 若继续第二轮优化，先在根目录执行 `git status --short --branch && git diff --stat && python tools/check_budget.py esp8266 esp32 esp32c3 esp32s3 --check --top 20`。阅读 ADR-0043，保存当前未提交版本的 ELF、MAP 和 BIN 作为新基线。缺少产物时先按上方命令构建。
+2. 优先检查 ESP8266 的 `gRuntime`、`gReader` 与第 5 次翻页自动保存时的嵌套栈开销。分别测量静态 RAM、BIN、运行堆和栈。用相同字库及配置复跑上方回归，避免重复实施第一轮优化。
+3. 有匹配板卡和明确授权后，按 [docs/hardware-validation.md](docs/hardware-validation.md) 复测 SD 中文翻页延迟、进度恢复、扫码、真实无线传书及 ESP32 系列 OTA。记录最低空闲堆、最大连续块、最低栈余量，检查错误恢复和进度完整性。
+
+## 关键约束与已排雷结论
+
+- 保留未提交和未跟踪文件。未经授权不提交、推送、开串口或刷机。`a7_sim` 仅供模拟。不要记录凭据或传书会话中的敏感内容。
+- 构建门槛以 `tools/check_budget.py` 为准。`resource_budget.h` 中的原始 Flash 目标值与 ADR-0040 后的标准固件门槛不同。本轮没有修改任何预算或编译参数。使用相同的更纱黑体 SC 补齐 214 字，避免因缺字产生虚假体积收益。`emergency_font_data.inc` 由构建钩子生成，受 Git 忽略。
+- 最初样书正文重复导致基线报 `AssertionError: (0, 83)`。改用每页内容不同的中文测试文本，保留原断言。两版模拟器都曾出现 `RuntimeError: ('action c', ...)` 等按键超时。改为每 40 ms 重申按下状态、只释放一次后，两版都完成 25 帧对照。未修改固件按键逻辑。
+- 本机临时验证目录 `/tmp/inkplus-memory.joCI22dU/verify-dMFJw2/` 保留 `base.json`、`clean.json`、`final.json`、`exhaustive.sh` 与 `retest/` 下的模拟脚本和结果，可能被系统清理。长期依据见 ADR-0043 与仓库测试。
+
+---
+
 # InkSlip v2 桌面时钟优化（2026-12-31）
 
 ## 当前总目标与验收标准

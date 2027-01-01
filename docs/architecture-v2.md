@@ -35,7 +35,7 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | `AppRegistry` | 最多 10 个 `AppModuleDescriptor`；空 Screen 或满载时注册失败 |
 | Screen 栈 | 深度 6；满栈拒绝压入，底层不可弹出；重入已存在单例时回退至该层 |
 | `CommandQueue<8>` | 满队计溢出；关键命令可淘汰最旧的可丢弃项（如 Toast/全刷），仍满则返回 `false` |
-| `TaskRunner` | 2 槽、按世代取消；单次预算 4,096 单位（8 ms 提示值） |
+| `TaskRunner` | 2 槽，各存任务指针和所属 Screen 世代。按世代取消，`stepOnce` 可返回当次进度。单次预算 4,096 单位（8 ms 提示值） |
 | `OverlaySlot` | 单对象复用槽（<= 512 B），编译期校验尺寸与对齐 |
 
 错误模型采用 4 B `core::Status` 与内联 `Result<T>`，将机器错误码与严重级别（可恢复 / 需用户干预 / 致命）和 UI 文案分离；诊断计数与最近错误驻留 RAM（[ADR-0015](adr/0015-zero-heap-error-and-fault-recovery.md)、[ADR-0016](adr/0016-cooperative-bounded-tasks.md)）。
@@ -119,8 +119,12 @@ FilesScreen 每次载入简易模式根列表时统计一次内部存储容量�
 
 - **文档与身份**：`BookRepository` 通过 `IDocument` 打开 `TxtDocument`（UTF-8 / UTF-16 LE/BE）；`BookIdentity` 结合文件长度与头/中/尾各最多 256 B（64 B 分块读取）采样，支持移动后按内容键复用 `BookState`（v4，字节偏移按编码边界对齐，[ADR-0017](adr/0017-book-identity-and-cache-invalidation.md)、[ADR-0021](adr/0021-book-middle-sample.md)）。
 - **分页与章节**　`PageIndex` 在 RAM 中环形保留最近 128 个已建立索引的页首偏移，按逻辑页码二分定位。只有从首页开始且未回绕的连续索引可以写入 v4 缓存。跳页按 Tick 逐页补建并支持取消。章节扫描单片最多 512 B，上限 64 章。
+- **页内排版**　Reader 和 RSS 的 `PageLayout` 保留 32 位页首与下一页偏移。最多 24 行，每行最多 80 个字符。`LineSpan` 用 4 B 记录页内字节偏移、可见字节数、硬换行和两端对齐标志。绘制通过 `lineStart()` 恢复行首在输入流中的绝对偏移。位图和行布局不写入 PageIndex。
 - **连续翻页**　上次翻页还在等待绘制时，再次收到翻页动作会先用 `TextPaginator` 排版当前页。每次有效翻页都更新阅读进度和计数，面板忙时帧缓冲保持不变，空闲后由合成器提交最新画面。
-- **双字库链**：界面（`uiFontPath`，`AppRuntime` 常驻 8 槽缓存）与阅读（`readingFontPath`，位于 `ReaderWorkspace`）分离，同时最多 2 个字库流；空路径均默认尝试 `/usr/fonts/fusion12.rfnt`，缺失或损坏时回退内嵌 ~14 KB `Emergency Font`（[ADR-0018](adr/0018-resource-delivery-and-offline-recovery.md)、[ADR-0024](adr/0024-ui-and-reading-font-split.md)、[ADR-0025](adr/0025-default-ui-external-font.md)）。
+- **打开与恢复**　`OpenBook` 命令持有路径。`ScreenContext::requestedBookPath` 仅在 `onEnter()` 期间借用，Reader 复制到自己的 `bookPath_` 供挂起后恢复。没有显式路径时使用配置中的上次阅读路径。保存进度时，`VfsRecordStore` 先复制规范化的记录路径，随后释放临时路径缓冲，再执行写入。
+- **路径生命周期**　`VfsReadStream` 与 `VfsRecordStore` 各自持有规范化路径，副本路径只追加固定后缀。挂载表在单次调用中借用路径，每次访问重新选择挂载点并检查读写权限，改名时验证新旧两端属于同一挂载。通用 VFS 入口继续规范化原始输入。
+- **双字库链**　界面（`uiFontPath`，`AppRuntime` 常驻 8 槽缓存）与阅读（`readingFontPath`，位于 `ReaderWorkspace`）最多同时打开 2 个字库流。空路径均默认尝试 `/usr/fonts/fusion12.rfnt`，缺失或损坏时回退内嵌 `Emergency Font`（[ADR-0018](adr/0018-resource-delivery-and-offline-recovery.md)、[ADR-0024](adr/0024-ui-and-reading-font-split.md)、[ADR-0025](adr/0025-default-ui-external-font.md)）。
+- **内嵌字库**　默认标准字集含 9,048 个字形，当前数据占 119,576 B Flash。等宽字形按左 4 列和右 7 列分别去重。绘制时按索引恢复单个字形，测量字宽无需解码。外置 RFNT 和分页使用的字库标识保持不变（[ADR-0040](adr/0040-rom-embedded-standard-cjk-font.md)、[ADR-0043](adr/0043-rom-font-and-static-ram.md)）。
 
 ## 传书、配置与硬件电源
 
@@ -130,17 +134,17 @@ FilesScreen 每次载入简易模式根列表时统计一次内部存储容量�
 
 ## 资源预算
 
-定义见 [resource_budget.h](../firmware/lib/core/resource_budget.h)，检查脚本为 [check_budget.py](../tools/check_budget.py)（单位：B）：
+下表列出 [check_budget.py](../tools/check_budget.py) 对标准固件的构建门槛，单位为 B。[ADR-0040](adr/0040-rom-embedded-standard-cjk-font.md) 调整了含标准字库的 BIN 上限。[resource_budget.h](../firmware/lib/core/resource_budget.h) 中的 `flashTargetCeilingBytes` 沿用原始目标值。
 
 | Capability Profile | 目标 | BIN 上限 / 槽位参考 | 静态 RAM 上限 / 总量 | 单帧缓冲 |
 | --- | --- | ---: | ---: | ---: |
-| `kBaseline8266` | `esp8266`（296×128） | 678,900 / 1,044,464 | 53,248 / 81,920 | 4,736 |
-| `kCompactEsp32` | `esp32c3`（296×128） | 1,055,130 / 1,507,328 | 114,688 / 327,680 | 4,736 |
-| `kLargeEsp32` | `esp32`、`esp32s3`（400×300） | 1,055,130 / 1,507,328 | 114,688 / 327,680 | 15,000 |
+| `kBaseline8266` | `esp8266`（296×128） | 825,000 / 1,044,464 | 53,248 / 81,920 | 4,736 |
+| `kCompactEsp32` | `esp32c3`（296×128） | 1,205,000 / 1,507,328 | 114,688 / 327,680 | 4,736 |
+| `kLargeEsp32` | `esp32`、`esp32s3`（400×300） | 1,205,000 / 1,507,328 | 114,688 / 327,680 | 15,000 |
 
 - **ESP32 系列**采用 `-fno-exceptions`、Newlib Nano 和 LTO。C3 另启用 `-msave-restore` 和 `-fno-inline-functions-called-once`（[ADR-0036](adr/0036-rss-reading.md)）。固件界面用整数和字符串格式化小数，避免依赖浮点 `printf`（[ADR-0031](adr/0031-esp32-flash-budget.md)）。
 - **共享与固定结构**：`WorkArena` <= 8,704 B（按最大独占成员含对齐仅计一次）、`OverlaySlot` <= 512 B、`CommandQueue<8>` <= 1,280 B；常驻 UI 字库缓存计入 `AppRuntime`。
-- **界面文案**　`tools/gen_i18n.py` 合并重复的固件短文案，在 Flash 中用 16 位 UTF-8 字节偏移定位。生成时检查总容量不超过 65,536 B。ESP8266 继续使用原有的 8 个 64 B 临时槽，样书正文仍可分段读取。
+- **界面文案**　`tools/gen_i18n.py` 合并固件短文案，用 16 位偏移访问最多 65,536 B 的 Flash 文本池。ESP8266 保留 8 个轮换槽，生成器按最长 UTF-8 文案加结束符确定槽宽，当前为 52 B，上限为 64 B。样书正文单独分段读取。
 - **ESP8266 栈与段布局**：4 KiB 栈下单个局部缓冲 <= 256 B；只读表进 `PROGMEM`，> 128 B 静态缓冲零初始化进 `.bss`（预算脚本同时检查 > 1,024 B 的 `.data` 对象）。运行期堆/最大块/栈余量须通过 `IResourceTelemetry` 实机实测（[ADR-0013](adr/0013-resource-budget-and-telemetry.md)）。
 
 ## 阶段与验收

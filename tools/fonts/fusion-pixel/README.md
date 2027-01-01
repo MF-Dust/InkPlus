@@ -8,7 +8,7 @@ InkSlip 使用未经修改的简体中文等宽 TTF，来自 [Fusion Pixel Font 
 
 | 输出 | 字符来源与用途 |
 | --- | --- |
-| Emergency Font（ROM 内嵌） | 默认包含 `standard` 字符集（GB2312 + 补充字符 + ASCII + 界面文案，9,048 字形，约 145 KB PROGMEM、0 B 静态 RAM）。无需 MicroSD 或 LittleFS 资源镜像即可开箱完整阅读；传 `--emergency-charset minimal` 可退回旧的仅 UI 精简模式（约 10 KB） |
+| Emergency Font（ROM 内嵌） | 默认包含 `standard` 字符集（GB2312 + 补充字符 + ASCII + 界面文案，9,048 字形，[分列去重](../../../docs/adr/0043-rom-font-and-static-ram.md)后占 119,576 B PROGMEM、0 B 静态 RAM）。无需 MicroSD 或 LittleFS 资源镜像即可开箱完整阅读；传 `--emergency-charset minimal` 可退回旧的仅 UI 精简模式（约 10 KB） |
 | External Font，`standard` | 生成器默认选项，覆盖 GB2312、[补充字符](../../full_font_extra.txt)和界面字符中的可用字形。适合空间紧张的设备 |
 | External Font，`full` | 从源字体的映射中选取可用字形，排除预组合韩文音节和控制字符等。标准 LittleFS 安装镜像使用此选项 |
 
