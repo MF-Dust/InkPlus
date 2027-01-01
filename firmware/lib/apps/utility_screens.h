@@ -59,7 +59,7 @@ private:
     const services::Config* config_ = nullptr;
     uint16_t lastIndoorGen_ = 0;
     uint16_t lastWeatherGen_ = 0;
-    bool lastSyncing_ = false;
+    services::WeatherSyncState lastSyncState_ = services::WeatherSyncState::kIdle;
     bool validTime_ = false;
     bool lastStale_ = false;
 };

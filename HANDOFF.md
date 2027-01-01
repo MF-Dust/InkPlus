@@ -1,5 +1,50 @@
 # InkSlip v2 界面信息密度优化交接（2026-12-31）
 
+本节记录相对 `772ef0e` 的未提交改动。软件验收已完成，下面的“双栏外壳阶段”与更早记录仅供追溯。离线[界面对照页](firmware/sim_out/ui-review.html)在本机模拟器输出目录，可切换双尺寸固件、桌面和手机截图。该文件由 Git 忽略，不随固件发布。
+
+## 当前总目标与验收标准
+
+让 Web 五个页面在手机和桌面上完整呈现主要内容，让 296x128 与 400x300 固件界面可读、可操作，保持按键行为、局刷与全绘逐字节一致、离线包和四目标原预算。
+
+## 已完成改动清单
+
+- `web/src/styles/{layout,components}.css` 和 `web/src/panels/{FilesPanel,FontsPanel,DevicePanel}.tsx` 调整侧栏与快捷按钮互斥显示、文件大小列对齐、筛选数量、长文件名与弹窗换行、当前字体摘要和设备预览。`web/src/api.ts` 的 `mockPbm` 改为写入真实换行，修复模拟预览无法解析。
+- `web/src/panels/{StandbyPanel,SettingsPanel}.tsx` 调整壁纸与预览、城市搜索、三日预报以及八组设置的排布。壁纸子页重新挂载时重绘画布，保存区显示未保存数或错误数。`firmware/src/net/web_ui_html.h` 由 `npm run build:fw` 生成。
+- `firmware/lib/apps/{launcher_screen,files_screen,settings_screen,rss_screen}.cpp` 和 `firmware/lib/uikit/widgets.{cpp,h}` 调整首页图标、续读文件扩展名、列表行高和主次文本宽度。设置六组同屏，RSS 在视口变化后重算列表位置。
+- `firmware/lib/apps/{reader_screen,reader_render,reader_menu}.cpp` 与 `firmware/lib/apps/reader_screen_internal.h` 调整菜单摘要和阅读底栏，正文、目录标题、底栏绘制与失效坐标均相对视口。`firmware/lib/uikit/dialogs.cpp` 在无需滚动计数的 ActionSheet 和 OptionPicker 中只失效 3 px 焦点列。
+- `firmware/lib/apps/{weather_screen,transfer_screen}.cpp`、`firmware/lib/apps/utility_screens.h`、`firmware/lib/compositor/system_bar.{cpp,h}` 与 `firmware/lib/runtime/screen.h` 调整天气范围、配对信息、顶栏位置及 UTF-8 截断。天气直接从空闲转为错误时也更新状态。
+- `firmware/test/test_{apps,compositor_uikit}/test_main.cpp` 增加六组设置循环、天气失败恢复、偏移视口逐行比对、多字节标题、两类弹窗焦点与全绘一致性断言。
+
+## 已运行验证与真实结果
+
+- PASS 在 `web/` 运行 `npm run typecheck`、`npm test`（16/16）、`npm run build:fw`。根目录 `node tools/check_web.mjs` 通过，188,741 B 原文，59,952 / 61,440 B gzip。生成头解压后与 HTML 一致，五个 BIN 各包含一份相同的压缩数据。
+- PASS WebKit 模拟数据覆盖中英文、320 至 1440 px 共 17 种宽度、578 个页面状态。另测 7 种宽度的长文件名、筛选、设备预览和壁纸反色后切换便签及天气再返回，预览逐像素恢复。1280 px 中文文件大小列右边缘统一为 777 px，天气面板高度从 1,636 降至 1,105 px。离线对照页 36 组图片均加载成功。
+- PASS 在 `firmware/` 运行 `python -m platformio test -e native_test`（157/157）、`python -m platformio run -e native_sim`、`python ../tools/check_sim.py .pio/build/native_sim/program`。双尺寸回归通过。偏移视口测试修复前分别在 RSS、Reader 发生 `Memory Mismatch`，修复后通过。
+- PASS 根目录 `python tools/test_drivers.py`（4/4）、`python tools/gen_schema.py --check`、`python tools/gen_i18n.py --check`、`python tools/gen_ui_assets.py --check` 和 `git diff --check`。
+- PASS 在 `firmware/` 运行 `python -m platformio run -e a7_sim -e esp8266 -e esp32 -e esp32c3 -e esp32s3 -j 9`，根目录 `python tools/check_budget.py esp8266 esp32 esp32c3 esp32s3 --check --top 2`。四目标的 gRuntime 和 gFb 均在零初始化段。同配置基线与本次结果均以字节计。
+
+| 目标 | BIN 基线 → 本次 | Flash 预算余量 | 静态 RAM 基线 → 本次 | RAM 预算余量 |
+| --- | ---: | ---: | ---: | ---: |
+| ESP8266 | 818,496 → 819,648 | 5,352 | 52,492 → 52,496 | 752 |
+| ESP32 | 1,179,136 → 1,180,448 | 24,552 | 74,520 → 74,520 | 40,168 |
+| ESP32-C3 | 1,191,968 → 1,193,168 | 11,832 | 58,268 → 58,268 | 56,420 |
+| ESP32-S3 | 1,124,576 → 1,125,632 | 79,368 | 74,172 → 74,172 | 40,516 |
+
+- PASS A7 LX106 用 814,192 B 模拟镜像和两份独立临时存档。文件、RSS 空状态、时钟天气、设置和详情往返共 24 次按键、25 帧。传书路径 17 次按键、18 帧，HTTP 200 且解压后网页逐字节一致。首次误以为默认 STA 可切换二维码，等待新帧超时。复测 STA 保持静态，在模拟设置中关闭自动连接后，热点二维码切换只改变左侧 3,588 个像素，回切整帧一致。两实例均已退出。
+
+## 未完成事项与下一步第一条指令
+
+1. PENDING HARDWARE VALIDATION。确认匹配板卡并取得授权后，按 `docs/hardware-validation.md` 复测设置焦点辨识、长文件名、弹窗关闭、传书扫码、真实 RTC 与天气同步、残影、按键到显像延迟及功耗。记录最小空闲堆、最大连续块与栈余量。
+2. 若需复查软件结果，先看 `git status --short` 和本机对照页。临时验证脚本和日志在 `/tmp/ink-ui.gC4MUrlH/verify/`，可随系统清理失效。
+
+## 关键约束与已排雷结论
+
+保留当前工作区，未提交或推送。未开串口、未刷机。A7 仅用于模拟，默认连接模拟 STA，RTC 未就绪。模拟数据不能替代实机电流、残影和内存水位测量。保持单帧、零堆、现有交互与预算，勿手改生成头。
+
+---
+
+# 双栏外壳阶段（历史记录）
+
 本节是当前任务的最新交接，优先于下方固件性能历史。用户要求继续优化其他界面部分，并将范围写入交接文件。目标覆盖 Web 控制台全部页面和固件端主要 Screen / Overlay 的信息布局，充分利用桌面 Web 宽度、296x128 基线屏幕与 400x300 大屏，同时保持离线包、单帧绘制、局刷一致性、内存预算和现有交互不变。
 
 ## 当前总目标与验收标准

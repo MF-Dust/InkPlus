@@ -16,6 +16,11 @@ inline int16_t statusBarHeightFor(core::Rect viewport) {
     return viewport.h >= 200 ? kLargeStatusBarH : kStatusBarH;
 }
 
+inline core::Rect statusBarBounds(core::Rect viewport) {
+    const int16_t h = statusBarHeightFor(viewport);
+    return {viewport.x, static_cast<int16_t>(viewport.bottom() - h), viewport.w, h};
+}
+
 inline services::i18n::Lang activeLang(const services::Config* cfg) {
     return services::i18n::langFromConfig(cfg ? cfg->locale : 0u);
 }
@@ -109,7 +114,7 @@ inline TocRows buildTocRows(const reader::ChapterScanner& chapters, uint32_t doc
     return r;
 }
 
-inline int16_t summaryHeight(core::Rect vp) { return vp.w < 200 ? 64 : 34; }
+inline int16_t summaryHeight(core::Rect vp) { return vp.w < 200 ? 66 : (vp.w >= 360 ? 44 : 36); }
 
 inline const gfx::IFontSource* readerFallbackSource(const gfx::FontRenderer& font) {
     const gfx::IFontSource* fallback = font.fallbackSource();

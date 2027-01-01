@@ -53,7 +53,7 @@ public:
     const SystemBarState& state() const { return state_; }
 
     core::Rect bounds(core::Rect viewport) const {
-        return {0, 0, viewport.w, heightFor(viewport)};
+        return {viewport.x, viewport.y, viewport.w, heightFor(viewport)};
     }
 
     void render(gfx::Canvas& canvas, const gfx::FontRenderer& font,

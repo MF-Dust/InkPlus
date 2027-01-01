@@ -25,7 +25,8 @@ struct TransferLayout {
     int16_t passStep;
     int16_t urlStep;
     int16_t pinLblStep;
-    int16_t medH;
+    gfx::DisplayNumeralSize pinSize;
+    int16_t pinH;
     int16_t infoY;
     bool large;
 };
@@ -33,26 +34,28 @@ struct TransferLayout {
 TransferLayout computeTransferLayout(core::Rect viewport, bool ap, bool hasApPass) {
     TransferLayout l{};
     const int16_t top = compositor::SystemBar::heightFor(viewport);
-    l.content = {0, top, viewport.w, static_cast<int16_t>(viewport.h - top)};
-    l.large = (viewport.h >= 200);
+    l.content = {viewport.x, static_cast<int16_t>(viewport.y + top), viewport.w,
+                 static_cast<int16_t>(viewport.h - top)};
+    l.large = viewport.h >= 200 && viewport.w >= 360;
     const int16_t margin = compositor::SystemBar::marginXFor(viewport);
     const int16_t maxQrW = static_cast<int16_t>((viewport.w * 40) / 100);
     const int16_t qrSide = l.content.h < maxQrW ? l.content.h : maxQrW;
     const int16_t infoWidth = viewport.w - qrSide - 2 * margin;
-    l.divX = ap ? qrSide + 2 * margin : infoWidth;
-    l.qrArea = {static_cast<int16_t>(ap ? margin : l.divX + margin), top, qrSide, l.content.h};
-    l.infoArea = {static_cast<int16_t>(ap ? l.divX : 0), top, infoWidth, l.content.h};
+    l.divX = viewport.x + (ap ? qrSide + 2 * margin : infoWidth);
+    l.qrArea = {static_cast<int16_t>((ap ? viewport.x : l.divX) + margin), l.content.y, qrSide, l.content.h};
+    l.infoArea = {ap ? l.divX : viewport.x, l.content.y, infoWidth, l.content.h};
     l.infoX = l.infoArea.x + margin;
     l.infoW = static_cast<uint16_t>(infoWidth - margin * 2);
 
     l.lineStep = l.large ? 26 : 16;
     l.passStep = hasApPass ? l.lineStep : 0;
-    l.urlStep = l.large ? 26 : 14;
-    l.pinLblStep = l.large ? 16 : 0;
-    l.medH = static_cast<int16_t>(gfx::displayNumeralsHeight(gfx::DisplayNumeralSize::kMedium));
+    l.urlStep = l.large ? 36 : 18;
+    l.pinLblStep = l.large ? 20 : 0;
+    l.pinSize = l.large ? gfx::DisplayNumeralSize::kMedium150 : gfx::DisplayNumeralSize::kMedium;
+    l.pinH = gfx::displayNumeralsHeight(l.pinSize);
     const int16_t infoBlockH = static_cast<int16_t>(
-        l.lineStep + l.passStep + l.urlStep + l.pinLblStep + l.medH);
-    const int16_t bandBottom = static_cast<int16_t>(viewport.h - (l.large ? 34 : 18));
+        l.lineStep + l.passStep + l.urlStep + l.pinLblStep + l.pinH);
+    const int16_t bandBottom = static_cast<int16_t>(viewport.bottom() - (l.large ? 34 : 18));
     const int16_t availableInfoH = static_cast<int16_t>(bandBottom - l.content.y);
     l.infoY = l.content.y + (availableInfoH > infoBlockH ? (availableInfoH - infoBlockH) / 2 : 0);
     return l;
@@ -181,24 +184,24 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
         const char* pinLbl = tr(lang, StrId::kTransferPinLabel);
         const uint16_t lblW = font.measureText(pinLbl);
-        const uint16_t pinW = gfx::measureDisplayNumerals(pinFmt, gfx::DisplayNumeralSize::kMedium);
+        const uint16_t pinW = gfx::measureDisplayNumerals(pinFmt, lay.pinSize);
         if (lay.large) {
             font.drawText(canvas, lay.infoX, cy, pinLbl, true);
-            cy = static_cast<int16_t>(cy + 16);
-            gfx::drawDisplayNumerals(canvas, lay.infoX, cy, pinFmt, gfx::DisplayNumeralSize::kMedium, true);
-            cy = static_cast<int16_t>(cy + lay.medH);
+            cy = static_cast<int16_t>(cy + lay.pinLblStep);
+            gfx::drawDisplayNumerals(canvas, lay.infoX, cy, pinFmt, lay.pinSize, true);
+            cy = static_cast<int16_t>(cy + lay.pinH);
         } else if (static_cast<uint16_t>(lblW + 8u + pinW) <= lay.infoW) {
-            font.drawText(canvas, lay.infoX, static_cast<int16_t>(cy + lay.medH - 12), pinLbl, true);
+            font.drawText(canvas, lay.infoX, static_cast<int16_t>(cy + (lay.pinH - 12) / 2), pinLbl, true);
             gfx::drawDisplayNumerals(canvas, static_cast<int16_t>(lay.infoX + static_cast<int16_t>(lblW) + 8),
-                                     cy, pinFmt, gfx::DisplayNumeralSize::kMedium, true);
-            cy = static_cast<int16_t>(cy + lay.medH);
+                                     cy, pinFmt, lay.pinSize, true);
+            cy = static_cast<int16_t>(cy + lay.pinH);
         } else {
             std::snprintf(line, sizeof(line), "%s: %s", pinLbl, pinFmt);
             font.drawTextEllipsis(canvas, lay.infoX, cy, lay.infoW, line, true);
             cy = static_cast<int16_t>(cy + 14);
         }
 
-        const int16_t hintY = static_cast<int16_t>(viewport.h - (lay.large ? 22 : 13));
+        const int16_t hintY = static_cast<int16_t>(viewport.bottom() - (lay.large ? 26 : 15));
         if (hintY > cy + 2) {
             canvas.drawDottedHLine(lay.infoX, static_cast<int16_t>(hintY - 3),
                                    static_cast<int16_t>(lay.infoW), 2, true);

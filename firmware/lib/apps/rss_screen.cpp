@@ -12,19 +12,26 @@ using runtime::ScreenContext;
 using services::i18n::StrId;
 using services::i18n::tr;
 
+core::Rect contentArea(core::Rect viewport) {
+    const int16_t barH = compositor::SystemBar::heightFor(viewport);
+    return {viewport.x, static_cast<int16_t>(viewport.y + barH),
+            viewport.w, static_cast<int16_t>(viewport.h - barH)};
+}
+
+void configureList(RssWorkspace& ws, core::Rect viewport) {
+    const int16_t articleH = viewport.h >= 200 ? uikit::ListView::defaultRowHeightFor(viewport) : 18;
+    ws.list.configure(contentArea(viewport), ws.articles ? ws.index.count + 1 : ws.count,
+                      ws.articles ? articleH : uikit::ListView::spaciousRowHeightFor(viewport));
+}
+
 void showList(RssWorkspace& ws, ScreenContext& ctx, bool articles, uint16_t selected) {
     ws.articles = articles;
     ws.reading = false;
     const core::Rect curVp = ctx.compositor.viewport();
     const core::Rect listVp = curVp.h > curVp.w ? core::Rect{curVp.x, curVp.y, curVp.h, curVp.w} : curVp;
-    const int16_t barH = compositor::SystemBar::heightFor(listVp);
-    const core::Rect listArea{listVp.x, static_cast<int16_t>(listVp.y + barH),
-                              listVp.w, static_cast<int16_t>(listVp.h - barH)};
-    ws.list.configure(listArea, articles ? ws.index.count + 1 : ws.count,
-                      articles ? (listVp.h >= 200 ? 26 : 18)
-                               : uikit::ListView::spaciousRowHeightFor(listVp));
+    configureList(ws, listVp);
     ws.list.setSelected(selected);
-    ctx.compositor.invalidate(listArea);
+    ctx.compositor.invalidate(ws.list.area());
 }
 
 bool canUpdate(const ScreenContext& ctx) {
@@ -106,9 +113,7 @@ void readPage(RssWorkspace& ws, ScreenContext& ctx, uint16_t offset, bool wantPo
         (wantPortrait && curVp.w > curVp.h)
             ? core::Rect{curVp.x, curVp.y, curVp.h, curVp.w}
             : curVp;
-    const int16_t barH = compositor::SystemBar::heightFor(targetVp);
-    const core::Rect area{targetVp.x, static_cast<int16_t>(targetVp.y + barH),
-                          targetVp.w, static_cast<int16_t>(targetVp.h - barH)};
+    const auto area = contentArea(targetVp);
     auto& win = ws.window;
     const size_t left = ws.article.end - offset;
     const size_t want = left < sizeof(win.bytes) ? left : sizeof(win.bytes);
@@ -383,20 +388,18 @@ void RssScreen::onEvent(const core::Event& ev, ScreenContext& ctx) {
 
 void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                        core::Rect viewport, core::Rect damage) {
-    const auto* ws = workspace();
+    auto* ws = workspace();
     if (!ws) return;
-    const int16_t barH = compositor::SystemBar::heightFor(viewport);
-    const core::Rect contentArea{viewport.x, static_cast<int16_t>(viewport.y + barH),
-                                 viewport.w, static_cast<int16_t>(viewport.h - barH)};
-    const auto area = ws->reading ? contentArea : ws->list.area();
+    const auto area = contentArea(viewport);
     if (!area.intersects(damage)) return;
+    if (!ws->reading && ws->list.area() != area) configureList(*ws, viewport);
     if (!ws->count) {
         uikit::drawEmptyState(canvas, font, area, gfx::icons::kBookOpen24,
                               tr(lang_, StrId::kRssEmpty), tr(lang_, StrId::kRssSetup));
         return;
     }
     if (ws->reading) {
-        drawPage(*ws, canvas, font, contentArea);
+        drawPage(*ws, canvas, font, area);
         return;
     }
     const auto phase = ws->shownPhase;

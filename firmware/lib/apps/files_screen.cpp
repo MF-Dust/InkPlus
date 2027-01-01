@@ -174,14 +174,15 @@ void FilesScreen::formatBarTitle(char* out, size_t cap) const {
         return;
     }
     const size_t len = std::strlen(title);
-    if (len > 18u) {
+    if (len >= cap && cap > 4u) {
         const char* slash = std::strrchr(title, '/');
         if (slash && slash > title && slash[1] != '\0') {
-            std::snprintf(out, cap, ".../%s", slash + 1);
+            std::memcpy(out, ".../", 4u);
+            gfx::copyUtf8Truncated(out + 4, cap - 4u, slash + 1);
             return;
         }
     }
-    std::snprintf(out, cap, "%s", title);
+    gfx::copyUtf8Truncated(out, cap, title);
 }
 
 runtime::FilesWorkspace* FilesScreen::workspace() const {
@@ -432,7 +433,8 @@ void FilesScreen::syncList(core::Rect viewport) {
     lastViewport_ = viewport;
     const int16_t top = compositor::SystemBar::heightFor(viewport);
     const int16_t rowH = uikit::ListView::spaciousRowHeightFor(viewport);
-    const core::Rect area{0, top, viewport.w, static_cast<int16_t>(viewport.h - top)};
+    const core::Rect area{viewport.x, static_cast<int16_t>(viewport.y + top),
+                          viewport.w, static_cast<int16_t>(viewport.h - top)};
     // The last two rows at either root are navigation entries.
     const bool root = ws && (simpleView_ == kSimpleRoot ||
                             (simpleView_ == kSimpleNone && std::strcmp(ws->currentDir, "/") == 0));

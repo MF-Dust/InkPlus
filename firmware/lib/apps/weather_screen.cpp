@@ -8,6 +8,7 @@
 #include "display_time.h"
 #include "progmem.h"
 #include "system_bar.h"
+#include "utf8.h"
 
 namespace apps {
 
@@ -27,24 +28,10 @@ void formatI18n(char* out, size_t cap, const char* fmt, Args... args) {
 
 void formatWeatherTitle(char* out, size_t cap, const char* title, const char* city) {
     if (!out || cap == 0u) return;
-    if (city && city[0] != '\0') {
-        std::snprintf(out, cap, "%s - %s", title, city);
-        // Avoid splitting a multi-byte UTF-8 sequence at the truncation boundary.
-        size_t len = std::strlen(out);
-        if (len > 0u && (static_cast<uint8_t>(out[len - 1u]) & 0xC0u) == 0x80u) {
-            size_t start = len - 1u;
-            while (start > 0u && (static_cast<uint8_t>(out[start]) & 0xC0u) == 0x80u) --start;
-            const uint8_t lead = static_cast<uint8_t>(out[start]);
-            size_t expected = 1u;
-            if ((lead & 0xE0u) == 0xC0u) expected = 2u;
-            else if ((lead & 0xF0u) == 0xE0u) expected = 3u;
-            else if ((lead & 0xF8u) == 0xF0u) expected = 4u;
-            if (start + expected > len) out[start] = '\0';
-        } else if (len > 0u && static_cast<uint8_t>(out[len - 1u]) >= 0xC0u) {
-            out[len - 1u] = '\0';
-        }
-    } else {
-        std::snprintf(out, cap, "%s", title);
+    const size_t n = gfx::copyUtf8Truncated(out, cap, title);
+    if (city && city[0] && n + 3u < cap) {
+        std::memcpy(out + n, " - ", 3);
+        if (!gfx::copyUtf8Truncated(out + n + 3u, cap - n - 3u, city)) out[n] = '\0';
     }
 }
 
@@ -67,7 +54,7 @@ WeatherLayout weatherLayout(core::Rect vp, const runtime::AppState& st) {
     const bool sensor = (st.boardCaps & core::kCapTempHumi) != 0;
     const bool hasRows = st.weather.hasData() && st.weather.forecastCount != 0u;
     const int16_t statusH = large ? 28 : 16;
-    const int16_t statusPad = large ? 2 : 2;
+    constexpr int16_t statusPad = 2;
 
     if (!hasRows && !sensor) {
         const core::Rect cur{static_cast<int16_t>(vp.x + margin), static_cast<int16_t>(vp.y + top),
@@ -153,16 +140,12 @@ void drawCurrent(gfx::Canvas& canvas, const gfx::FontRenderer& font, const Weath
     // Condition + optional range
     const char* condition = w.condCode ? services::i18n::weatherConditionName(lang, w.condCode) : w.condition;
     const bool hasRange = w.minTenths != WeatherSnapshot::kTempUnset && w.maxTenths != WeatherSnapshot::kTempUnset;
-    char condLine[40]{};
+    char range[20]{};
     if (hasRange) {
-        char rng[20];
-        INKSLIP_SNPRINTF_P(rng, sizeof(rng), INKSLIP_PSTR("%d/%d%s"),
+        INKSLIP_SNPRINTF_P(range, sizeof(range), INKSLIP_PSTR("%d/%d%s"),
                            services::WeatherStore::roundTenths(w.minTenths),
                            services::WeatherStore::roundTenths(w.maxTenths),
                            layout.large ? uikit::kUnitCelsius : degOnly);
-        INKSLIP_SNPRINTF_P(condLine, sizeof(condLine), INKSLIP_PSTR("%s %s"), condition, rng);
-    } else {
-        std::snprintf(condLine, sizeof(condLine), "%s", condition);
     }
 
     // Humidity + wind
@@ -203,7 +186,22 @@ void drawCurrent(gfx::Canvas& canvas, const gfx::FontRenderer& font, const Weath
     font.drawText(canvas, static_cast<int16_t>(tx + digitsW + 1), tempY, chosenUnit, true);
 
     const int16_t condY = static_cast<int16_t>(tempY + digitsH + (layout.large ? 16 : 3));
-    drawCenteredClipped(canvas, font, area.x, condY, area.w, condLine);
+    // Keep the complete range visible even when the localized condition is long.
+    if (hasRange) {
+        const int16_t rw = static_cast<int16_t>(font.measureText(range));
+        const int16_t cw = static_cast<int16_t>(font.measureText(condition));
+        const int16_t gap = layout.large ? 8 : 4;
+        const int16_t room = area.w - rw - gap;
+        if (room > 0 && cw) {
+            const int16_t inset = room > cw ? (room - cw) / 2 : 0;
+            font.drawTextEllipsis(canvas, area.x + inset, condY, room, condition, true);
+            font.drawText(canvas, area.right() - inset - rw, condY, range, true);
+        } else {
+            drawCenteredClipped(canvas, font, area.x, condY, area.w, range);
+        }
+    } else {
+        drawCenteredClipped(canvas, font, area.x, condY, area.w, condition);
+    }
 
     if (layout.large && hasHumi && hasWind) {
         const int16_t humiY = static_cast<int16_t>(condY + px + 14);
@@ -491,7 +489,7 @@ void WeatherScreen::onEnter(runtime::ScreenContext& ctx) {
     config_ = &ctx.config;
     lastIndoorGen_ = ctx.state.indoorSampleGen;
     lastWeatherGen_ = ctx.state.weatherGen;
-    lastSyncing_ = ctx.state.weatherSync.state == services::WeatherSyncState::kSyncing;
+    lastSyncState_ = ctx.state.weatherSync.state;
     validTime_ = ctx.state.timeValid;
     lastStale_ = ctx.state.timeValid && ctx.state.weather.isStale(ctx.state.utcSeconds);
     if (ctx.config.weatherSyncEnabled) ctx.commands.push(core::Command::syncWeather(false));
@@ -504,7 +502,7 @@ void WeatherScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) 
         const auto& st = ctx.state;
         const bool stale = st.timeValid && st.weather.isStale(st.utcSeconds);
         const bool syncing = st.weatherSync.state == services::WeatherSyncState::kSyncing;
-        const bool statusChanged = syncing != lastSyncing_ || (!syncing && stale != lastStale_) ||
+        const bool statusChanged = st.weatherSync.state != lastSyncState_ || (!syncing && stale != lastStale_) ||
                                    (st.timeValid != validTime_ && st.weather.hasData() &&
                                     st.weather.updatedUtcSec != 0u);
         const bool indoorChanged = st.indoorSampleGen != lastIndoorGen_;
@@ -517,7 +515,7 @@ void WeatherScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) 
         }
         lastWeatherGen_ = st.weatherGen;
         lastIndoorGen_ = st.indoorSampleGen;
-        lastSyncing_ = syncing;
+        lastSyncState_ = st.weatherSync.state;
         lastStale_ = stale;
         validTime_ = st.timeValid;
     } else if (ev.type == core::EventType::kAction) {

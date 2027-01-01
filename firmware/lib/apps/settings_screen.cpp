@@ -478,8 +478,9 @@ void SettingsScreen::syncList(core::Rect viewport) {
     const int16_t top = compositor::SystemBar::heightFor(viewport);
     const bool detail = activeGroup_ >= 0 || infoPage_ != 0u;
     const int16_t split = detail ? (viewport.w >= 360 ? 112 : 80) : 0;
+    // Keep all six groups visible. A wrap then changes only the focus strip.
     const int16_t rowH = detail ? uikit::ListView::defaultRowHeightFor(viewport)
-                                : uikit::ListView::spaciousRowHeightFor(viewport);
+                                : static_cast<int16_t>((viewport.h - top) / kGroupCount);
     list_.configure({static_cast<int16_t>(viewport.x + split), static_cast<int16_t>(viewport.y + top),
                      static_cast<int16_t>(viewport.w - split), static_cast<int16_t>(viewport.h - top)},
                     activeItemCount(), rowH);
@@ -1156,7 +1157,8 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         canvas.drawBitmap1BppProgmem(viewport.x + width / 2 - 8, mid - 30, icon, 16, 16, true);
         const uint8_t prev = font.pixelSize();
         font.setTargetPixelSize(12);
-        font.drawTextCentered(canvas, viewport.x, mid - 6, width, barTitle(), true);
+        // SystemBar already names the open group. Keep its parent in the left column.
+        font.drawTextCentered(canvas, viewport.x, mid - 6, width, tr(lang, StrId::kSettingsTitle), true);
         if (!infoPage_) {
             char count[12];
             INKSLIP_SNPRINTF_P(count, sizeof(count), INKSLIP_PSTR("%02u / %02u"),

@@ -2052,6 +2052,13 @@ void checkWeatherLayout(core::BoardCaps caps) {
     font.setTargetPixelSize(px);
     checkDigits("22.5");
     checkStatus("更新 21:15");
+    // A rejected sync can finish before the screen ever observes kSyncing.
+    st.weatherSync.state = services::WeatherSyncState::kError;
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+    checkStatus("error", true);
+    st.weatherSync.state = services::WeatherSyncState::kOk;
+    TEST_ASSERT_TRUE(render() == core::RefreshMode::kPartialRect);
+    checkStatus("更新 21:15");
     // Verify aligned droplet icon + right-aligned POP % and hi° columns across all 3 rows.
     const int rightRail = rightX + rightW;
     const int popColW = font.measureText("100%");
@@ -3254,6 +3261,99 @@ void test_menu_navigation_shares_clean_interval() {
     TEST_ASSERT_FALSE(rt.compositor().scheduler().periodicFullCleanEnabled());
 }
 
+template <int16_t W, int16_t H>
+void verify_settings_group_overview() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().locale = 1;
+    static gfx::StaticFramebuffer<W, H> fb, reference;
+    auto canvas = fb.makeCanvas();
+    auto full = reference.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    rt.start(canvas.bounds(), 1000u);
+    rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    const auto initial = fb;
+    // Every group, including the wrap back to Reading, fits without scrolling.
+    for (unsigned i = 1; i <= 6; ++i) {
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, 1000u + i));
+        TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kPartialRect);
+        TEST_ASSERT_TRUE(panel.lastDirty.w <= 8);
+        rt.compositor().invalidateFull(true);
+        rt.render(full, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(reference.bytes, fb.bytes, sizeof(fb.bytes));
+    }
+    TEST_ASSERT_EQUAL_MEMORY(initial.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
+void test_settings_group_overview_fits_without_scrolling() {
+    verify_settings_group_overview<296, 128>();
+    verify_settings_group_overview<400, 300>();
+}
+
+template <int16_t W, int16_t H>
+void verify_inset_viewport() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    const char* path = "/books/12345678901234567890123456789中文-long-reading-title.txt";
+    const char* book = "Chapter 1\nText inside the viewport\nSecond line\n";
+    TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>(book), std::strlen(book)));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    std::strcpy(rt.config().lastBookPath, path);
+    rt.config().readerStatusBarEnabled = true;
+    static gfx::StaticFramebuffer<W, H> origin;
+    static gfx::StaticFramebuffer<W + 16, H + 16> inset;
+    auto canvas = origin.makeCanvas();
+    auto shifted = inset.makeCanvas();
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panel;
+    rt.start(canvas.bounds(), 1000u);
+    auto compare = [&](const char* name) {
+        rt.render(canvas, font, panel);
+        shifted.clear();
+        auto& comp = rt.compositor();
+        comp.setViewport({8, 8, W, H});
+        comp.commit(shifted, font, panel);
+        for (int y = 0; y < H; ++y) {
+            TEST_ASSERT_EQUAL_MEMORY_MESSAGE(origin.bytes + y * (W / 8),
+                inset.bytes + (y + 8) * (W / 8 + 2) + 1, W / 8, name);
+        }
+        comp.setViewport(canvas.bounds());
+    };
+    compare("Launcher");
+    for (auto id : {core::AppId::kFiles, core::AppId::kSettings, core::AppId::kWeather,
+                    core::AppId::kTransfer, core::AppId::kRss, core::AppId::kClock}) {
+        rt.commands().push(core::Command::pushApp(id));
+        rt.processCommands();
+        TEST_ASSERT_TRUE(rt.topScreen()->appId() == id);
+        compare(rt.topScreen()->barTitle());
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kBack));
+    }
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.topScreen()->appId() == core::AppId::kReader);
+    char title[32];
+    rt.topScreen()->formatBarTitle(title, sizeof(title));
+    TEST_ASSERT_EQUAL_STRING("12345678901234567890123456789", title);
+    compare("Reader");
+}
+
+void test_screen_content_tracks_viewport_origin() {
+    verify_inset_viewport<296, 128>();
+    verify_inset_viewport<400, 300>();
+}
+
 void test_list_scroll_at_view_edges_stays_partial_refresh() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -3816,6 +3916,8 @@ int main() {
     RUN_TEST(test_files_bmp_bad_file_removed_sd_and_retry);
     RUN_TEST(test_files_simple_mode_and_multi_partition_navigation);
     RUN_TEST(test_list_scroll_at_view_edges_stays_partial_refresh);
+    RUN_TEST(test_settings_group_overview_fits_without_scrolling);
+    RUN_TEST(test_screen_content_tracks_viewport_origin);
     RUN_TEST(test_menu_navigation_shares_clean_interval);
     return UNITY_END();
 }

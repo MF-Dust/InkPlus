@@ -948,7 +948,8 @@ static void verify_opaque_dialogs_partial_parity() {
     comp.setScreen(&bg, true);
     comp.commit(cPart, font, panel);
 
-    auto checkOverlay = [&](compositor::IOverlay* ov, std::initializer_list<core::Action> actions) {
+    auto checkOverlay = [&](compositor::IOverlay* ov, std::initializer_list<core::Action> actions,
+                            bool markerOnly = false) {
         TEST_ASSERT_TRUE(ov->opaque());
         comp.setOverlay(ov);
         comp.commit(cPart, font, panel);
@@ -958,6 +959,7 @@ static void verify_opaque_dialogs_partial_parity() {
             TEST_ASSERT_TRUE(ov->onAction(a, res, dismissed));
             TEST_ASSERT_FALSE(dismissed);
             const core::Rect dmg = ov->actionDamage(cPart.bounds());
+            if (markerOnly) TEST_ASSERT_EQUAL_INT16(3, dmg.w);
             const uint32_t callsBefore = bg.renderCalls;
             comp.invalidate(dmg);
             comp.commit(cPart, font, panel);
@@ -976,10 +978,14 @@ static void verify_opaque_dialogs_partial_parity() {
     checkOverlay(slot.emplace<uikit::ConfirmDialog>(1u, "Sleep", "Save and sleep?", "Cancel", "OK", false),
                  {core::Action::kNext, core::Action::kPrev});
     const char* items[6] = {"One", "Two", "Three", "Four", "Five", "Six"};
+    checkOverlay(slot.emplace<uikit::ActionSheet>(2u, "Actions", items, 3u, 0u),
+                 {core::Action::kPrev, core::Action::kNext}, true);
     checkOverlay(slot.emplace<uikit::ActionSheet>(2u, "Actions", items, 6u, 0u),
                  {core::Action::kNext, core::Action::kNext, core::Action::kNext,
                   core::Action::kNext, core::Action::kPrev});
     const char* opts[8] = {"A", "B", "C", "D", "E", "F", "G", "H"};
+    checkOverlay(slot.emplace<uikit::OptionPicker>(3u, "Pick", opts, 3u, 1u),
+                 {core::Action::kNext, core::Action::kNext}, true);
     checkOverlay(slot.emplace<uikit::OptionPicker>(3u, "Pick", opts, 8u, 2u),
                  {core::Action::kNext, core::Action::kNext, core::Action::kNext,
                   core::Action::kPrev, core::Action::kNext});

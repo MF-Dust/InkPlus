@@ -29,7 +29,8 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
     const int16_t x = box.x + margin;
     const int16_t y = box.y + 8;
     const int16_t right = box.right() - margin;
-    const int16_t timeY = narrow ? y + 45 : y;
+    const int16_t step = narrow ? 15 : (box.w >= 360 ? 20 : 16);
+    const int16_t timeY = narrow ? y + 3 * step : y;
     const uint8_t prevPx = font.pixelSize();
     font.setTargetPixelSize(12);
     int16_t edge = battery_.draw(canvas, font, x + 36, right, timeY);
@@ -39,7 +40,7 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
 
     char page[32];
     formatPage(*ws, page, sizeof(page));
-    const int16_t pageY = narrow ? y + 30 : y + 16;
+    const int16_t pageY = y + (narrow ? 2 : 1) * step;
     edge = right;
     if (ws->pageIndex.isComplete() || ws->pageIndex.nextOffset() > currentOffset_) {
         char pct[8];
@@ -72,7 +73,7 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
                                               idx == kScanning ? StrId::kReaderScanning : StrId::kReaderNoChapter);
     const int16_t chapW = static_cast<int16_t>((narrow ? right : pageX - 8) - x);
     if (chapW > 0) {
-        textFont.drawTextEllipsis(canvas, x, y + 15, static_cast<uint16_t>(chapW), chapter, true);
+        textFont.drawTextEllipsis(canvas, x, y + step, static_cast<uint16_t>(chapW), chapter, true);
     }
     font.setTargetPixelSize(prevPx);
 }

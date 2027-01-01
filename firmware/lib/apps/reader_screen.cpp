@@ -356,8 +356,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
         if (ctx.compositor.activeOverlay() == &menuOverlay_) {
             ctx.compositor.invalidate(menuOverlay_.bounds(vp));
         } else if (showStatusBar_) {
-            const int16_t h = statusBarHeightFor(vp);
-            ctx.compositor.invalidate({0, static_cast<int16_t>(vp.h - h), vp.w, h});
+            ctx.compositor.invalidate(statusBarBounds(vp));
         }
     };
     const int16_t chapter = chapterAt(ws->chapters, currentOffset_);
@@ -541,11 +540,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     } else {
                         ctx.commands.push(core::Command::toast(tr(lang, StrId::kErrorSaveFailed)));
                     }
-                    if (showStatusBar_) {
-                        const core::Rect vp = ctx.compositor.viewport();
-                        const int16_t sbH = statusBarHeightFor(vp);
-                        ctx.compositor.invalidate({0, static_cast<int16_t>(vp.h - sbH), vp.w, sbH});
-                    }
+                    if (showStatusBar_) ctx.compositor.invalidate(statusBarBounds(vp));
                     break;
                 }
             }

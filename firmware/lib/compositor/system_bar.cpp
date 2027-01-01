@@ -119,7 +119,7 @@ core::Rect SystemBar::setState(const SystemBarState& next, core::Rect viewport) 
             state_.battery.style == services::BatteryDisplay::kIcon &&
             next.battery.style == services::BatteryDisplay::kIcon) {
             const int16_t right = static_cast<int16_t>(damage.right() - marginXFor(viewport));
-            damage = {static_cast<int16_t>(right - 18), static_cast<int16_t>((damage.h - 2 - 8) / 2), 18, 9};
+            damage = {static_cast<int16_t>(right - 18), static_cast<int16_t>(damage.y + (damage.h - 10) / 2), 18, 9};
         }
     }
     state_ = next;
@@ -134,46 +134,47 @@ void SystemBar::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     canvas.fillRect(bar, false);
 
     const int16_t marginX = marginXFor(viewport);
+    const int16_t left = static_cast<int16_t>(bar.x + marginX);
     const int16_t contentH = static_cast<int16_t>(bar.h - 2);
     const uint8_t prevPx = font.pixelSize();
     const uint8_t px = (viewport.h >= 200 && viewport.w >= 340 && font.nativePixelSize() >= 14u) ? 14u : 12u;
     font.setTargetPixelSize(px);
-    const int16_t textY = static_cast<int16_t>((contentH - static_cast<int16_t>(px)) / 2);
+    const int16_t textY = static_cast<int16_t>(bar.y + (contentH - px) / 2);
 
     int16_t rightEdge = static_cast<int16_t>(bar.right() - marginX);
 
     // Right-to-left compact status cluster: [Net 12x12] [SD 12x12] [HH:MM] [85% icon]
-    rightEdge = state_.battery.draw(canvas, font, marginX + 24, rightEdge, textY);
+    rightEdge = state_.battery.draw(canvas, font, left + 24, rightEdge, textY);
 
     if (state_.clockText[0]) {
         const uint16_t cw = font.measureText(state_.clockText);
         const int16_t cx = static_cast<int16_t>(rightEdge - static_cast<int16_t>(cw));
-        if (cx > marginX + 24) {
+        if (cx > left + 24) {
             font.drawText(canvas, cx, textY, state_.clockText, true);
             rightEdge = static_cast<int16_t>(cx - 6);
         }
     }
 
-    const int16_t iconY = static_cast<int16_t>((contentH - 12) / 2);
+    const int16_t iconY = static_cast<int16_t>(bar.y + (contentH - 12) / 2);
     if (state_.sdMounted) {
         const int16_t bx = static_cast<int16_t>(rightEdge - 12);
-        if (bx > marginX + 24) {
+        if (bx > left + 24) {
             drawSdIcon12(canvas, bx, iconY);
             rightEdge = static_cast<int16_t>(bx - 4);
         }
     }
     if (state_.network != NetworkStatus::kOff) {
         const int16_t bx = static_cast<int16_t>(rightEdge - 12);
-        if (bx > marginX + 24) {
+        if (bx > left + 24) {
             drawNetworkIcon12(canvas, bx, iconY, state_.network);
             rightEdge = static_cast<int16_t>(bx - 4);
         }
     }
 
     if (state_.title[0]) {
-        const int16_t maxTitleW = static_cast<int16_t>(rightEdge - marginX);
+        const int16_t maxTitleW = static_cast<int16_t>(rightEdge - left);
         if (maxTitleW > 12) {
-            font.drawTextEllipsis(canvas, marginX, textY, static_cast<uint16_t>(maxTitleW),
+            font.drawTextEllipsis(canvas, left, textY, static_cast<uint16_t>(maxTitleW),
                                   state_.title, true);
         }
     }
@@ -181,7 +182,7 @@ void SystemBar::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     // Inset 1px divider line with 1px white gap below it so focused content never fuses into the rule.
     const int16_t divY = static_cast<int16_t>(bar.bottom() - 2);
     if (bar.w > marginX * 2) {
-        canvas.drawHLine(marginX, divY, static_cast<int16_t>(bar.w - marginX * 2), true);
+        canvas.drawHLine(left, divY, static_cast<int16_t>(bar.w - marginX * 2), true);
     } else {
         canvas.drawHLine(bar.x, divY, bar.w, true);
     }

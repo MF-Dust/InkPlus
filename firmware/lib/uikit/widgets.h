@@ -71,11 +71,11 @@ struct ListItemView {
 class ListView {
 public:
     static int16_t spaciousRowHeightFor(core::Rect viewport) {
-        return viewport.h >= 200 ? 36 : 26;
+        return viewport.h >= 200 ? 30 : 22;
     }
 
     static int16_t defaultRowHeightFor(core::Rect viewport) {
-        return viewport.h >= 200 ? 24 : 21;
+        return viewport.h >= 200 ? 23 : 22;
     }
 
     void configure(core::Rect area, uint16_t itemCount, int16_t rowHeight = 20);

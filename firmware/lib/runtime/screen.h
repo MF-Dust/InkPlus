@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <cstdio>
 #include "auto_turn.h"
 #include "command_queue.h"
 #include "compositor.h"
@@ -14,6 +13,7 @@
 #include "reading_run.h"
 #include "telemetry.h"
 #include "types.h"
+#include "utf8.h"
 #include "weather_cache.h"
 #include "weather_provider.h"
 #include "work_arena.h"
@@ -97,7 +97,7 @@ public:
     // Writes the SystemBar title into a caller-owned stack buffer (default: barTitle()).
     // Screens with dynamic subtitles (e.g. city name) override this to avoid extra .bss buffers.
     virtual void formatBarTitle(char* out, size_t cap) const {
-        if (out && cap > 0u) std::snprintf(out, cap, "%s", barTitle());
+        gfx::copyUtf8Truncated(out, cap, barTitle());
     }
 
     // Lifecycle hooks (ADR-0014):

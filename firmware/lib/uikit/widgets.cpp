@@ -190,21 +190,20 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
     const int16_t boxTextY = static_cast<int16_t>(boxY + (boxH - static_cast<int16_t>(px)) / 2);
 
     auto drawSecText = [&]() {
-        const uint16_t sw = font.measureText(item.secondary);
-        if (rightLimit - static_cast<int16_t>(sw) > x + 16) {
-            const int16_t sx = static_cast<int16_t>(rightLimit - static_cast<int16_t>(sw));
-            font.drawText(canvas, sx, textY, item.secondary, ink);
-            rightLimit = static_cast<int16_t>(sx - 6);
-        } else {
-            const int16_t avail = static_cast<int16_t>(rightLimit - x - 20);
-            if (avail >= 24) {
-                const int16_t maxSec = static_cast<int16_t>((avail * 2) / 5);
-                const int16_t sx = static_cast<int16_t>(rightLimit - maxSec);
-                font.drawTextEllipsis(canvas, sx, textY, static_cast<uint16_t>(maxSec),
-                                      item.secondary, ink);
-                rightLimit = static_cast<int16_t>(sx - 6);
-            }
+        // A long font path or SSID may use spare space, but must leave a readable label.
+        const int16_t avail = static_cast<int16_t>(rightLimit - x - 6);
+        if (avail < 36) return;
+        const int16_t sw = static_cast<int16_t>(font.measureText(item.secondary));
+        int16_t width = sw;
+        if (sw > avail / 2) {
+            const int16_t label = static_cast<int16_t>(font.measureText(item.primary));
+            const int16_t limit = avail - (label < avail / 2 ? label : avail / 2);
+            if (width > limit) width = limit;
         }
+        const int16_t sx = static_cast<int16_t>(rightLimit - width);
+        if (width == sw) font.drawText(canvas, sx, textY, item.secondary, ink);
+        else font.drawTextEllipsis(canvas, sx, textY, width, item.secondary, ink);
+        rightLimit = static_cast<int16_t>(sx - 6);
     };
 
     switch (kind) {
@@ -275,11 +274,13 @@ void ListView::drawRow(gfx::Canvas& canvas, const gfx::FontRenderer& font, core:
                 const uint16_t sw = font.measureText(item.secondary);
                 const int16_t bw = static_cast<int16_t>(sw + 10);
                 const int16_t bx = static_cast<int16_t>(rightLimit - bw);
-                if (bx > x + 16) {
+                if (bx > x + (rightLimit - x) / 3) {
                     canvas.drawRect(bx, boxY, bw, boxH, ink);
                     font.drawText(canvas, static_cast<int16_t>(bx + 5), boxTextY,
                                   item.secondary, ink);
                     rightLimit = static_cast<int16_t>(bx - 6);
+                } else {
+                    drawSecText();
                 }
             }
             break;
@@ -432,10 +433,15 @@ FocusDelta TileGrid::moveFocus(int16_t delta) {
     return res;
 }
 
+static bool largeModeTile(core::Rect tile) {
+    return tile.h >= 96 && tile.w >= 64;
+}
+
 core::Rect tileUnderline(core::Rect tile) {
     if (tile.empty()) return {};
     const int16_t w = tile.w > 38 ? 34 : tile.w;
-    const int16_t y = tile.h > 56 ? tile.y + tile.h / 2 + 24 : tile.bottom() - 2;
+    const int16_t y = tile.h > 56 ? tile.y + tile.h / 2 + (largeModeTile(tile) ? 40 : 24)
+                                  : tile.bottom() - 2;
     return {static_cast<int16_t>(tile.x + (tile.w - w) / 2), y, w, 2};
 }
 
@@ -446,7 +452,8 @@ void drawModeTile(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect
     if (selected) canvas.fillRect(tileUnderline(r), true);
     constexpr bool ink = true;
     const uint8_t prevPx = font.pixelSize();
-    const uint8_t px = (r.h >= 72) ? uiFontPxFor(r, font, 14u) : 12u;
+    const bool large = largeModeTile(r);
+    const uint8_t px = large && font.nativePixelSize() >= 14u ? 14u : 12u;
     font.setTargetPixelSize(px);
 
     const int16_t tx = static_cast<int16_t>(r.x + 2);
@@ -454,14 +461,16 @@ void drawModeTile(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect
     const int16_t contentCX = static_cast<int16_t>(tx + tw / 2);
 
     if (iconPgm && r.h >= static_cast<int16_t>(iconSize + px + 2)) {
-        const int16_t gap = (r.h >= static_cast<int16_t>(iconSize + px + 12)) ? 6 : 3;
-        const int16_t blockH = static_cast<int16_t>(iconSize + gap + px);
-        const int16_t ix = static_cast<int16_t>(contentCX - static_cast<int16_t>(iconSize) / 2);
+        const int16_t side = large ? iconSize * 2 : iconSize;
+        const int16_t gap = large ? 10 : (r.h >= iconSize + px + 12 ? 6 : 3);
+        const int16_t blockH = static_cast<int16_t>(side + gap + px);
+        const int16_t ix = static_cast<int16_t>(contentCX - side / 2);
         const int16_t iy = static_cast<int16_t>(r.y + (r.h - blockH) / 2);
-        canvas.drawBitmap1BppProgmem(ix, iy, iconPgm, iconSize, iconSize, ink);
+        if (large) canvas.drawBitmap1BppScaled(ix, iy, iconPgm, iconSize, iconSize, side, side, ink, true);
+        else canvas.drawBitmap1BppProgmem(ix, iy, iconPgm, iconSize, iconSize, ink);
         if (label && label[0] && tw > 0) {
             font.drawTextCentered(canvas, tx,
-                                  static_cast<int16_t>(iy + static_cast<int16_t>(iconSize) + gap),
+                                  static_cast<int16_t>(iy + side + gap),
                                   static_cast<uint16_t>(tw),
                                   label, ink);
         }

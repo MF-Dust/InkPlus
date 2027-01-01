@@ -150,8 +150,15 @@ core::Rect modalListActionDamage(core::Rect outer, int16_t rowH, uint8_t count,
     core::Rect d = rowAt(prevSelected).unite(rowAt(selected));
     if (ml.showScroll) {
         d = d.unite(modalHeaderTagRect(ml.frame));
+    } else if (!d.empty()) {
+        d.w = 3;  // Only the focus mark moves. The active option stays put.
     }
     return d.empty() ? outer : d;
+}
+
+void drawModalRow(gfx::Canvas& canvas, core::Rect row, bool focused) {
+    canvas.fillRect(row, false);
+    if (focused) canvas.fillRect(row.x, row.y + 3, 3, row.h - 6, true);
 }
 
 ModalListLayout prepareModalList(gfx::Canvas& canvas, const gfx::FontRenderer& font,
@@ -327,11 +334,7 @@ void ActionSheet::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (!rr.intersects(damage)) continue;
         const bool focused = (idx == selected_);
         constexpr bool ink = true;
-        if (focused) {
-            drawFocusBox(canvas, rr, 3);
-        } else {
-            canvas.fillRect(rr, false);
-        }
+        drawModalRow(canvas, rr, focused);
 
         int16_t tx = ml.contentLeft;
         if (itemIcons_[idx]) {
@@ -430,11 +433,7 @@ void OptionPicker::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (!rr.intersects(damage)) continue;
         const bool focused = (idx == selected_);
         constexpr bool ink = true;
-        if (focused) {
-            drawFocusBox(canvas, rr, 3);
-        } else {
-            canvas.fillRect(rr, false);
-        }
+        drawModalRow(canvas, rr, focused);
 
         // Crisp 0px geometric 8x8 radio indicator aligned with the dialog title margin.
         const int16_t radioX = ml.contentLeft;

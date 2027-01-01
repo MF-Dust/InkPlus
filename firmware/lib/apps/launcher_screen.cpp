@@ -73,20 +73,20 @@ void LauncherScreen::syncLayout(core::Rect viewport) {
     lastViewport_ = viewport;
     const bool large = (viewport.h >= 200);
     const int16_t marginX = compositor::SystemBar::marginXFor(viewport);
-    const int16_t top = static_cast<int16_t>(compositor::SystemBar::heightFor(viewport) + (large ? 14 : 6));
+    const int16_t top = static_cast<int16_t>(viewport.y + compositor::SystemBar::heightFor(viewport) + (large ? 14 : 6));
     const int16_t resumeH = large ? 56 : 35;
     const int16_t bottomMargin = large ? 14 : 6;
     const int16_t gapY = large ? 14 : 6;
 
     resumeRect_ = {
-        marginX,
-        static_cast<int16_t>(viewport.h - bottomMargin - resumeH),
+        static_cast<int16_t>(viewport.x + marginX),
+        static_cast<int16_t>(viewport.bottom() - bottomMargin - resumeH),
         static_cast<int16_t>(viewport.w - marginX * 2),
         resumeH,
     };
 
     const int16_t gridH = static_cast<int16_t>(resumeRect_.y - gapY - top);
-    const core::Rect gridArea{marginX, top, static_cast<int16_t>(viewport.w - marginX * 2),
+    const core::Rect gridArea{resumeRect_.x, top, resumeRect_.w,
                               static_cast<int16_t>(gridH > 40 ? gridH : 40)};
     grid_.configure(gridArea, count_, large ? 64 : 50, gridArea.h);
 }
@@ -199,7 +199,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
                 }
             }
             if (titleRight > titleX + 12) {
-                font.drawTextEllipsis(canvas, titleX, line1Y,
+                font.drawTextEllipsisKeepExt(canvas, titleX, line1Y,
                                       static_cast<uint16_t>(titleRight - titleX), bookTitle, fgBlack);
             }
             char pctBuf[16];
@@ -245,7 +245,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
             rightEdge = static_cast<int16_t>(rightEdge - 20);
         }
         if (rightEdge > titleX + 12) {
-            font.drawTextEllipsis(canvas, titleX, textY,
+            font.drawTextEllipsisKeepExt(canvas, titleX, textY,
                                   static_cast<uint16_t>(rightEdge - titleX), bookTitle, fgBlack);
         }
     }
