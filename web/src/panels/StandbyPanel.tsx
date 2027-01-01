@@ -184,7 +184,7 @@ export function StandbyPanel({
     const packed = ditherTo1Bit(rgba, width, height, algo, threshold, invert);
     setPackedWall(packed);
     drawPbmToCanvas({ width, height, data: packed }, canvasRef.current);
-  }, [sourceImg, algo, fitMode, threshold, invert, width, height]);
+  }, [sub, sourceImg, algo, fitMode, threshold, invert, width, height]);
 
   const titleBytes = utf8ByteLength(title);
   const bodyBytes = utf8ByteLength(body);
@@ -471,7 +471,7 @@ export function StandbyPanel({
       )}
 
       {sub === 'wallpaper' && (
-        <>
+        <div class="wallpaper">
           <p class="note">{t.standby.wallHint(width, height, rawWallBytes)}</p>
           <div
             class={`canvas-frame${wallDrag ? ' canvas-frame--drag' : ''}`}
@@ -517,7 +517,6 @@ export function StandbyPanel({
               onChange={setThreshold}
             />
             <ToggleField
-              full
               label={t.standby.wallInvertLbl}
               checked={invert}
               onChange={setInvert}
@@ -549,7 +548,7 @@ export function StandbyPanel({
               <span class="muted" role="status">{busyAction}</span>
             )}
           </CardFoot>
-        </>
+        </div>
       )}
 
       {sub === 'weather' && (
@@ -585,10 +584,9 @@ export function StandbyPanel({
                 onChange={setSyncMinutes}
               />
               {provider === 'xiaomi' && (
-                <div class="field-full">
-                  <div class="row" style="gap: 8px; align-items: flex-end;">
+                <div class="field--full">
+                  <div class="input-row city-search">
                     <div
-                      style="flex: 1;"
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
@@ -661,7 +659,7 @@ export function StandbyPanel({
             </CardFoot>
           </form>
 
-          <form onSubmit={saveWeather}>
+          <form class="weather-manual" onSubmit={saveWeather}>
             <p class="note">{t.weather.hint}</p>
             <p class="note">{t.weather.forecastHint}</p>
             <div class="form-grid">
@@ -711,7 +709,7 @@ export function StandbyPanel({
                 onInput={setWindScale}
               />
               {days.map((d, idx) => (
-                <div key={idx} class="form-grid" style="grid-column: 1 / -1;">
+                <div key={idx} class="forecast-row field--full">
                   <SelectField
                     label={t.weather.forecastLbl(idx + 1)}
                     value={d.condCode}

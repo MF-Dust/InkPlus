@@ -316,11 +316,6 @@ export function SettingsPanel({
     <Card class="settings-card">
       <div class="card-toolbar">
         <Tabs items={tabItems} value={tab} onChange={setTab} label={t.settings.title} />
-        {errorCount > 0 ? (
-          <Badge tone="danger">{t.settings.fixErrors(errorCount)}</Badge>
-        ) : (
-          dirtyCount > 0 && <Badge tone="amber">{t.settings.unsavedHint(dirtyCount)}</Badge>
-        )}
       </div>
 
       {tab === 'reading' && <ReadingTab {...formProps} />}
@@ -368,6 +363,11 @@ export function SettingsPanel({
           <RotateCcw size={ICON_SIZE.sm} />
           {resetting ? t.settings.resettingBtn : t.settings.resetBtn}
         </Button>
+        {errorCount > 0 ? (
+          <Badge tone="danger">{t.settings.fixErrors(errorCount)}</Badge>
+        ) : (
+          dirtyCount > 0 && <Badge tone="amber">{t.settings.unsavedHint(dirtyCount)}</Badge>
+        )}
         {dirtyCount > 0 && (
           <Button
             disabled={saving}

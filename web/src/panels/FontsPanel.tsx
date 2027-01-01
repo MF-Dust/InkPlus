@@ -9,7 +9,7 @@ import { apiErrorText } from '../utils/errors';
 import { Check, RefreshCw, Type, Upload, ICON_SIZE } from '../components/Icons';
 import { Button, FileButton, IconButton } from '../components/ui/Button';
 import { Card, CardHead } from '../components/ui/Card';
-import { Badge, EmptyState, ProgressBar } from '../components/ui/Feedback';
+import { Badge, EmptyState, ProgressBar, StatGrid } from '../components/ui/Feedback';
 import type { FontEntry } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
@@ -132,6 +132,13 @@ export function FontsPanel({ t, onToast, onConfirm }: FontsPanelProps) {
         }
       />
 
+      {entries.length > 0 && (
+        <StatGrid items={[
+          { label: t.settings.lblReadingFont, value: activePath || t.settings.optReadingFontDefault },
+          { label: t.settings.lblUiFont, value: activeUiPath || t.settings.optUiFontDefault },
+        ]} />
+      )}
+
       {busyAction && uploadPct === null && (
         <p class="note" role="status">{busyAction}</p>
       )}
@@ -157,7 +164,7 @@ export function FontsPanel({ t, onToast, onConfirm }: FontsPanelProps) {
                 <div class="row-name">
                   <Type size={ICON_SIZE.md} class={entry.valid ? 'row-icon' : 'row-icon--muted'} />
                   <span class="row-body">
-                    <span class="row-title">{entry.path}</span>
+                    <span class="row-title" title={entry.path}>{entry.path}</span>
                     <span class="row-meta">{formatBytes(entry.size)}</span>
                   </span>
                   <span class="row-badges">

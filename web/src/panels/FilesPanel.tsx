@@ -526,7 +526,9 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
           <span>{t.files.sortSize}</span>
           {renderSortIcon('size')}
         </button>
-        <span />
+        <span class="file-count" role="status">
+          {loading ? t.files.readingDir : t.files.itemCount(filtered.length)}
+        </span>
       </div>
 
       {filtered.length === 0 ? (
@@ -565,7 +567,7 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
                     <FileText size={ICON_SIZE.md} class="row-icon--muted" />
                   )}
                   <span class="row-body">
-                    <span class="row-title">{entry.name}</span>
+                    <span class="row-title" title={entry.name}>{entry.name}</span>
                     <span class="row-meta">{sizeLabel}</span>
                   </span>
                 </button>
@@ -610,7 +612,7 @@ export function FilesPanel({ t, partitions, onToast, onConfirm }: FilesPanelProp
 
       <CardFoot>
         <span class="mono muted push">{dir}</span>
-        <span class="muted">{t.files.itemCount(filtered.length)}</span>
+        {filtered.length !== entries.length && <span class="muted">{t.files.itemCount(entries.length)}</span>}
       </CardFoot>
 
       {actionEntry && (

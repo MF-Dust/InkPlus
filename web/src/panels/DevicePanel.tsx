@@ -140,7 +140,7 @@ export function DevicePanel({
   return (
     <>
       <div class="device-summary">
-        <Card>
+        <Card class="screen-card">
           <CardHead
             title={t.screen.title}
             description={t.screen.hint}
@@ -164,7 +164,7 @@ export function DevicePanel({
               </>
             }
           />
-          <div class="canvas-frame">
+          <div class="canvas-frame" aria-busy={screenBusy}>
             <canvas ref={canvasRef} style={{ display: hasScreen ? 'block' : 'none' }} />
             {!hasScreen && (
               <EmptyState

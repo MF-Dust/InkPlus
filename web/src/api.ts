@@ -147,7 +147,7 @@ function mockPbm(): ArrayBuffer {
   const width = 400;
   const height = 300;
   const rowBytes = Math.ceil(width / 8);
-  const header = new TextEncoder().encode(`P4\\n${width} ${height}\\n`);
+  const header = new TextEncoder().encode(`P4\n${width} ${height}\n`);
   const data = new Uint8Array(rowBytes * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
