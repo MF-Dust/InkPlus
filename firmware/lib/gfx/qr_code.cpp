@@ -15,7 +15,7 @@ struct VersionSpec {
 };
 
 // ISO/IEC 18004 Table 9, Versions 1..5, ECC Level L (single RS block each).
-constexpr VersionSpec kSpecs[QrCode::kMaxVersion] = {
+static const VersionSpec kSpecs[QrCode::kMaxVersion] INKSLIP_PROGMEM = {
     {26, 19, 7, 17},     // V1: 21x21
     {44, 34, 10, 32},    // V2: 25x25
     {70, 55, 15, 53},    // V3: 29x29
@@ -134,11 +134,6 @@ bool QrCode::formatWifiPayload(const char* ssid, const char* pass,
     return true;
 }
 
-void QrCode::clearGrid() {
-    std::memset(modules_, 0, sizeof(modules_));
-    std::memset(functionMask_, 0, sizeof(functionMask_));
-}
-
 bool QrCode::module(uint8_t x, uint8_t y) const {
     if (x >= size_ || y >= size_) return false;
     const size_t bit = static_cast<size_t>(y) * size_ + x;
@@ -157,21 +152,13 @@ void QrCode::setModule(uint8_t x, uint8_t y, bool dark) {
 }
 
 bool QrCode::isFunction(uint8_t x, uint8_t y) const {
-    if (x >= size_ || y >= size_) return true;
-    const size_t bit = static_cast<size_t>(y) * size_ + x;
-    return (functionMask_[bit >> 3] & (1u << (bit & 7u))) != 0;
-}
-
-void QrCode::setFunction(uint8_t x, uint8_t y, bool dark) {
-    if (x >= size_ || y >= size_) return;
-    const size_t bit = static_cast<size_t>(y) * size_ + x;
-    const uint8_t mask = static_cast<uint8_t>(1u << (bit & 7u));
-    functionMask_[bit >> 3] |= mask;
-    if (dark) {
-        modules_[bit >> 3] |= mask;
-    } else {
-        modules_[bit >> 3] &= static_cast<uint8_t>(~mask);
-    }
+    // Versions 1..5 reserve three finder/format corners and the two timing lines.
+    // Only versions 2..5 have a single 5x5 alignment pattern at the lower right.
+    static_assert(kMaxVersion == 5, "Revisit QR function regions for additional versions");
+    const int end = size_ - 8;
+    if (x == 6 || y == 6 || (x <= 8 && (y <= 8 || y >= end)) || (x >= end && y <= 8))
+        return true;
+    return version_ >= 2 && x >= end - 1 && x <= end + 3 && y >= end - 1 && y <= end + 3;
 }
 
 void QrCode::drawFinder(uint8_t cx, uint8_t cy) {
@@ -184,7 +171,7 @@ void QrCode::drawFinder(uint8_t cx, uint8_t cy) {
             const int ay = dy < 0 ? -dy : dy;
             const int dist = ax > ay ? ax : ay;
             const bool dark = (dist != 2 && dist != 4);
-            setFunction(static_cast<uint8_t>(x), static_cast<uint8_t>(y), dark);
+            setModule(static_cast<uint8_t>(x), static_cast<uint8_t>(y), dark);
         }
     }
 }
@@ -195,7 +182,7 @@ void QrCode::drawAlignment(uint8_t cx, uint8_t cy) {
             const int ax = dx < 0 ? -dx : dx;
             const int ay = dy < 0 ? -dy : dy;
             const int dist = ax > ay ? ax : ay;
-            setFunction(static_cast<uint8_t>(cx + dx),
+            setModule(static_cast<uint8_t>(cx + dx),
                         static_cast<uint8_t>(cy + dy), dist != 1);
         }
     }
@@ -205,26 +192,26 @@ void QrCode::drawFormatBits(uint8_t mask) {
     const uint16_t bits = formatInfoBits(mask);
     // Copy 1: around top-left finder
     for (uint8_t i = 0; i <= 5; ++i) {
-        setFunction(i, 8, ((bits >> (14 - i)) & 1u) != 0);
+        setModule(i, 8, ((bits >> (14 - i)) & 1u) != 0);
     }
-    setFunction(7, 8, ((bits >> 8) & 1u) != 0);
-    setFunction(8, 8, ((bits >> 7) & 1u) != 0);
-    setFunction(8, 7, ((bits >> 6) & 1u) != 0);
+    setModule(7, 8, ((bits >> 8) & 1u) != 0);
+    setModule(8, 8, ((bits >> 7) & 1u) != 0);
+    setModule(8, 7, ((bits >> 6) & 1u) != 0);
     for (uint8_t i = 0; i <= 5; ++i) {
-        setFunction(8, static_cast<uint8_t>(5 - i), ((bits >> (5 - i)) & 1u) != 0);
+        setModule(8, static_cast<uint8_t>(5 - i), ((bits >> (5 - i)) & 1u) != 0);
     }
 
     // Copy 2: bottom-left vertical & top-right horizontal
     for (uint8_t i = 0; i <= 6; ++i) {
-        setFunction(8, static_cast<uint8_t>(size_ - 1 - i),
+        setModule(8, static_cast<uint8_t>(size_ - 1 - i),
                     ((bits >> (14 - i)) & 1u) != 0);
     }
     for (uint8_t i = 0; i <= 7; ++i) {
-        setFunction(static_cast<uint8_t>(size_ - 8 + i), 8,
+        setModule(static_cast<uint8_t>(size_ - 8 + i), 8,
                     ((bits >> (7 - i)) & 1u) != 0);
     }
     // Always-dark module at (8, size - 8)
-    setFunction(8, static_cast<uint8_t>(size_ - 8), true);
+    setModule(8, static_cast<uint8_t>(size_ - 8), true);
 }
 
 void QrCode::applyMask(uint8_t mask) {
@@ -295,54 +282,41 @@ uint32_t QrCode::penaltyScore() const {
 }
 
 bool QrCode::encode(const char* text) {
-    if (!text) return false;
-    return encode(reinterpret_cast<const uint8_t*>(text), std::strlen(text));
+    return encode(reinterpret_cast<const uint8_t*>(text), text ? std::strlen(text) : 0u);
 }
 
 bool QrCode::encode(const uint8_t* data, size_t len) {
     version_ = 0;
     size_ = 0;
-    clearGrid();
     if (!data || len == 0 || len > kMaxBytes) return false;
 
     uint8_t ver = 0;
     for (uint8_t v = 1; v <= kMaxVersion; ++v) {
-        if (len <= kSpecs[v - 1].byteCapacity) {
+        if (len <= INKSLIP_PGM_READ_U8(&kSpecs[v - 1].byteCapacity)) {
             ver = v;
             break;
         }
     }
     if (ver == 0) return false;
 
-    const VersionSpec& spec = kSpecs[ver - 1];
+    VersionSpec spec;
+    INKSLIP_PGM_MEMCPY(&spec, &kSpecs[ver - 1], sizeof(spec));
     version_ = ver;
     size_ = static_cast<uint8_t>(4u * ver + 17u);
 
-    // 1. Build bit stream -> data codewords + Reed-Solomon ECC codewords.
-    uint8_t codewords[134]{};
-    size_t bitPos = 0;
-    auto pushBits = [&](uint32_t val, uint8_t count) {
-        for (int i = count - 1; i >= 0; --i) {
-            if ((val >> i) & 1u) {
-                codewords[bitPos >> 3] |= static_cast<uint8_t>(0x80u >> (bitPos & 7u));
-            }
-            ++bitPos;
-        }
-    };
+    std::memset(modules_, 0, (size_ * size_ + 7u) / 8u);
 
-    pushBits(0x04u, 4);                        // Byte mode indicator
-    pushBits(static_cast<uint32_t>(len), 8);   // Character count (8-bit for V1..V9)
+    // Byte mode uses a 4-bit mode, 8-bit length and a 4-bit terminator.
+    // Every supported version reserves exactly two bytes for that overhead.
+    uint8_t codewords[134];
+    codewords[0] = static_cast<uint8_t>(0x40u | (len >> 4));
+    uint8_t high = static_cast<uint8_t>(len << 4);
     for (size_t i = 0; i < len; ++i) {
-        pushBits(data[i], 8);
+        codewords[i + 1] = static_cast<uint8_t>(high | (data[i] >> 4));
+        high = static_cast<uint8_t>(data[i] << 4);
     }
-
-    const size_t dataBits = static_cast<size_t>(spec.dataCodewords) * 8u;
-    const size_t termBits = (dataBits - bitPos < 4u) ? (dataBits - bitPos) : 4u;
-    pushBits(0, static_cast<uint8_t>(termBits));
-    if (bitPos & 7u) {
-        pushBits(0, static_cast<uint8_t>(8u - (bitPos & 7u)));
-    }
-    size_t cwPos = bitPos >> 3;
+    codewords[len + 1] = high;
+    size_t cwPos = len + 2;
     bool alt = false;
     while (cwPos < spec.dataCodewords) {
         codewords[cwPos++] = alt ? 0x11u : 0xECu;
@@ -354,8 +328,8 @@ bool QrCode::encode(const uint8_t* data, size_t len) {
 
     // 2. Place function patterns: timing, finders, alignment, placeholder format info.
     for (uint8_t i = 0; i < size_; ++i) {
-        setFunction(6, i, (i & 1u) == 0);
-        setFunction(i, 6, (i & 1u) == 0);
+        setModule(6, i, (i & 1u) == 0);
+        setModule(i, 6, (i & 1u) == 0);
     }
     drawFinder(3, 3);
     drawFinder(static_cast<uint8_t>(size_ - 4), 3);

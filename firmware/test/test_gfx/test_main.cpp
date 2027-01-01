@@ -680,6 +680,38 @@ void test_lucide_icons_and_qr_and_utf8() {
     TEST_ASSERT_TRUE(trunc.truncated);
 }
 
+void test_qr_byte_mode_version_boundaries_and_reuse() {
+    // Row-major module fingerprints from the previous encoder, one byte per module.
+    struct Sample { uint8_t length, version; uint32_t fingerprint; };
+    const Sample cases[] = {
+        {1, 1, 0x572c5521u}, {17, 1, 0x62fe537du}, {18, 2, 0x12aa638bu},
+        {32, 2, 0xb85ed6c9u}, {33, 3, 0xe4de3875u}, {53, 3, 0x83579e21u},
+        {54, 4, 0x6a61a8cbu}, {78, 4, 0xc2214f43u}, {79, 5, 0x962af7d9u},
+        {106, 5, 0x65e3d67bu}, {1, 1, 0x572c5521u},
+    };
+    uint8_t data[gfx::QrCode::kMaxBytes + 1];
+    for (unsigned i = 0; i < sizeof(data); ++i) data[i] = static_cast<uint8_t>(i * 113u + 71u);
+    gfx::QrCode qr;
+    TEST_ASSERT_FALSE(qr.module(0, 0));
+    for (const auto& sample : cases) {
+        TEST_ASSERT_TRUE(qr.encode(data, sample.length));
+        TEST_ASSERT_EQUAL_UINT8(sample.version, qr.version());
+        TEST_ASSERT_EQUAL_UINT8(17 + 4 * sample.version, qr.size());
+        uint32_t hash = 2166136261u;
+        for (uint8_t y = 0; y < qr.size(); ++y) {
+            for (uint8_t x = 0; x < qr.size(); ++x)
+                hash = (hash ^ static_cast<uint32_t>(qr.module(x, y))) * 16777619u;
+        }
+        TEST_ASSERT_EQUAL_HEX32(sample.fingerprint, hash);
+    }
+    TEST_ASSERT_FALSE(qr.encode(nullptr));
+    TEST_ASSERT_FALSE(qr.valid());
+    TEST_ASSERT_FALSE(qr.module(0, 0));
+    TEST_ASSERT_FALSE(qr.encode(data, sizeof(data)));
+    TEST_ASSERT_FALSE(qr.encode(data, 0));
+    TEST_ASSERT_TRUE(qr.encode(data, 1));
+}
+
 void test_draw_text_ellipsis_keep_ext() {
     static gfx::StaticFramebuffer<296, 32> fbActual;
     static gfx::StaticFramebuffer<296, 32> fbExpected;
@@ -930,6 +962,7 @@ int main() {
     RUN_TEST(test_copy_utf8_truncated_preserves_multibyte_boundaries);
     RUN_TEST(test_font_renderer_clip_culling_and_blue_noise_dither);
     RUN_TEST(test_lucide_icons_and_qr_and_utf8);
+    RUN_TEST(test_qr_byte_mode_version_boundaries_and_reuse);
     RUN_TEST(test_draw_text_ellipsis_keep_ext);
     return UNITY_END();
 }

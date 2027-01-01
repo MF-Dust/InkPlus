@@ -640,6 +640,11 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
 
     if pool_bytes > 65536:
         raise ValueError(f"Firmware translation pool exceeds 16-bit offsets ({pool_bytes} bytes)")
+    # Size all eight simultaneous translations for the actual UTF-8 maximum,
+    # including NUL. Keep TR_SLOT_BYTES as the validation ceiling for future text.
+    slot_bytes = max(len(value.encode("utf-8")) for value in offsets) + 1
+    if slot_bytes > TR_SLOT_BYTES:
+        raise ValueError(f"Firmware translation needs {slot_bytes} bytes per slot")
     lines.append("const char kTextPool[] I18N_PROGMEM =")
     # The final literal gets its terminator from the compiler.
     lines.append(' "\\0"\n'.join(f"    {c_escape(value)}" for value in offsets) + ";")
@@ -648,7 +653,7 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
         "",
         "#if INKSLIP_USE_PROGMEM",
         f"constexpr size_t kTrSlotCount = {TR_SLOT_COUNT}u;",
-        f"constexpr size_t kTrSlotBytes = {TR_SLOT_BYTES}u;",
+        f"constexpr size_t kTrSlotBytes = {slot_bytes}u;",
         "char g_trSlots[kTrSlotCount][kTrSlotBytes];",
         "uint8_t g_trSlotNext = 0u;",
         "#endif",

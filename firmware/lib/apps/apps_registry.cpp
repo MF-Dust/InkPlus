@@ -30,14 +30,20 @@ SettingsScreen gSettings;
 }  // namespace
 
 void registerAllApps(runtime::AppRuntime& rt) {
-    rt.registerApp({core::AppId::kLauncher, "Home", nullptr, core::kCapNone, false, &gLauncher});
-    rt.registerApp({core::AppId::kFiles, "Files", gfx::icons::kFolder24, core::kCapNone, true, &gFiles});
-    rt.registerApp({core::AppId::kRss, "RSS", nullptr, core::kCapNone, false, &gRss});
-    rt.registerApp({core::AppId::kReader, "Reader", gfx::icons::kBookOpen24, core::kCapNone, false, &gReader});
-    rt.registerApp({core::AppId::kClock, "Clock", gfx::icons::kClock24, core::kCapNone, true, &gClock});
-    rt.registerApp({core::AppId::kWeather, "Weather", gfx::icons::kWeather24, core::kCapNone, true, &gWeather});
-    rt.registerApp({core::AppId::kTransfer, "Transfer", gfx::icons::kTransfer24, core::kCapWifi, true, &gTransfer});
-    rt.registerApp({core::AppId::kSettings, "Settings", gfx::icons::kSettings24, core::kCapNone, true, &gSettings});
+    // Construct one descriptor at a time. Eight constant aggregates would also
+    // occupy DRAM on ESP8266, in addition to the registry's own copies.
+    auto add = [&rt](core::AppId id, const char* title, const uint8_t* icon,
+                     core::BoardCaps caps, bool visible, runtime::IScreen* screen) {
+        rt.registerApp({id, title, icon, caps, visible, screen});
+    };
+    add(core::AppId::kLauncher, "Home", nullptr, core::kCapNone, false, &gLauncher);
+    add(core::AppId::kFiles, "Files", gfx::icons::kFolder24, core::kCapNone, true, &gFiles);
+    add(core::AppId::kRss, "RSS", nullptr, core::kCapNone, false, &gRss);
+    add(core::AppId::kReader, "Reader", gfx::icons::kBookOpen24, core::kCapNone, false, &gReader);
+    add(core::AppId::kClock, "Clock", gfx::icons::kClock24, core::kCapNone, true, &gClock);
+    add(core::AppId::kWeather, "Weather", gfx::icons::kWeather24, core::kCapNone, true, &gWeather);
+    add(core::AppId::kTransfer, "Transfer", gfx::icons::kTransfer24, core::kCapWifi, true, &gTransfer);
+    add(core::AppId::kSettings, "Settings", gfx::icons::kSettings24, core::kCapNone, true, &gSettings);
 }
 
 namespace {

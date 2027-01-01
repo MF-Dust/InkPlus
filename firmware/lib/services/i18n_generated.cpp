@@ -1352,7 +1352,7 @@ static_assert(sizeof(kTextPool) == 11760u, "Expected UTF-8 translation bytes");
 
 #if INKSLIP_USE_PROGMEM
 constexpr size_t kTrSlotCount = 8u;
-constexpr size_t kTrSlotBytes = 64u;
+constexpr size_t kTrSlotBytes = 52u;
 char g_trSlots[kTrSlotCount][kTrSlotBytes];
 uint8_t g_trSlotNext = 0u;
 #endif

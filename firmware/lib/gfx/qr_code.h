@@ -31,10 +31,8 @@ public:
                                   char* out, size_t outCap);
 
 private:
-    void clearGrid();
     void setModule(uint8_t x, uint8_t y, bool dark);
     bool isFunction(uint8_t x, uint8_t y) const;
-    void setFunction(uint8_t x, uint8_t y, bool dark);
     void drawFinder(uint8_t cx, uint8_t cy);
     void drawAlignment(uint8_t cx, uint8_t cy);
     void drawFormatBits(uint8_t mask);
@@ -43,8 +41,8 @@ private:
 
     uint8_t version_ = 0;
     uint8_t size_ = 0;
-    uint8_t modules_[kGridBytes]{};
-    uint8_t functionMask_[kGridBytes]{};
+    // encode() clears the active bytes before setting any modules. size_ guards reads.
+    uint8_t modules_[kGridBytes];
 };
 
 }  // namespace gfx
