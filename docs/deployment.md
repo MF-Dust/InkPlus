@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) | [开发与验证](development.md) | [设备使用](user-guide.md) | [实机验证](hardware-validation.md)
 
-适用于甘草 015-03-A7-OTA（ESP8266EX、26 MHz、4 MiB SPI Flash，[device.py](../tools/device.py) 校验实测 JEDEC `20 40 16`）。布局依据见 [ADR-0020](adr/0020-esp8266-flash-and-recovery.md)。ESP8266 当前禁用 OTA，升级走串口；切勿将本页命令与偏移用于 ESP32。
+适用于甘草 015-03-A7-OTA（ESP8266EX、26 MHz、4 MiB SPI Flash）。[device.py](../tools/device.py) 识别实测 JEDEC `20 40 16` 和 `5E 40 16`。两个型号的备份仍按原机 MAC 和完整 Flash ID 分别校验。布局依据见 [ADR-0020](adr/0020-esp8266-flash-and-recovery.md)。ESP8266 当前禁用 OTA，升级走串口。切勿将本页命令与偏移用于 ESP32。
 
 ## 操作选择
 
@@ -24,7 +24,7 @@
 | LittleFS | `0x200000` – `0x3F9FFF` | 2,024 KiB | 253 × 8 KiB（页 256 B，`_FS_end = 0x405FA000` 排他） |
 | 保留与 SDK 区 | `0x3FA000` – `0x3FFFFF` | 24 KiB | 4 KiB 对齐 + 4 KiB EEPROM（应用禁用）+ 4 KiB RF 校准 + 12 KiB SDK 参数 |
 
-- 单镜像保守上限为 `1,044,464 B`（项目预算门禁 `678,900 B`），不提供 A/B 回滚。
+- 单镜像保守上限为 `1,044,464 B`，含标准内嵌字库的 [BIN 构建门槛](adr/0040-rom-embedded-standard-cjk-font.md)为 `825,000 B`，不提供 A/B 回滚。
 - 内部存储按 FHS 分区：`/etc/config.cfg`（配置）、`/usr/fonts/fusion12.rfnt`（默认完整字库）、`/var/state/`（进度/天气/纸条/Wi-Fi 历史）、`/var/cache/idx/`（可重建分页索引）、`/books/` 与 `/fonts/`（用户区）。大书与附加字库优先放 MicroSD。
 
 ## 构建与打包（本机）
@@ -65,8 +65,8 @@ $backup = Read-Host '刚才输出的备份目录'
 
 以下沿用 `$target`、`$port`、`$backup`。若设备写入后与旧备份不一致并提示 `device changed since backup`，请保留原始备份并为当前状态另做一次双读备份。
 
-- **普通升级**：`python tools/device.py flash @target`（仅写程序，不擦 LittleFS）
-- **串口监视**：`python tools/device.py monitor --port $port --seconds 120`（74880 baud TX-only，保留 GPIO3 供右键）
+- 普通升级运行 `python tools/device.py flash @target --backup $backup`。工具在写入前核对整片内容，只从地址 0 写入程序。校验程序后、复位前，再核对最后一个程序扇区之后的全部内容，包括 LittleFS 和保留区。省略 `--backup` 会跳过写入前的整片比对和写入后的保留区比对。若报 `flash outside application sectors changed`，保留备份并排查，工具不会自动复位。
+- 串口监视运行 `python tools/device.py monitor --port $port --seconds 120`（74880 baud，设备只发送，保留 GPIO3 供右键）。重新打开串口可能使 A7 复位。连续采样可在 `flash` 时传入 `--seconds`，一次留足启动、空闲和操作时间。
 - **更新资源镜像**：`python tools/device.py upload-filesystem @target --backup $backup`（替换整个 LittleFS）
 - **恢复出厂资源**：`python tools/device.py factory-reset @target --backup $backup`（重建标准 LittleFS，保留程序与 SDK 区）
 - **首次完整安装**：`python tools/device.py deploy @target --backup $backup --seconds 60`（校验备份 -> 全擦验空 -> 写入程序与资源 -> `verify-flash` -> 复位监视）
@@ -75,7 +75,7 @@ $backup = Read-Host '刚才输出的备份目录'
 
 ## 上电验收与故障恢复
 
-1. 工具应输出 `PASS verify-flash`；串口确认 `fs=1`、`config=1`、`fontBytes` 非零（保留配置升级通常 `new=0`，无卡时 `sd=0` 正常）。
-2. 在设备进入“文件 -> 内部存储 -> `/books`”，打开 `welcome.txt` 翻页并返回再重开，确认正文与进度正常。
-3. 若仅刷程序未装资源，系统仍可通过 Emergency Font 启动，但缺少样书与系统字库；先备份数据再按上表安装资源。
+1. 普通升级传入备份时，应看到 `PASS verify-flash` 和 `PASS unchanged flash after application sectors`。串口确认 `fs=1`、`config=1`。保留已有配置时应为 `new=0`。MicroSD 按需挂载，启动时的 `sd=0` 不能判定卡槽为空。用文件入口触发挂载后再核对分区。
+2. 有样书时，进入“文件 -> 内部存储 -> `/books`”，打开 `welcome.txt`。也可选用 MicroSD 测试书。前翻至少 5 次，记下页码，返回首页后再次续读，核对正文与进度。
+3. `fontBytes` 只报告 `/usr/fonts/fusion12.rfnt` 的文件大小。缺少该文件时可为 0，标准固件仍有内嵌字库。无需为此覆盖 LittleFS。
 4. 遇到 LittleFS 挂载失败时先整片备份，切勿反复写入损坏介质；正常启动不会自动格式化。SDK 校准与系统参数可在正常启动时重新生成。

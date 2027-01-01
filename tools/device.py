@@ -18,6 +18,8 @@ SIZE, SECTOR = 0x400000, 4096
 FS_START, FS_END = 0x200000, 0x3FA000
 APP_MAX = 1044464  # conservative esp12e project limit, including eboot
 BLOCK, PAGE = 8192, 256
+# esptool returns the JEDEC manufacturer in the low byte. Both boards use 4 MiB.
+FLASH_IDS = (0x164020, 0x16405E)
 
 
 def require(ok, reason):
@@ -175,7 +177,7 @@ def main():
     esp.change_baud(460800)
     e.attach_flash(esp)
     fid = esp.flash_id()
-    require(fid == 0x164020, "unexpected flash ID or size")
+    require(fid in FLASH_IDS, "unexpected flash ID or size")
     info = dict(mac=mac, port=args.port, chip="ESP8266EX", xtal=xtal, flash_id=fid, size=SIZE,
                 utc=dt.datetime.now(dt.timezone.utc).isoformat())
     print(info)
@@ -190,7 +192,7 @@ def main():
         raw = verified_backup(args.backup, mac, fid)
         if op == "restore":
             images = [(0, raw)]
-        elif op in ("deploy", "erase", "factory-reset", "upload-filesystem"):
+        else:
             require(esp.flash_md5sum(0, SIZE) == hashlib.md5(raw).hexdigest(),
                     "device changed since backup, take a fresh backup")
         if op in ("deploy", "erase"):
@@ -203,6 +205,12 @@ def main():
     e.write_flash(esp, images, no_progress=True)
     e.verify_flash(esp, images)
     print("PASS verify-flash")
+    if op == "flash" and args.backup:
+        # Check before reboot, since normal startup can legitimately update LittleFS.
+        end = (len(images[0][1]) + SECTOR - 1) // SECTOR * SECTOR
+        require(esp.flash_md5sum(end, SIZE - end) == hashlib.md5(raw[end:]).hexdigest(),
+                "flash outside application sectors changed")
+        print("PASS unchanged flash after application sectors")
     # Keep this handle open through reset to capture the ROM log.
     port = esp._port
     port.baudrate = 74880
