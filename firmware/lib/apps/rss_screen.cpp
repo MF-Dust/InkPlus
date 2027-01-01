@@ -268,10 +268,6 @@ bool RssScreen::persistBeforeModeChange(ScreenContext& ctx) {
 }
 
 void RssScreen::onSuspend(ScreenContext& ctx) {
-    if (auto* ws = workspace()) {
-        std::memset(ws->config.key, 0, sizeof(ws->config.key));
-        std::memset(ws->window.bytes, 0, sizeof(ws->window.bytes));
-    }
     ctx.arena.release(handle_);  // RssUpdate cancels its writer before reuse.
     arena_ = nullptr;
 }

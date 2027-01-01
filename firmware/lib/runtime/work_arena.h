@@ -183,7 +183,8 @@ public:
     }
 
     RssWorkspace* acquireRss(ArenaHandle<RssWorkspace>& handle) {
-        if (mode_ != ArenaMode::kRss) {
+        // An incoming RssScreen must never inherit the boot download or its writer.
+        if (mode_ != ArenaMode::kRss || !isValid(handle)) {
             release();
             new (storage_) RssWorkspace();
             mode_ = ArenaMode::kRss;

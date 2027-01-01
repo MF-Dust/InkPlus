@@ -4,6 +4,7 @@
 #include "net/rss_sync.h"
 #include "ESP8266WiFi.h"
 #include "WiFiClient.h"
+#include "app_runtime.h"
 #include "config_generated.h"
 #include "work_arena.h"
 
@@ -28,13 +29,18 @@ struct Storage final : core::IVfsBackend, core::IStreamWriter {
         return {uint32_t(it->second.size()), true, false, false};
     }
     size_t readAt(const char* path, uint32_t offset, uint8_t* dst, size_t n) const override {
+        if (files.find(path) == files.end()) return 0;
         const auto& data = files.at(path);
         if (offset >= data.size()) return 0;
         n = std::min(n, data.size() - offset);
         std::memcpy(dst, data.data() + offset, n);
         return n;
     }
-    bool writeAll(const char*, const uint8_t*, size_t) override { return false; }
+    bool writeAll(const char* path, const uint8_t* data, size_t n) override {
+        assert(writing.empty());
+        files[path].assign(reinterpret_cast<const char*>(data), n);
+        return true;
+    }
     core::IStreamWriter* openWriteStream(const char* path) override {
         assert(writing.empty());
         writing = path;
@@ -162,5 +168,52 @@ int main() {
     arena.release(handle);
     assert(!tick() && !WiFi.connected && flash.writing.empty());
     assert(flash.files.at(path) == saved && flash.files.size() == 1);
-    std::puts("PASS RSS transport, 60000 bytes, deadlines, interrupted publication and retry");
+
+    // Run the same boot scheduler and transport combination as loop(), including
+    // a failed first feed and an interrupted second download.
+    services::RssConfig subscriptions{};
+    std::strcpy(subscriptions.relay, "http://relay.invalid/rss");
+    std::strcpy(subscriptions.feeds, "One|https://feed.invalid/one|Two|https://feed.invalid/two");
+    assert(subscriptions.save(fs));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    std::strcpy(rt.config().wifiSsid, "sim");
+    rt.start({0, 0, 296, 128}, ms);
+    auto bootTick = [&] {
+        ms += 10;
+        rt.tickBootRssUpdate(ms);
+        return net::tickRssSync(rt.arena(), fs, rt.config(), ms);
+    };
+    const auto connections = WiFi.connections;
+    ms += 2000;
+    assert(bootTick());
+    WiFi.connected = true;
+    WiFiClient::response = "HTTP/1.0 502 Error\r\n\r\n";
+    assert(bootTick() && bootTick());
+    assert(WiFiClient::request.find("feed.invalid%2Fone HTTP/1.0") != std::string::npos);
+    assert(!bootTick() && rt.arena().rss()->phase == Phase::kFailed);
+    assert(flash.files.at(path) == saved);
+    for (bool interrupt : {true, false}) {
+        assert(bootTick());
+        WiFi.connected = true;
+        WiFiClient::response = response(list);
+        assert(bootTick() && bootTick() && bootTick());
+        assert(WiFiClient::request.find("feed.invalid%2Ftwo HTTP/1.0") != std::string::npos);
+        assert(bootTick() && !flash.writing.empty());
+        if (interrupt) {
+            rt.arena().acquireFiles();
+            assert(flash.writing.empty() && !fs.exists(vfs::kRssTempPath));
+            assert(!bootTick() && !WiFi.connected && rt.arena().files());
+            rt.arena().release();
+            ms += 5000;
+        }
+    }
+    for (unsigned i = 0; bootTick(); ++i) assert(i < 20);
+    assert(!WiFi.connected && rt.arena().rss()->phase == Phase::kSuccess);
+    assert(!bootTick() && !rt.arena().hasOwner());
+    ms += 60000;
+    assert(!bootTick() && WiFi.connections == connections + 3);
+    services::rssCachePath(1, path);
+    assert(flash.files.at(path) == std::string("https://feed.invalid/two") + '\0' + list);
+    std::puts("PASS RSS transport, deadlines, boot queue, interrupted publication and retry");
 }

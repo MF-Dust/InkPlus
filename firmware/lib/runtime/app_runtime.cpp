@@ -12,6 +12,8 @@ namespace runtime {
 
 namespace {
 
+constexpr uint8_t kBootRssDone = services::RssConfig::kMaxFeeds;
+
 // Ordinary menu navigation can share the same partial-refresh budget. Keep
 // clean transitions for boot, reading, QR codes and other high-contrast screens.
 bool needsCleanTransition(const IScreen* from, const IScreen* to) {
@@ -150,6 +152,9 @@ void AppRuntime::init(vfs::MountTable* vfs, core::BoardCaps caps, const RuntimeH
     autoTurn_.reset();
     dismissActiveOverlay();
     arena_.release();
+    bootRss_.reset();
+    bootRssSlot_ = 0;
+    bootRssChecksum_ = 0;
     uiFont_.font.close();
     uiFont_.stream.close();
     uiFont_.pathHash = 0u;
@@ -238,6 +243,11 @@ void AppRuntime::syncOverlayOwner() {
 }
 
 void AppRuntime::notifyModuleActivate(core::AppId id) {
+    if (id == core::AppId::kRss) {
+        // A whole foreground visit can occur between two radio ticks.
+        arena_.release(bootRss_);
+        bootRssSlot_ = kBootRssDone;
+    }
     if (const auto* mod = registry_.find(id)) {
         if (mod->onActivate) mod->onActivate(mod->moduleUserData);
     }
@@ -250,6 +260,7 @@ void AppRuntime::notifyModuleDeactivate(core::AppId id) {
 }
 
 void AppRuntime::start(core::Rect viewport, uint32_t nowMs) {
+    bootRssAfterMs_ = nowMs + 2000u;
     state_.nowMs = nowMs;
     lastInteractionMs_ = nowMs;
     lastTickMs_ = nowMs;
@@ -776,6 +787,7 @@ void AppRuntime::processCommands() {
             }
             case core::CommandType::kSaveConfig:
             case core::CommandType::kApplyConfig:
+                if (cmd.type == core::CommandType::kSaveConfig) interruptBootRssUpdate();
                 if (autoTurn_.intervalSeconds() != config_.autoTurnIntervalSeconds) {
                     autoTurn_.setIntervalSeconds(config_.autoTurnIntervalSeconds, state_.nowMs);
                     using namespace services::i18n;
@@ -804,6 +816,7 @@ void AppRuntime::processCommands() {
                 syncScreenChrome(false, topScreen() && topScreen()->appId() == core::AppId::kTransfer);
                 break;
             case core::CommandType::kResetConfig: {
+                interruptBootRssUpdate();
                 const auto lang = services::i18n::langFromConfig(config_.locale);
                 services::ConfigStore::resetDefaults(config_, true);
                 autoTurn_.reset();
@@ -882,6 +895,43 @@ void AppRuntime::processCommands() {
                 break;
         }
     }
+}
+
+void AppRuntime::interruptBootRssUpdate() {
+    // Leave the old generation in bootRss_ so the next tick observes the
+    // interruption and applies the same retry delay as a Screen takeover.
+    if (arena_.isValid(bootRss_)) arena_.release();
+}
+
+void AppRuntime::tickBootRssUpdate(uint32_t nowMs) {
+    if (bootRssSlot_ == kBootRssDone || !vfs_ || state_.transferActive || sleepRequested_) return;
+    auto* ws = arena_.resolve(bootRss_);
+    if (ws) {
+        if (ws->phase != RssPhase::kSuccess && ws->phase != RssPhase::kFailed) return;
+        ++bootRssSlot_;
+    } else {
+        if (bootRss_.valid()) {
+            // Resume at the interrupted feed once the foreground has released the arena.
+            bootRss_.reset();
+            bootRssAfterMs_ = nowMs + 5000u;
+        }
+        if (arena_.hasOwner() || static_cast<int32_t>(nowMs - bootRssAfterMs_) < 0 ||
+            !(state_.boardCaps & core::kCapWifi) || !config_.wifiSsid[0]) return;
+        ws = arena_.acquireRss(bootRss_);
+        if (ws->config.load(*vfs_)) {
+            if (bootRssChecksum_ != ws->config.checksum) bootRssSlot_ = 0;
+            bootRssChecksum_ = ws->config.checksum;
+            ws->count = ws->config.split(ws->feeds);
+        }
+    }
+    if (bootRssSlot_ >= ws->count) {
+        // Missing or empty subscriptions also end this one-shot boot pass.
+        arena_.release(bootRss_);
+        bootRssSlot_ = kBootRssDone;
+        return;
+    }
+    ws->slot = bootRssSlot_;
+    ws->phase = RssPhase::kRequested;
 }
 
 void AppRuntime::tick(uint32_t nowMs) {
@@ -978,6 +1028,9 @@ bool AppRuntime::prepareForSleep(core::SleepReason reason) {
 
 bool AppRuntime::prepareShutdown(core::SleepReason reason, bool clearScreen) {
     powerState_ = services::PowerState::kPreparingSleep;
+    // Release the background writer before saving the last app. A visible
+    // RssScreen handles its own writer in persistBeforeModeChange().
+    interruptBootRssUpdate();
     if (IScreen* top = topScreen()) {
         ScreenContext ctx = makeContext();
         const bool saved = top->persistBeforeModeChange(ctx) &&

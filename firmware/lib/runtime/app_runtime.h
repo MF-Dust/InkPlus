@@ -51,6 +51,8 @@ public:
     // Core 5-step runtime loop primitives:
     void dispatchEvent(const core::Event& ev);
     void processCommands();
+    // Called by the platform before tickRssSync when the radio is available.
+    void tickBootRssUpdate(uint32_t nowMs);
     void tick(uint32_t nowMs);
     core::RefreshMode render(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::IPanel& panel);
     services::IdlePowerPlan computePowerPlan(uint32_t nowMs, bool keyDown) const;
@@ -127,6 +129,7 @@ private:
     static void sampleDiagnosticsThunk(void* self, services::DiagnosticsSnapshot& out);
     bool persistTop();
     bool saveLastApp();
+    void interruptBootRssUpdate();
     bool prepareShutdown(core::SleepReason reason, bool clearScreen);
     bool pushScreen(IScreen* screen, const char* bookPath = nullptr);
     bool popScreen();
@@ -160,6 +163,10 @@ private:
     services::AutoTurnController autoTurn_{};
     UiFontWorkspace uiFont_{};
     WorkArena arena_{};
+    ArenaHandle<RssWorkspace> bootRss_{};
+    uint32_t bootRssAfterMs_ = 0;
+    uint32_t bootRssChecksum_ = 0;
+    uint8_t bootRssSlot_ = 0;
 
     IScreen* stack_[kMaxStackDepth]{};
     size_t stackDepth_ = 0;

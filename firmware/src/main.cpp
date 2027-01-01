@@ -1249,8 +1249,11 @@ void loop() {
     gSd.retryPendingAbort();
     net::tickTransfer(nowMs);
     // A running weather request finishes before RSS can claim the radio.
-    const bool rssBusy = !net::weatherSyncActive() && !net::transferActive() &&
-                         net::tickRssSync(gRuntime.arena(), gVfs, gRuntime.config(), nowMs);
+    bool rssBusy = false;
+    if (!net::transferActive() && !net::weatherSyncActive()) {
+        gRuntime.tickBootRssUpdate(nowMs);
+        rssBusy = net::tickRssSync(gRuntime.arena(), gVfs, gRuntime.config(), nowMs);
+    }
     if (!rssBusy) net::tickWeatherSync(gRuntime, nowMs);
 #if defined(INKSLIP_A7_SIM)
     if (!net::transferActive()) {

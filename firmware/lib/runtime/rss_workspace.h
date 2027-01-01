@@ -27,6 +27,15 @@ enum class RssPhase : uint8_t { kIdle, kRequested, kConnecting, kWaiting, kDownl
                                 kSuccess, kFailed };
 
 struct RssWorkspace {
+    ~RssWorkspace() {
+        // RssUpdate cancels the writer in its destructor. Clear request data
+        // for both boot and foreground downloads before the arena is reused.
+        std::memset(config.key, 0, sizeof(config.key));
+        std::memset(window.bytes, 0, sizeof(window.bytes));
+        font.close();
+        fontStream.close();
+    }
+
     services::RssConfig config;
     services::RssFeed feeds[services::RssConfig::kMaxFeeds];
     services::RssIndex index;

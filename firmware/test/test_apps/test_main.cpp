@@ -613,6 +613,178 @@ void test_rss_offline_reading_navigation_and_redraw() {
     checkRssReading<400, 300>(1, services::FileManagerMode::kDirectory);
 }
 
+void test_boot_rss_visits_each_feed_once_and_yields_to_foreground() {
+    using runtime::RssPhase;
+    using core::AppId;
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    seedRss(fs);
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    rt.start({0, 0, 296, 128}, 100);
+    rt.tickBootRssUpdate(2100);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());  // No Wi-Fi selection.
+    std::strcpy(rt.config().wifiSsid, "sim");
+    auto command = [&](core::Command cmd) {
+        TEST_ASSERT_TRUE(rt.commands().push(cmd));
+        rt.processCommands();
+    };
+    command(core::Command::pushApp(AppId::kFiles));
+    rt.tickBootRssUpdate(2200);
+    TEST_ASSERT_NOT_NULL(rt.arena().files());
+    command(core::Command::simple(core::CommandType::kGoHome));
+    rt.tickBootRssUpdate(2300);
+    auto* ws = rt.arena().rss();
+    TEST_ASSERT_NOT_NULL(ws);
+    TEST_ASSERT_EQUAL_UINT(2, ws->count);
+    TEST_ASSERT_EQUAL_UINT(0, ws->slot);
+    TEST_ASSERT_TRUE(ws->phase == RssPhase::kRequested);
+    ws->phase = RssPhase::kFailed;
+    rt.tickBootRssUpdate(2400);
+    TEST_ASSERT_EQUAL_UINT(1, ws->slot);
+    TEST_ASSERT_TRUE(ws->phase == RssPhase::kRequested);
+
+    uint32_t now = 2500;
+    for (const auto app : {AppId::kReader, AppId::kFiles, AppId::kTransfer}) {
+        ws->phase = RssPhase::kDownloading;
+        TEST_ASSERT_TRUE(ws->update.begin(fs, ws->feeds[1].url));
+        const auto generation = rt.arena().generation();
+        command(core::Command::pushApp(app));
+        TEST_ASSERT_TRUE(rt.arena().owner() == app);
+        TEST_ASSERT_TRUE(rt.arena().generation() != generation);
+        TEST_ASSERT_TRUE(services::ConfigStore::save(fs, rt.config()));  // Writer released.
+        rt.tickBootRssUpdate(++now);
+        TEST_ASSERT_TRUE(rt.arena().owner() == app);
+        command(core::Command::simple(core::CommandType::kGoHome));
+        rt.tickBootRssUpdate(++now);
+        TEST_ASSERT_FALSE(rt.arena().hasOwner());
+        now += 5000;
+        rt.tickBootRssUpdate(now);
+        ws = rt.arena().rss();
+        TEST_ASSERT_NOT_NULL(ws);
+        TEST_ASSERT_EQUAL_UINT(1, ws->slot);
+        TEST_ASSERT_TRUE(ws->phase == RssPhase::kRequested);
+    }
+
+    // Publish the second feed through the same writer and validator used on device.
+    char packet[4096];
+    const auto size = makeRssPacket(packet, 1);
+    const auto* url = ws->feeds[ws->slot].url;
+    TEST_ASSERT_TRUE(ws->update.begin(fs, url));
+    TEST_ASSERT_TRUE(ws->update.append(reinterpret_cast<const uint8_t*>(packet), size));
+    TEST_ASSERT_TRUE(ws->update.finish(url, ws->window.bytes, sizeof(ws->window.bytes)));
+    ws->phase = RssPhase::kChecking;
+    for (int i = 0; i < 10 && ws->phase == RssPhase::kChecking; ++i) {
+        rt.tickBootRssUpdate(++now);
+        TEST_ASSERT_EQUAL_PTR(ws, rt.arena().rss());
+        auto result = ws->update.verifyStep(ws->slot, ws->window.bytes, 512);
+        if (result == services::RssUpdate::Result::kPublished) ws->phase = RssPhase::kSuccess;
+    }
+    TEST_ASSERT_TRUE(ws->phase == RssPhase::kSuccess);
+    rt.tickBootRssUpdate(++now);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    rt.tickBootRssUpdate(UINT32_MAX);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+    services::RssIndex index{};
+    char path[24];
+    services::rssCachePath(1, path);
+    TEST_ASSERT_TRUE(index.open(fs, path, "https://example.invalid/other"));
+    TEST_ASSERT_EQUAL_UINT(1, index.count);
+    services::rssCachePath(0, path);
+    TEST_ASSERT_TRUE(index.open(fs, path, kFeed));
+    TEST_ASSERT_EQUAL_UINT(2, index.count);
+}
+
+void test_boot_rss_releases_writer_for_visible_rss_config_and_sleep() {
+    for (const auto action : {core::CommandType::kPushApp, core::CommandType::kSaveConfig,
+                              core::CommandType::kSleep}) {
+        SimBackend flash;
+        vfs::MountTable fs;
+        TEST_ASSERT_TRUE(fs.mount("/", &flash));
+        seedRss(fs);
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapWifi);
+        apps::registerAllApps(rt);
+        std::strcpy(rt.config().wifiSsid, "sim");
+        rt.config().startupScreen = static_cast<uint8_t>(services::StartupScreen::kLast);
+        rt.start({0, 0, 296, 128}, UINT32_MAX - 999u);
+        rt.commands().push(core::Command::pushApp(core::AppId::kClock));
+        rt.processCommands();
+        rt.tickBootRssUpdate(999);
+        TEST_ASSERT_FALSE(rt.arena().hasOwner());
+        rt.tickBootRssUpdate(1000);
+        auto* ws = rt.arena().rss();
+        TEST_ASSERT_NOT_NULL(ws);
+        ws->phase = runtime::RssPhase::kSuccess;
+        rt.tickBootRssUpdate(1100);
+        TEST_ASSERT_EQUAL_UINT(1, ws->slot);
+        const auto gen = rt.arena().generation();
+        ws->phase = runtime::RssPhase::kDownloading;
+        TEST_ASSERT_TRUE(ws->update.begin(fs, ws->feeds[1].url));
+        if (action == core::CommandType::kSleep) {
+            TEST_ASSERT_TRUE(rt.prepareForSleep(core::SleepReason::kManual));
+            TEST_ASSERT_FALSE(rt.arena().hasOwner());
+            services::Config loaded{};
+            TEST_ASSERT_TRUE(services::ConfigStore::load(fs, loaded));
+            TEST_ASSERT_EQUAL_UINT(static_cast<uint8_t>(core::AppId::kClock), loaded.lastApp);
+        } else if (action == core::CommandType::kSaveConfig) {
+            rt.commands().push(core::Command::simple(action));
+            rt.processCommands();
+            TEST_ASSERT_TRUE(rt.lastError().ok());
+            TEST_ASSERT_FALSE(rt.arena().hasOwner());
+            rt.tickBootRssUpdate(1200);
+            TEST_ASSERT_FALSE(rt.arena().hasOwner());
+            rt.tickBootRssUpdate(6199);
+            TEST_ASSERT_FALSE(rt.arena().hasOwner());
+            rt.tickBootRssUpdate(6200);
+            auto* retry = rt.arena().rss();
+            TEST_ASSERT_NOT_NULL(retry);
+            TEST_ASSERT_EQUAL_UINT(1, retry->slot);
+            TEST_ASSERT_TRUE(retry->phase == runtime::RssPhase::kRequested);
+        } else {
+            rt.commands().push(core::Command::pushApp(core::AppId::kRss));
+            rt.processCommands();
+            rt.tickBootRssUpdate(1200);
+            TEST_ASSERT_TRUE(rt.arena().generation() != gen);
+            auto* visible = rt.arena().rss();
+            TEST_ASSERT_NOT_NULL(visible);
+            TEST_ASSERT_EQUAL_UINT(0, visible->slot);
+            TEST_ASSERT_TRUE(visible->phase == runtime::RssPhase::kRequested);
+            TEST_ASSERT_FALSE(visible->update.writing());
+            TEST_ASSERT_TRUE(visible->update.begin(fs, kFeed));
+            rt.commands().push(core::Command::simple(core::CommandType::kGoHome));
+            rt.processCommands();
+            rt.tickBootRssUpdate(15000);
+            TEST_ASSERT_FALSE(rt.arena().hasOwner());
+        }
+        TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+    }
+}
+
+void test_boot_rss_foreground_visit_ends_pass_even_when_radio_is_busy() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    seedRss(fs);
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    std::strcpy(rt.config().wifiSsid, "sim");
+    rt.start({0, 0, 296, 128}, 0);
+
+    // The platform skips tickBootRssUpdate while another service owns the radio.
+    rt.commands().pushApp(core::AppId::kRss);
+    rt.processCommands();
+    TEST_ASSERT_NOT_NULL(rt.arena().rss());
+    TEST_ASSERT_TRUE(rt.arena().rss()->phase == runtime::RssPhase::kRequested);
+    rt.commands().pushSimple(core::CommandType::kGoHome);
+    rt.processCommands();
+    rt.tickBootRssUpdate(10000);
+    TEST_ASSERT_FALSE(rt.arena().hasOwner());
+}
+
 void test_rss_download_shares_writer_with_deferred_last_app_and_sleep() {
     for (bool sleepDuringDownload : {false, true}) {
         SimBackend flash;
@@ -4006,6 +4178,9 @@ int main() {
     RUN_TEST(test_toc_fast_paging_and_window_navigation);
     RUN_TEST(test_ux_bookmarks_clock_rss_portrait_and_single_image);
     RUN_TEST(test_rss_offline_reading_navigation_and_redraw);
+    RUN_TEST(test_boot_rss_visits_each_feed_once_and_yields_to_foreground);
+    RUN_TEST(test_boot_rss_releases_writer_for_visible_rss_config_and_sleep);
+    RUN_TEST(test_boot_rss_foreground_visit_ends_pass_even_when_radio_is_busy);
     RUN_TEST(test_rss_download_shares_writer_with_deferred_last_app_and_sleep);
     RUN_TEST(test_rss_update_validation_preserves_previous_feed);
     RUN_TEST(test_rss_config_validation_backup_and_write_only_key);
