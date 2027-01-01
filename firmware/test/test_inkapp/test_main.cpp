@@ -4,7 +4,7 @@
 #include <iterator>
 #include <string>
 #include "inkapp_program.h"
-#include "inkapp_timer.h"
+#include "inkapp_host.h"
 
 using namespace runtime::inkapp;
 using core::Action;
@@ -101,10 +101,10 @@ const char* timer = R"({"format":"INKAPP 2.0","id":"org.test","name":"Test","ver
  "fail:t":[{"op":"set","var":"x","value":"$reply.code"}]}})";
 
 void test_timer_deadlines_cancellation_and_limits() {
-    TimerHost h(9);
+    ForegroundHost h(9);
     TEST_ASSERT_EQUAL_UINT32(0, h.info().grants);
     TEST_ASSERT_TRUE(h.timerAfter({9, 1}, {1}) == Code::kDenied);
-    h.authorize();
+    h.allowTimer();
     TEST_ASSERT_TRUE(h.timerAfter({8, 1}, {1}) == Code::kStale);
     TEST_ASSERT_TRUE(h.timerAfter({9, 0}, {1}) == Code::kStale);
     TEST_ASSERT_TRUE(h.timerAfter({9, 1}, {0}) == Code::kInvalid);
@@ -135,7 +135,7 @@ void test_timer_deadlines_cancellation_and_limits() {
     }
     TEST_ASSERT_TRUE(h.timerAfter({9, 9}, {1}) == Code::kQuota);
     h.advance(1009);
-    TEST_ASSERT_TRUE(h.timerAfter({9, 10}, {TimerHost::kMaxDelayMs}) == Code::kOk);
+    TEST_ASSERT_TRUE(h.timerAfter({9, 10}, {ForegroundHost::kMaxDelayMs}) == Code::kOk);
     h.close();
     h.close();
     h.advance(2000000);
@@ -145,32 +145,32 @@ void test_timer_deadlines_cancellation_and_limits() {
 }
 
 void test_prepare_cannot_execute_or_grant_before_consent() {
-    TimerHost h(4);
+    ForegroundHost h(4);
     Program p;
     const auto doc = change(change(timer, "\"next\"", "\"start\""),
                             R"("requires":[],"optional":["timer"])", R"("requires":["timer"],"optional":[])");
-    TEST_ASSERT_TRUE(p.prepare(Source(doc), &h, TimerHost::kGrant).ok());
+    TEST_ASSERT_TRUE(p.prepare(Source(doc), &h, ForegroundHost::kTimer).ok());
     TEST_ASSERT_TRUE(p.prepared() && !p.active() && !p.pending());
-    TEST_ASSERT_TRUE(p.required() == TimerHost::kGrant);
+    TEST_ASSERT_TRUE(p.required() == ForegroundHost::kTimer);
     TEST_ASSERT_TRUE(p.handle(Action::kNext) == Effect::kNone);
     expect(p, "");
     TEST_ASSERT_FALSE(p.start().ok());
     TEST_ASSERT_FALSE(p.active() || p.prepared() || p.pending());
     TEST_ASSERT_EQUAL_UINT32(0, h.info().id);
-    TimerHost bad(5);
+    ForegroundHost bad(5);
     const char* call = R"({"op":"timer.after","as":"t","args":{"delayMs":1}})";
     const std::string second = std::string("\"prev\":[") + call + ",";
-    TEST_ASSERT_FALSE(p.prepare(Source(change(doc, "\"prev\":[", second.c_str())), &bad, TimerHost::kGrant).ok());
+    TEST_ASSERT_FALSE(p.prepare(Source(change(doc, "\"prev\":[", second.c_str())), &bad, ForegroundHost::kTimer).ok());
     TEST_ASSERT_FALSE(p.prepared());
     TEST_ASSERT_FALSE(p.start().ok());
 }
 
 void test_pomodoro_two_phases_and_pause() {
-    TimerHost h(1);
+    ForegroundHost h(1);
     Program p;
     const auto doc = example("pomodoro.inkapp");
-    TEST_ASSERT_TRUE(p.prepare(Source(doc), &h, TimerHost::kGrant).ok());
-    h.authorize();
+    TEST_ASSERT_TRUE(p.prepare(Source(doc), &h, ForegroundHost::kTimer).ok());
+    h.allowTimer();
     TEST_ASSERT_TRUE(p.start().ok());
     TEST_ASSERT_FALSE(p.start().ok());
     expect(p, "Focus - 25 min", 1);

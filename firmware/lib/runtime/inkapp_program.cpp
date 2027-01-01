@@ -49,7 +49,8 @@ core::Status Program::load(const core::IReadStream& source, IHost* host) {
     return prepare(source, host, 0) ? start() : status_;
 }
 
-core::Status Program::prepare(const core::IReadStream& source, IHost* host, uint32_t offer) {
+core::Status Program::prepare(const core::IReadStream& source, IHost* host, uint32_t offer,
+                              Installation* install) {
     close();
     host_ = host;
     event_ = step_ = 0;
@@ -73,11 +74,30 @@ core::Status Program::prepare(const core::IReadStream& source, IHost* host, uint
     if (l.stepsPerEvent > 32) l.stepsPerEvent = 32;
     if (l.pending > kPending) l.pending = kPending;
     if (l.responseBytes > 512) l.responseBytes = 512;
+    constexpr auto data = capabilityBit(Capability::kDataRead) | capabilityBit(Capability::kDataWrite);
+    if (install) {
+        install->bytes = nullptr;
+        const size_t pathBytes = std::strlen(install->path) + 1;
+        const size_t total = pathBytes + source.size() + install->scratch;
+        // Keep room for a full reply plus its code after reserving the snapshot.
+        if (used + total + l.responseBytes + 16 > sizeof(pool)) {
+            session_.grants &= ~data;
+            l.dataBytes = 0;
+        } else {
+            install->size = pathBytes + source.size();
+        }
+    }
     checking_ = true;
     if ((host && !session_.id) || !validate()) {
         fail(status_.ok() ? core::ErrorCode::kCorrupted : status_.code);
     } else if (source.size() > l.sourceBytes || l.stateBytes < sizeof(Program)) {
         fail(core::ErrorCode::kResourceExhausted);
+    } else if (install && (session_.grants & data)) {
+        install->bytes = reinterpret_cast<uint8_t*>(pool + used);
+        const size_t pathBytes = install->size - source.size();
+        std::memcpy(install->bytes, install->path, pathBytes);
+        std::memmove(install->bytes + pathBytes, pool + kSourceBytes - source.size(), source.size());
+        used += install->size + install->scratch;
     }
     return status_;
 }

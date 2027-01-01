@@ -35,6 +35,9 @@ struct RuntimeHooks {
     void (*onRequestWeatherSync)(void* userData, bool manual) = nullptr;
     void (*onConnectWifi)(void* userData) = nullptr;
     void (*onDisconnectWifi)(void* userData) = nullptr;
+#if defined(INKSLIP_INKAPP_GET)
+    inkapp::IHttpGet* inkappGet = nullptr; // Borrowed for the lifetime of AppRuntime.
+#endif
 };
 
 // Unified zero-heap ScreenStack + Event/Command runtime shared identically by embedded & native_sim (ADR-0004).

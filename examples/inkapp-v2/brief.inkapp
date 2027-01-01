@@ -1,0 +1,17 @@
+{"format":"INKAPP 2.0","id":"org.example.brief","name":"Brief","version":"1.0.0",
+"requires":["data.read","data.write"],"optional":["net.https"],
+"origins":[{"origin":"https://example.org","methods":["GET"]}],"minimum":{"dataBytes":96},
+"vars":{"m":"No cache","s":"Loading","t":""},
+"pages":{"p":["{m}","Status: {s}","OK: fetch"]},"start":"p",
+"on":{
+"start":[{"op":"fs.read","as":"r","args":{"path":"data:/brief","offset":0,"length":96}}],
+"done:r":[{"op":"utf8","var":"m","value":"$reply.data"},{"op":"set","var":"s","value":"Cached"}],
+"fail:r":[{"op":"set","var":"s","value":"$reply.code"}],
+"ok":[{"op":"set","var":"s","value":"Offline","when":["$has.net.https","eq",false]},{"op":"goto","page":"p","when":["$has.net.https","eq",false]},{"op":"set","var":"s","value":"Fetching"},
+{"op":"http.request","as":"f","args":{"method":"GET","url":"https://example.org/brief.txt","headers":[],"body":"","timeoutMs":8000}}],
+"done:f":[{"op":"set","var":"s","value":"$reply.status"},{"op":"goto","page":"p","when":["$reply.status","ne",200]},{"op":"utf8","var":"t","value":"$reply.data"},
+{"op":"fs.write","as":"w","args":{"path":"data:/brief","data":"$t","replace":true}}],
+"fail:f":[{"op":"set","var":"s","value":"$reply.code"}],
+"done:w":[{"op":"set","var":"m","value":"$t"},{"op":"set","var":"s","value":"Saved"}],
+"fail:w":[{"op":"set","var":"s","value":"$reply.code"}]
+}}

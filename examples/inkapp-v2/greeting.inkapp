@@ -1,0 +1,26 @@
+{
+  "format": "INKAPP 2.0",
+  "id": "org.example.greeting",
+  "version": "1.0.0",
+  "name": "Greeting",
+  "requires": ["pkg.read"],
+  "optional": [],
+  "origins": [],
+  "minimum": {"responseBytes": 96},
+  "vars": {"size": 0, "message": "Loading"},
+  "start": "note",
+  "pages": {"note": ["{message}", "note.txt - {size} B"]},
+  "on": {
+    "start": [
+      {"op": "fs.stat", "as": "info", "args": {"path": "pkg:/note.txt"}}
+    ],
+    "done:info": [
+      {"op": "set", "var": "size", "value": "$reply.size"},
+      {"op": "set", "var": "message", "value": "Too long", "when": ["$size", "gt", 96]},
+      {"op": "fs.read", "as": "load", "args": {"path": "pkg:/note.txt", "offset": 0, "length": 96}, "when": ["$size", "le", 96]}
+    ],
+    "done:load": [{"op": "utf8", "var": "message", "value": "$reply.data"}],
+    "fail:info": [{"op": "set", "var": "message", "value": "$reply.code"}],
+    "fail:load": [{"op": "set", "var": "message", "value": "$reply.code"}]
+  }
+}

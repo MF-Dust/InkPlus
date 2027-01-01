@@ -92,6 +92,16 @@ bool Program::origins() const {
     return true;
 }
 
+#if defined(INKSLIP_INKAPP_GET)
+const char* Program::getOrigin() const {
+    const Id list = find(1, "origins");
+    if (count(list) != 1) return nullptr;
+    const Id methods = find(list + 1, "methods");
+    if (count(methods) != 1 || std::strcmp(text(methods + 1), "GET")) return nullptr;
+    return text(find(list + 1, "origin"));
+}
+#endif
+
 bool Program::http(Id args, Ticket ticket, Code& code) {
     const Id list = find(1, "origins"), headers = find(args, "headers");
     if (!count(list) || count(args) != 5 || kind(headers) != Array || count(headers) > 4) return false;

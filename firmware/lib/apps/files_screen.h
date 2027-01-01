@@ -37,9 +37,9 @@ private:
     void syncList(core::Rect viewport);
     bool buildSelectedPath(char* out, size_t cap) const;
     void openFileActionSheet(runtime::ScreenContext& ctx);
-    void askTimer(runtime::ScreenContext& ctx, const runtime::FilesWorkspace& ws);
+    void askPermission(runtime::ScreenContext& ctx, const runtime::FilesWorkspace& ws);
     void onAppEvent(const core::Event& ev, runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
-    uint16_t timerDialogId() const { return static_cast<uint16_t>(0x8000u | programSession_); }
+    uint16_t permissionId(uint32_t grant) const;
     void openRecentImage(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
     void closePreview(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws);
     void openPreview(runtime::ScreenContext& ctx, runtime::FilesWorkspace& ws, const char* path);

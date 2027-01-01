@@ -1,0 +1,24 @@
+{
+  "format": "INKAPP 2.0",
+  "id": "org.example.save",
+  "version": "1.0.0",
+  "name": "Save demo",
+  "requires": ["data.read", "data.write"],
+  "optional": [],
+  "origins": [],
+  "minimum": {"dataBytes": 5, "responseBytes": 5},
+  "vars": {"value": "Loading"},
+  "start": "main",
+  "pages": {"main": ["Save: {value}", "OK to save HELLO"]},
+  "on": {
+    "start": [{"op": "fs.read", "as": "load", "args": {"path": "data:/note.txt", "offset": 0, "length": 5}}],
+    "done:load": [{"op": "utf8", "var": "value", "value": "$reply.data"}],
+    "fail:load": [{"op": "set", "var": "value", "value": "$reply.code"}],
+    "ok": [
+      {"op": "set", "var": "value", "value": "Saving"},
+      {"op": "fs.write", "as": "save", "args": {"path": "data:/note.txt", "data": "HELLO", "replace": true}}
+    ],
+    "done:save": [{"op": "set", "var": "value", "value": "HELLO"}],
+    "fail:save": [{"op": "set", "var": "value", "value": "$reply.code"}]
+  }
+}

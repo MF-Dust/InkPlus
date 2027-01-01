@@ -74,6 +74,11 @@ struct ScreenContext {
     void* diagOwner = nullptr;
     // Borrowed from the current OpenBook command for onEnter() only.
     const char* requestedBookPath = nullptr;
+#if defined(INKSLIP_INKAPP_GET)
+    inkapp::IHttpGet* inkappGet = nullptr;
+#else
+    static constexpr inkapp::IHttpGet* inkappGet = nullptr;
+#endif
 
     bool updateDiagnostics(services::DiagnosticsSnapshot& out) const {
         if (!sampleDiagnosticsFn) return false;

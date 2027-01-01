@@ -179,9 +179,13 @@ void AppRuntime::init(vfs::MountTable* vfs, core::BoardCaps caps, const RuntimeH
 }
 
 ScreenContext AppRuntime::makeContext() {
-    return {state_, config_, commands_, compositor_, overlaySlot_,
+    ScreenContext ctx{state_, config_, commands_, compositor_, overlaySlot_,
             *vfs_, arena_, registry_, tasks_, readingRun_, autoTurn_, activeScreenGen_,
             sdStorage_, &AppRuntime::sampleDiagnosticsThunk, this};
+#if defined(INKSLIP_INKAPP_GET)
+    ctx.inkappGet = hooks_.inkappGet;
+#endif
+    return ctx;
 }
 
 void AppRuntime::sampleDiagnosticsThunk(void* self, services::DiagnosticsSnapshot& out) {

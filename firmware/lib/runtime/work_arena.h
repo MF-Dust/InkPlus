@@ -9,7 +9,7 @@
 #include "rss_workspace.h"
 #include "sd_program.h"
 #include "inkapp_program.h"
-#include "inkapp_timer.h"
+#include "inkapp_host.h"
 #include "utf8.h"
 #include "book_state.h"
 #include "chapter_scanner.h"
@@ -85,10 +85,13 @@ struct FilesWorkspace {
     vfs::VfsReadStream previewStream;
     struct AppRun {
         explicit AppRun(uint32_t id) : host(id) {}
-        inkapp::TimerHost host; // Construct first: app closes its host during destruction.
+        inkapp::ForegroundHost host; // Construct first: app closes its host during destruction.
         inkapp::Program app;
         uint32_t awakeSince = 0;
         bool keepAwake = false;
+        uint8_t prompts = 0;
+        uint32_t promptGrant() const { return prompts & -prompts; }
+        bool promptRequired() const { return (app.required() & promptGrant()) != 0; }
     };
     union {
         gfx::ImagePreview preview;
@@ -106,7 +109,8 @@ struct FilesWorkspace {
     }
     bool previewActive() const { return !programActive && (previewStream.isOpen() || preview.ready()); }
 
-    core::Status openProgram(vfs::MountTable& fs, const char* path, uint32_t sessionId) {
+    core::Status openProgram(vfs::MountTable& fs, const char* path, uint32_t sessionId,
+                             inkapp::IHttpGet* get = nullptr) {
         if (programActive || previewActive()) return core::Status::Fail(core::ErrorCode::kBusy);
         programV2 = false;
         if (!previewStream.open(fs, path)) return core::Status::Fail(core::ErrorCode::kIoError);
@@ -123,13 +127,17 @@ struct FilesWorkspace {
         core::Status status;
         if (programV2) {
             new (&run) AppRun(sessionId);
-            status = run.app.prepare(previewStream, &run.host, inkapp::TimerHost::kGrant);
-            if (status && !(run.app.requested() & inkapp::TimerHost::kGrant)) status = run.app.start();
+            using Host = inkapp::ForegroundHost;
+            status = run.host.prepare(run.app, fs, previewStream, get);
+            if (status) run.prompts = run.app.requested() &
+                (Host::kTimer | Host::kPackage | run.host.networkGrant() | (run.host.hasStorage() ? Host::kData : 0));
         } else {
             new (&program) SdProgram;
             status = program.load(previewStream);
         }
-        previewStream.close();
+        if (previewStream.isOpen()) previewStream.close(); // A bound host owns the released path.
+        if (status && programV2 && !run.prompts)
+            status = run.app.start();
         if (!status.ok() || (programV2 && !run.app.active() && !run.app.prepared())) closeProgram();
         return status;
     }

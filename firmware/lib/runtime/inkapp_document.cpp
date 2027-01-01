@@ -114,12 +114,15 @@ core::Status Document::parse(const core::IReadStream& source) {
     const Status full = Status::Fail(ErrorCode::kResourceExhausted);
     const uint32_t size = source.size();
     if (size > kSourceBytes) return full;
-    auto* bytes = reinterpret_cast<uint8_t*>(pool);
+    // Compact towards the front as before. When there is room the original
+    // remains intact at the back for the host to pin the installation.
+    char* raw = pool + kSourceBytes - size;
+    auto* bytes = reinterpret_cast<uint8_t*>(raw);
     if (!source.readExact(0, bytes, size)) return Status::Fail(ErrorCode::kIoError);
-    if (std::memchr(pool, 0, size) || !gfx::isValidUtf8(pool, size)) return Status::Fail(ErrorCode::kCorrupted);
-    pool[size] = 0;
-    char* p = pool + (gfx::hasUtf8Bom(bytes, size) ? 3 : 0);
-    auto error = [&]() { return Status::Fail(ErrorCode::kCorrupted, static_cast<Id>(p - pool + 1)); };
+    if (std::memchr(raw, 0, size) || !gfx::isValidUtf8(raw, size)) return Status::Fail(ErrorCode::kCorrupted);
+    raw[size] = 0;
+    char* p = raw + (gfx::hasUtf8Bom(bytes, size) ? 3 : 0);
+    auto error = [&]() { return Status::Fail(ErrorCode::kCorrupted, static_cast<Id>(p - raw + 1)); };
     space(p);
     if (*p != '{') return error();
     used = nodes_[0] = 0;

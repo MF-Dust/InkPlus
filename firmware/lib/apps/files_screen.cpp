@@ -105,43 +105,9 @@ void notifySaveFailed(runtime::ScreenContext& ctx) {
     ctx.commands.push(core::Command::toast(tr(langFromConfig(ctx.config.locale), StrId::kErrorSaveFailed)));
 }
 
-// Temporarily unlocks MicroSD writes for a single user-confirmed file mutation in FilesScreen,
-// unconditionally restoring read-only policy on scope exit so reading stays strictly read-only.
-class ScopedSdWrite {
-public:
-    ScopedSdWrite(runtime::ScreenContext& ctx, const char* path)
-        : ctx_(ctx), active_(isUnderSdPath(path) && !ctx.state.transferActive) {
-        if (!active_) return;
-        if (ctx_.sdStorage) {
-            ctx_.sdStorage->setReadOnly(false);
-        } else {
-            uint8_t num = 0u;
-            if (vfs::parseSdPartitionPath(path, &num) &&
-                vfs::formatSdPartitionPath(num, mountPrefix_, sizeof(mountPrefix_))) {
-                wasReadOnly_ = ctx_.vfs.isReadOnly(mountPrefix_);
-                if (wasReadOnly_) (void)ctx_.vfs.setReadOnly(mountPrefix_, false);
-            }
-        }
-    }
-    ~ScopedSdWrite() {
-        if (!active_) return;
-        if (ctx_.sdStorage) {
-            ctx_.sdStorage->setReadOnly(true);
-        } else if (wasReadOnly_ && mountPrefix_[0]) {
-            (void)ctx_.vfs.setReadOnly(mountPrefix_, true);
-        }
-    }
-
-private:
-    runtime::ScreenContext& ctx_;
-    bool active_ = false;
-    bool wasReadOnly_ = false;
-    char mountPrefix_[32]{};
-};
-
 bool removeFileWithCleanup(runtime::ScreenContext& ctx, const char* fullPath) {
     {
-        ScopedSdWrite sdWrite(ctx, fullPath);
+        vfs::ScopedSdWrite sdWrite(ctx.vfs, ctx.sdStorage, ctx.state.transferActive ? nullptr : fullPath);
         if (!reader::BookRepository(ctx.vfs).removeFile(fullPath)) return false;
     }
     if (services::updateFileReferences(ctx.config, fullPath, nullptr) &&
@@ -159,7 +125,7 @@ bool restoreDeletedFile(runtime::ScreenContext& ctx, const char* path) {
     std::memcpy(restored, path, len);
     restored[len] = '\0';
     {
-        ScopedSdWrite sdWrite(ctx, path);
+        vfs::ScopedSdWrite sdWrite(ctx.vfs, ctx.sdStorage, ctx.state.transferActive ? nullptr : path);
         if (!vfs::FileBrowser(ctx.vfs, ctx.sdStorage).rename(path, restored)) return false;
     }
     if (services::updateFileReferences(ctx.config, path, restored) &&
@@ -209,8 +175,16 @@ const char* FilesScreen::barTitle() const {
     auto* ws = workspace();
     if (ws && ws->programActive && ws->programV2 && ws->run.app.prepared()) {
         using namespace services::i18n;
-        return tr(langFromConfig(cfg_->locale), ws->run.app.required() ? StrId::kFilesTimerRequired
-                                                                      : StrId::kFilesTimerOptional);
+        const bool required = ws->run.promptRequired();
+        using Host = runtime::inkapp::ForegroundHost;
+        const auto grant = ws->run.promptGrant();
+#if defined(INKSLIP_INKAPP_GET)
+        if (grant & Host::kNet) return ws->run.app.name();
+#endif
+        const auto id = grant == Host::kPackage ? (required ? StrId::kFilesPackageRequired : StrId::kFilesPackageOptional)
+                      : grant == Host::kTimer ? (required ? StrId::kFilesTimerRequired : StrId::kFilesTimerOptional)
+                                              : (required ? StrId::kFilesDataRequired : StrId::kFilesDataOptional);
+        return tr(langFromConfig(cfg_->locale), id);
     }
     if (ws && (ws->programActive || ws->previewActive()) && list_.selected() < ws->count)
         return ws->entries.nameAt(list_.selected());
@@ -539,7 +513,7 @@ bool FilesScreen::guardStorageDuringAction(runtime::ScreenContext& ctx) {
         mounted = vfs::formatSdPartitionPath(number, prefix, sizeof(prefix)) &&
                   ctx.vfs.isMounted(prefix);
     }
-    if (mounted) return true;
+    if (mounted && (!ws->programActive || !ws->programV2 || ws->run.host.current())) return true;
     if (ws->programActive) ws->closeProgram();
     else closePreview(ctx, *ws);
     const auto lang = services::i18n::langFromConfig(ctx.config.locale);
@@ -728,15 +702,43 @@ void FilesScreen::onPreviewEvent(const core::Event& ev, runtime::ScreenContext& 
     ctx.commands.push(core::Command::toast(services::i18n::tr(lang, services::i18n::StrId::kFilesSingleImage)));
 }
 
-void FilesScreen::askTimer(runtime::ScreenContext& ctx, const runtime::FilesWorkspace& ws) {
+uint16_t FilesScreen::permissionId(uint32_t grant) const {
+    using Host = runtime::inkapp::ForegroundHost;
+    const uint16_t tag = grant == Host::kTimer ? 0x8000u : grant == Host::kPackage ? 0x4000u :
+                         (grant & Host::kNet) ? 0xa000u :
+                         grant == Host::kDataRead ? 0x2000u : 0x6000u;
+    return static_cast<uint16_t>(tag | (programSession_ & 0x1fffu));
+}
+
+void FilesScreen::askPermission(runtime::ScreenContext& ctx, const runtime::FilesWorkspace& ws) {
     using namespace services::i18n;
     const auto lang = langFromConfig(ctx.config.locale);
+    using Host = runtime::inkapp::ForegroundHost;
+    const auto grant = ws.run.promptGrant();
+    const bool timer = grant == Host::kTimer;
+    const auto deny = grant == Host::kPackage ? StrId::kFilesNoPackage :
+                      timer ? StrId::kFilesNoTimer : StrId::kFilesNoData;
+    const auto allow = grant == Host::kPackage ? StrId::kFilesAllowPackage :
+                       grant == Host::kDataRead ? StrId::kFilesReadData :
+                       timer ? StrId::kFilesTimerAwake : StrId::kFilesWriteData;
     const char* items[] = {
-        tr(lang, ws.run.app.required() ? StrId::kCommonCancel : StrId::kFilesNoTimer),
-        tr(lang, StrId::kFilesTimerAwake), tr(lang, StrId::kFilesTimerOnly)
+        tr(lang, ws.run.promptRequired() ? StrId::kCommonCancel : deny), tr(lang, allow), tr(lang, StrId::kFilesTimerOnly)
     };
-    auto* sheet = ctx.overlaySlot.emplace<uikit::ActionSheet>(timerDialogId(), ws.run.app.name(),
-                                                             items, 3, 0, gfx::icons::kClock16);
+    const char* title = ws.run.app.name();
+    const auto* icon = timer ? gfx::icons::kClock16 : gfx::icons::kFolder16;
+#if defined(INKSLIP_INKAPP_GET)
+    if (grant & Host::kNet) {
+        // Never take the permission target from a program-provided display string.
+        title = ws.run.host.origin();
+        // The desktop-only prompt must not add strings to the embedded catalog.
+        if (grant == runtime::inkapp::capabilityBit(runtime::inkapp::Capability::kNetHttp))
+            items[1] = lang == Lang::kZhCn ? "GET - 明文发送" : "GET - sends cleartext";
+        else items[1] = lang == Lang::kZhCn ? "GET - 可发送数据" : "GET - may send data";
+        icon = nullptr;
+    }
+#endif
+    auto* sheet = ctx.overlaySlot.emplace<uikit::ActionSheet>(permissionId(grant), title,
+        items, timer ? 3 : 2, 0, icon);
     ctx.compositor.setOverlay(sheet);
 }
 
@@ -748,25 +750,45 @@ void FilesScreen::onAppEvent(const core::Event& ev, runtime::ScreenContext& ctx,
     if (run.keepAwake && now - run.awakeSince >= 30u * 60000u) run.keepAwake = false;
     Effect effect;
     if (run.app.prepared()) {
+        using Host = runtime::inkapp::ForegroundHost;
+        const auto grant = run.promptGrant();
         // Only the dismissed system sheet for this launch can authorize it.
         if (ev.type != core::EventType::kDialogResult || ctx.compositor.activeOverlay() ||
-            ev.data.dialog.requestId != timerDialogId() || ev.data.dialog.targetScreenGen != ctx.screenGeneration) return;
+            ev.data.dialog.requestId != permissionId(grant) ||
+            ev.data.dialog.targetScreenGen != ctx.screenGeneration) return;
         const auto choice = ev.data.dialog.value;
-        if (!ev.data.dialog.accepted || choice < 0 || choice > 2 || (!choice && run.app.required())) {
+        if (!ev.data.dialog.accepted || choice < 0 || choice > (grant == Host::kTimer ? 2 : 1) ||
+            (!choice && run.promptRequired())) {
             ws.closeProgram();
             ctx.compositor.invalidate(ctx.compositor.contentRect());
             return;
         }
         if (!guardStorageDuringAction(ctx)) return;
-        if (choice) run.host.authorize();
-        run.keepAwake = choice == 1;
-        run.awakeSince = now;
+        if (choice) {
+            if (grant == Host::kPackage) run.host.allowPackage();
+            else if (grant == Host::kTimer) {
+                run.host.allowTimer();
+                run.keepAwake = choice == 1;
+                run.awakeSince = now;
+            } else if (grant & Host::kNet) run.host.allowNetwork();
+            else run.host.allowData(grant);
+        }
+        run.prompts &= ~grant;
+        if (run.prompts) {
+            askPermission(ctx, ws);
+            return;
+        }
         effect = run.app.start() ? Effect::kRedraw : Effect::kError;
     } else {
         const bool tick = ev.type == core::EventType::kTick;
         if (tick && (!run.app.pending() || ctx.compositor.activeOverlay() ||
                      !run.host.ready(run.app.pendingCount()))) return;
         if ((!tick && ev.type != core::EventType::kAction) || !guardStorageDuringAction(ctx)) return;
+        if (tick) {
+            run.host.step({runtime::inkapp::ForegroundHost::kReadBytes, 0});
+            // A failed driver call can be the first indication of removal.
+            if (!run.host.current() && !guardStorageDuringAction(ctx)) return;
+        }
         effect = tick ? run.app.tick() : run.app.handle(ev.data.action);
     }
     if (effect == Effect::kError) {
@@ -843,9 +865,9 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     reloadDir(ctx, fullPath);
                 } else if ((ctx.state.boardCaps & core::kCapSd) && isSdProgram(fullPath)) {
                     if (++programSession_ == 0) ++programSession_;
-                    const auto status = ws->openProgram(ctx.vfs, fullPath, programSession_);
+                    const auto status = ws->openProgram(ctx.vfs, fullPath, programSession_, ctx.inkappGet);
                     if (status.ok()) {
-                        if (ws->programActive && ws->programV2 && ws->run.app.prepared()) askTimer(ctx, *ws);
+                        if (ws->programActive && ws->programV2 && ws->run.app.prepared()) askPermission(ctx, *ws);
                         ctx.compositor.invalidate(ctx.compositor.contentRect());
                     } else if (guardStorageDuringAction(ctx)) {
                         const char* reason = tr(lang, StrId::kFilesOpenFailed);

@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include "app_runtime.h"
@@ -37,6 +39,8 @@ public:
     static constexpr size_t kMaxBytes = 4096;
 
     bool readOnly = false;
+    bool failSaveWrite = false;
+    unsigned saveWrites = 0;
     bool isMounted() const override { return true; }
     bool isReadOnly() const override { return readOnly; }
     core::VfsStat stat(const char* p) const override {
@@ -55,6 +59,10 @@ public:
     }
     bool writeAll(const char* p, const uint8_t* d, size_t n) override {
         if (n > kMaxBytes) return false;
+        if (std::strstr(p, ".sav")) {
+            ++saveWrites;
+            if (failSaveWrite || readOnly) return false;
+        }
         if (std::strstr(p, ".state")) {
             ++bookWrites;
             if (failBookWrite) return false;
@@ -70,6 +78,9 @@ public:
         nodes_[i].size = static_cast<uint32_t>(n);
         if (n > 0u) std::memcpy(nodes_[i].data, d, n);
         return true;
+    }
+    bool writeNew(const char* p, const uint8_t* data, size_t len) override {
+        return find(p) < 0 && writeAll(p, data, len);
     }
     core::IStreamWriter* openWriteStream(const char* p) override {
         if (std::strstr(p, ".ridx")) ++indexWrites;
@@ -3831,6 +3842,395 @@ void test_sd_program_validation_and_bounded_execution() {
     TEST_ASSERT_EQUAL_UINT(reads, card.readCalls);
 }
 
+void test_inkapp_package_reads_and_mount_identity() {
+    using namespace runtime::inkapp;
+    SimBackend card, other;
+    vfs::MountTable fs;
+    const char* mount = "/mnt/mmcblk0p2";
+    const char* entry = "/mnt/mmcblk0p2/apps/A.InkApp";
+    const uint8_t bytes[] = {0, 0xff, 'a', 'b'};
+    TEST_ASSERT_TRUE(card.writeAll("/apps/A.InkApp", bytes, 1));
+    TEST_ASSERT_TRUE(card.mkdir("/apps/A.assets"));
+    TEST_ASSERT_TRUE(card.writeAll("/apps/A.assets/file", bytes, sizeof(bytes)));
+    TEST_ASSERT_TRUE(fs.mount(mount, &card, true));
+    vfs::VfsReadStream source;
+    TEST_ASSERT_TRUE(source.open(fs, entry));
+    ForegroundHost host(7);
+    const Text root{"pkg:/", 5}, path{"pkg:/file", 9};
+    TEST_ASSERT_TRUE(host.bindPackage(fs, source));
+    TEST_ASSERT_FALSE(source.isOpen());
+    TEST_ASSERT_TRUE(host.fsStat({7, 1}, {root}) == Code::kDenied);
+    host.allowPackage();
+    TEST_ASSERT_EQUAL_UINT32(ForegroundHost::kPackage, host.info().grants);
+    TEST_ASSERT_TRUE(host.fsRead({6, 1}, {path, 0, 1}) == Code::kStale);
+    TEST_ASSERT_TRUE(host.fsStat({7, 1}, {{"data:/file", 10}}) == Code::kDenied);
+    TEST_ASSERT_TRUE(host.fsRead({7, 1}, {path, 0, 0}) == Code::kInvalid);
+    TEST_ASSERT_TRUE(host.fsRead({7, 1}, {path, 0, host.info().limits.responseBytes + 1}) == Code::kQuota);
+    TEST_ASSERT_TRUE(host.fsStat({7, 1}, {{"pkg:/a\0b", 8}}) == Code::kInvalid);
+    for (const char* bad : {"pkg:/../file", "pkg:/./x", "pkg://file", "pkg:/a//b", "pkg:/a/", "pkg:/.. /x",
+                            "pkg:/x.", "pkg:/ x", "pkg:/a:b", "pkg:/a\\b", "pkg:/\xff"}) {
+        TEST_ASSERT_TRUE(host.fsStat({7, 1}, {{bad, static_cast<uint32_t>(std::strlen(bad))}}) == Code::kInvalid);
+    }
+    const std::string huge = "pkg:/" + std::string(215, 'x');
+    TEST_ASSERT_TRUE(host.fsStat({7, 1}, {{huge.data(), static_cast<uint32_t>(huge.size())}}) == Code::kQuota);
+    TEST_ASSERT_TRUE(host.fsStat({7, 1}, {root}) == Code::kOk);
+    auto tick = [&]() {
+        host.step({96, 0});
+        return host.poll();
+    };
+    TEST_ASSERT_EQUAL_UINT32(0, host.poll().ticket.sequence); // poll never performs I/O.
+    auto reply = tick();
+    TEST_ASSERT_TRUE(reply.code == Code::kOk && reply.directory && !reply.size);
+    TEST_ASSERT_TRUE(host.fsStat({7, 2}, {{"pkg:/missing", 12}}) == Code::kOk);
+    TEST_ASSERT_TRUE(tick().code == Code::kNotFound);
+    char borrowed[] = "pkg:/file-extra";
+    TEST_ASSERT_TRUE(host.fsRead({7, 3}, {{borrowed, 9}, 1, 96}) == Code::kOk);
+    borrowed[5] = 'X';
+    TEST_ASSERT_TRUE(host.fsStat({7, 4}, {root}) == Code::kBusy);
+    host.allowTimer();
+    TEST_ASSERT_TRUE(host.timerAfter({7, 4}, {10}) == Code::kOk);
+    TEST_ASSERT_TRUE(host.ready(2));
+    TEST_ASSERT_EQUAL_UINT32(0, tick().ticket.sequence); // Only stat this tick.
+    TEST_ASSERT_EQUAL_UINT(0, card.readCalls);
+    host.step({1, 0});
+    TEST_ASSERT_EQUAL_UINT32(0, host.poll().ticket.sequence);
+    TEST_ASSERT_EQUAL_UINT(1, card.readCalls);
+    host.step({0, 0});
+    TEST_ASSERT_EQUAL_UINT(1, card.readCalls);
+    reply = tick();
+    TEST_ASSERT_TRUE(reply.ticket.sequence == 3 && reply.size == 4 && reply.data.size == 3);
+    TEST_ASSERT_EQUAL_MEMORY(bytes + 1, reply.data.data, 3);
+    host.advance(10);
+    TEST_ASSERT_EQUAL_UINT32(4, tick().ticket.sequence);
+    TEST_ASSERT_TRUE(host.fsRead({7, 5}, {path, 4, 1}) == Code::kOk);
+    reply = tick();
+    TEST_ASSERT_TRUE(reply.code == Code::kOk && reply.size == 4 && !reply.data.size);
+    TEST_ASSERT_TRUE(host.fsRead({7, 6}, {path, UINT32_MAX, 1}) == Code::kOk);
+    TEST_ASSERT_TRUE(tick().code == Code::kInvalid);
+    TEST_ASSERT_TRUE(host.fsRead({7, 7}, {path, 0, 4}) == Code::kOk);
+    TEST_ASSERT_EQUAL_UINT32(0, tick().ticket.sequence);
+    TEST_ASSERT_TRUE(host.cancel({7, 7}) == Code::kOk);
+    TEST_ASSERT_TRUE(tick().code == Code::kCancelled);
+    TEST_ASSERT_EQUAL_UINT(2, card.readCalls);
+    TEST_ASSERT_TRUE(host.fsRead({7, 8}, {path, 0, 4}) == Code::kOk);
+    TEST_ASSERT_EQUAL_UINT32(0, tick().ticket.sequence);
+    TEST_ASSERT_TRUE(card.writeAll("/apps/A.assets/file", bytes, 2)); // Simulate a short backend read.
+    reply = tick();
+    TEST_ASSERT_TRUE(reply.code == Code::kIo && !reply.data.size && !reply.size);
+    TEST_ASSERT_TRUE(host.fsStat({7, 9}, {path}) == Code::kQuota);
+    host.advance(1000);
+    TEST_ASSERT_TRUE(host.fsStat({7, 9}, {path}) == Code::kOk);
+    host.step({1, 0});
+    TEST_ASSERT_TRUE(host.cancel({7, 9}) == Code::kOk); // Completed stat wins.
+    reply = tick();
+    TEST_ASSERT_TRUE(reply.code == Code::kOk && reply.size == 2 && !reply.directory);
+    TEST_ASSERT_TRUE(host.fsRead({7, 10}, {path, 0, 1}) == Code::kOk);
+    host.advance(1000 + ForegroundHost::kMaxDelayMs);
+    TEST_ASSERT_TRUE(tick().code == Code::kTimeout);
+    TEST_ASSERT_TRUE(host.fsRead({7, 11}, {path, 0, 1}) == Code::kOk);
+    TEST_ASSERT_EQUAL_UINT32(0, tick().ticket.sequence);
+    TEST_ASSERT_TRUE(fs.mount(mount, &other, true));
+    TEST_ASSERT_FALSE(host.current());
+    TEST_ASSERT_TRUE(tick().code == Code::kRemoved);
+    TEST_ASSERT_TRUE(host.fsStat({7, 12}, {root}) == Code::kRemoved);
+    TEST_ASSERT_EQUAL_UINT(0, other.readCalls);
+    host.close();
+    TEST_ASSERT_TRUE(host.fsStat({7, 12}, {root}) == Code::kStale);
+}
+
+class FakeGet final : public runtime::inkapp::IHttpGet {
+public:
+    using Code = runtime::inkapp::Code;
+    explicit FakeGet(const char* origin = "https://example.org") : IHttpGet(origin) {}
+    unsigned calls = 0, stops = 0;
+    uint16_t status = 200;
+    Code result = Code::kOk;
+    bool ready = false;
+    uint8_t* dst = nullptr;
+    std::string url;
+    Code begin(runtime::inkapp::Text address, uint32_t, uint8_t* out, uint32_t cap) override {
+        if (dst || cap != 96) return Code::kBusy;
+        ++calls;
+        dst = out;
+        url.assign(address.data, address.size);
+        return Code::kOk;
+    }
+    bool poll(Code& code, uint16_t& http, uint32_t& size) override {
+        if (!ready) return false;
+        code = result;
+        http = status;
+        std::memcpy(dst, "NEWS", 4);
+        size = 4;
+        return true;
+    }
+    void stop() override { ++stops; dst = nullptr; }
+};
+
+void test_inkapp_get_session_timeout_and_removal() {
+    using namespace runtime::inkapp;
+    SimBackend card;
+    vfs::MountTable fs;
+    const char* root = "/mnt/mmcblk0p1";
+    const char* path = "/mnt/mmcblk0p1/brief.inkapp";
+    TEST_ASSERT_TRUE(fs.mount(root, &card, true));
+    std::ifstream input("../examples/inkapp-v2/brief.inkapp", std::ios::binary);
+    const std::string brief{std::istreambuf_iterator<char>(input), {}};
+    TEST_ASSERT_FALSE(brief.empty());
+    TEST_ASSERT_TRUE(card.writeAll("/brief.inkapp", reinterpret_cast<const uint8_t*>(brief.data()), brief.size()));
+    FakeGet get, mismatch("https://example.com");
+    runtime::FilesWorkspace ws;
+    TEST_ASSERT_TRUE(ws.openProgram(fs, path, 1, &mismatch).ok());
+    TEST_ASSERT_EQUAL_UINT32(0, ws.run.prompts & ForegroundHost::kNet);
+    ws.closeProgram();
+    TEST_ASSERT_TRUE(ws.openProgram(fs, path, 2, &get).ok());
+    auto& h = ws.run.host;
+    HttpRequest req{Method::kGet, {"https://example.org/a", 21}, {}, {}, 25};
+    TEST_ASSERT_TRUE(h.httpRequest({2, 1}, req) == Code::kDenied);
+    h.allowNetwork();
+    TEST_ASSERT_TRUE(h.httpRequest({1, 1}, req) == Code::kStale);
+    auto bad = req;
+    bad.url = {"https://example.org.invalid/", 28};
+    TEST_ASSERT_TRUE(h.httpRequest({2, 1}, bad) == Code::kDenied);
+    bad.url = {"http://example.org/a", 20};
+    TEST_ASSERT_TRUE(h.httpRequest({2, 1}, bad) == Code::kDenied);
+    bad = req;
+    bad.method = Method::kPost;
+    TEST_ASSERT_TRUE(h.httpRequest({2, 1}, bad) == Code::kUnsupported);
+    TEST_ASSERT_EQUAL_UINT(0, get.calls);
+    h.advance(UINT32_MAX - 10);
+    TEST_ASSERT_TRUE(h.httpRequest({2, 1}, req) == Code::kOk);
+    TEST_ASSERT_TRUE(h.httpRequest({2, 2}, req) == Code::kBusy);
+    h.advance(13);
+    h.step({96, 0});
+    TEST_ASSERT_EQUAL_UINT32(0, h.poll().ticket.sequence);
+    h.advance(14);
+    h.step({96, 0});
+    TEST_ASSERT_TRUE(h.poll().code == Code::kTimeout);
+    TEST_ASSERT_TRUE(h.httpRequest({2, 2}, req) == Code::kOk);
+    TEST_ASSERT_TRUE(h.cancel({2, 2}) == Code::kOk);
+    TEST_ASSERT_TRUE(h.poll().code == Code::kCancelled);
+    TEST_ASSERT_EQUAL_UINT32(0, h.poll().ticket.sequence);
+    get.ready = true;
+    get.result = Code::kTls;
+    TEST_ASSERT_TRUE(h.httpRequest({2, 3}, req) == Code::kOk);
+    h.step({96, 0});
+    const Reply tls = h.poll();
+    TEST_ASSERT_TRUE(tls.code == Code::kTls && !tls.data.size && !tls.status);
+    TEST_ASSERT_TRUE(h.httpRequest({2, 4}, req) == Code::kOk);
+    TEST_ASSERT_TRUE(fs.unmount(root));
+    h.step({96, 0});
+    TEST_ASSERT_TRUE(h.poll().code == Code::kRemoved);
+    TEST_ASSERT_EQUAL_UINT(4, get.stops);
+    TEST_ASSERT_NULL(get.dst);
+}
+
+void test_inkapp_data_policy_and_capacity() {
+    using namespace runtime::inkapp;
+    SimBackend card;
+    vfs::MountTable fs;
+    const char* root = "/mnt/mmcblk0p1";
+    const char* path = "/mnt/mmcblk0p1/check.inkapp";
+    TEST_ASSERT_TRUE(fs.mount(root, &card, true));
+    runtime::FilesWorkspace ws;
+    const std::string optional = R"({"format":"INKAPP 2.0","id":"org.test","version":"1.0.0","name":"Check",
+        "requires":[],"optional":["data.write"],"origins":[],"minimum":{},
+        "vars":{},"start":"p","pages":{"p":["test"]},"on":{}})";
+    auto load = [&](const std::string& text, unsigned id) {
+        if (ws.programActive) ws.closeProgram();
+        TEST_ASSERT_TRUE(card.writeAll("/check.inkapp", reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+        return ws.openProgram(fs, path, id);
+    };
+    const std::string padding(Program::kMaxBytes - optional.size(), ' ');
+    TEST_ASSERT_TRUE(load(optional + padding, 1).ok());
+    TEST_ASSERT_TRUE(ws.run.app.active());
+    TEST_ASSERT_EQUAL_UINT(0, ws.run.host.info().limits.dataBytes);
+    std::string required = optional;
+    const std::string field = "[],\"optional\":[\"data.write\"]";
+    required.replace(required.find(field), field.size(), "[\"data.write\"],\"optional\":[]");
+    TEST_ASSERT_TRUE(load(required + padding, 2).code == core::ErrorCode::kUnsupported);
+    TEST_ASSERT_FALSE(ws.programActive);
+    TEST_ASSERT_TRUE(load(required, 3).ok());
+    auto& h = ws.run.host;
+    h.allowData(ForegroundHost::kDataWrite);
+    TEST_ASSERT_TRUE(ws.run.app.start().ok());
+    const FsWrite save{{"data:/a", 7}, {}, true};
+    card.readOnly = true; // Backend remains locked even when Files lifts its own policy.
+    TEST_ASSERT_TRUE(h.fsWrite({3, 1}, save) == Code::kOk);
+    for (int i = 0; i < 3; ++i) h.step({96, 0});
+    TEST_ASSERT_TRUE(h.poll().code == Code::kReadOnly);
+    TEST_ASSERT_FALSE(card.stat("/InkSlip").exists);
+    card.readOnly = false;
+    TEST_ASSERT_TRUE(fs.isReadOnly(root));
+    TEST_ASSERT_TRUE(h.fsWrite({3, 2}, save) == Code::kOk);
+    for (int i = 0; i < 5; ++i) h.step({96, 0});
+    TEST_ASSERT_TRUE(h.cancel({3, 2}) == Code::kOk);
+    TEST_ASSERT_TRUE(h.poll().code == Code::kCancelled);
+    TEST_ASSERT_EQUAL_UINT(0, card.saveWrites);
+    TEST_ASSERT_TRUE(h.fsWrite({3, 3}, save) == Code::kOk);
+    for (int i = 0; i < 6; ++i) h.step({96, 0});
+    TEST_ASSERT_EQUAL_UINT(1, card.saveWrites);
+    TEST_ASSERT_TRUE(h.cancel({3, 3}) == Code::kOk);
+    for (int i = 0; i < 8; ++i) h.step({96, 0});
+    const auto result = h.poll();
+    TEST_ASSERT_TRUE(result.ticket.sequence == 3 && result.code == Code::kOk); // Commit won the race.
+    TEST_ASSERT_TRUE(fs.isReadOnly(root));
+}
+
+void test_inkapp_central_storage_identity_and_recovery() {
+    using namespace runtime::inkapp;
+    using Host = ForegroundHost;
+    SimBackend card, first, flash;
+    FakeSdStorage sd;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p5", &card, true));
+    TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p2", &first));
+    TEST_ASSERT_EQUAL_UINT(2, fs.firstSdPartition()); // Virtual mount order must not select p5.
+    fs.setSdStorage(&sd);
+    sd.count = 3;
+    sd.parts[0].number = 5;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    sd.parts[1].number = 1;
+    sd.parts[1].state = core::PartitionState::kUnsupportedFs;
+    sd.parts[2].number = 2;
+    sd.parts[2].state = core::PartitionState::kMounted;
+    sd.boundBackend = &first;
+    first.readOnly = true;
+    const char* entry = "/mnt/mmcblk0p5/apps/demo.inkapp";
+    const char* doc = R"({"format":"INKAPP 2.0","id":"org.demo","version":"1.0.0","name":"Save",
+        "requires":["data.read","data.write"],"optional":["pkg.read"],"origins":[],"minimum":{"dataBytes":96},
+        "vars":{},"start":"p","pages":{"p":["test"]},"on":{}})";
+    auto install = [&](SimBackend& disk, const char* path, const char* contents) {
+        TEST_ASSERT_TRUE(disk.writeAll(path, reinterpret_cast<const uint8_t*>(contents), std::strlen(contents)));
+    };
+    install(card, "/apps/demo.inkapp", doc);
+    install(first, "/other.inkapp", doc);
+    install(card, "/apps/demo.assets/x", "pkg");
+    runtime::FilesWorkspace ws;
+    uint32_t id = 0, seq = 0;
+    auto open = [&](const char* path, uint32_t grants) {
+        if (ws.programActive) ws.closeProgram();
+        TEST_ASSERT_TRUE(ws.openProgram(fs, path, ++id).ok());
+        TEST_ASSERT_TRUE(ws.run.app.prepared());
+        TEST_ASSERT_EQUAL_UINT(96, ws.run.host.info().limits.dataBytes);
+        ws.run.host.allowData(grants);
+    };
+    auto ticket = [&]() { return Ticket{id, ++seq}; };
+    auto finish = [&](Code expected) {
+        Reply r;
+        for (int i = 0; i < 200 && !r.ticket.sequence; ++i) {
+            ws.run.host.step({17, 0});
+            TEST_ASSERT_TRUE(first.readOnly);
+            r = ws.run.host.poll();
+        }
+        TEST_ASSERT_EQUAL_UINT32(id, r.ticket.session);
+        TEST_ASSERT_EQUAL_UINT32(seq, r.ticket.sequence);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<unsigned>(expected), static_cast<unsigned>(r.code));
+        ws.run.host.advance(seq * 1000u);
+        return r;
+    };
+    const Text file{"data:/n", 7};
+    const uint8_t one[] = {1, 0, 3}, two[] = {4, 0, 6};
+    FsWrite save{file, {one, 3}, true};
+    auto write = [&](const uint8_t* bytes, Code code = Code::kOk) {
+        TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {file, {bytes, 3}, true}) == Code::kOk);
+        const auto r = finish(code);
+        if (code == Code::kOk) TEST_ASSERT_EQUAL_UINT32(3, r.size);
+    };
+    auto check = [&](const uint8_t* bytes) {
+        TEST_ASSERT_TRUE(ws.run.host.fsRead(ticket(), {file, 0, 96}) == Code::kOk);
+        const auto r = finish(bytes ? Code::kOk : Code::kNotFound);
+        if (bytes) {
+            TEST_ASSERT_EQUAL_UINT(3, r.data.size);
+            TEST_ASSERT_EQUAL_MEMORY(bytes, r.data.data, 3);
+        }
+    };
+    open(entry, Host::kDataRead);
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), save) == Code::kDenied);
+    check(nullptr);
+    TEST_ASSERT_FALSE(first.stat("/InkSlip").exists);
+    open(entry, Host::kDataWrite);
+    TEST_ASSERT_TRUE(ws.run.host.fsStat(ticket(), {file}) == Code::kDenied);
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {{"pkg:/x", 6}, {}, true}) == Code::kDenied);
+    for (const char* bad : {"data:/", "data:/..", "data:/x/y", "data:/x.", "data:/a:b", "data:/ x"}) {
+        TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {{bad, uint32_t(std::strlen(bad))}, {}, true}) == Code::kInvalid);
+    }
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), save) == Code::kOk);
+    ws.run.host.step({17, 0});
+    TEST_ASSERT_TRUE(ws.run.host.cancel({id, seq}) == Code::kOk);
+    finish(Code::kCancelled);
+    TEST_ASSERT_FALSE(first.stat("/InkSlip").exists);
+    uint8_t borrowed[] = {1, 0, 3};
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {file, {borrowed, 3}, true}) == Code::kOk);
+    borrowed[0] = 9;
+    finish(Code::kOk);
+    TEST_ASSERT_TRUE(first.stat("/InkSlip/data").isDir);
+    TEST_ASSERT_FALSE(card.stat("/InkSlip").exists || flash.stat("/InkSlip").exists);
+    TEST_ASSERT_FALSE(card.stat("/apps/demo.data").exists);
+    open(entry, Host::kData);
+    check(one);
+    ws.run.host.allowPackage();
+    TEST_ASSERT_TRUE(ws.run.host.fsRead(ticket(), {{"pkg:/x", 6}, 0, 3}) == Code::kOk);
+    TEST_ASSERT_EQUAL_MEMORY("pkg", finish(Code::kOk).data.data, 3);
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {file, {two, 3}, false}) == Code::kOk);
+    finish(Code::kExists);
+    write(one);
+    TEST_ASSERT_EQUAL_UINT(1, first.saveWrites); // Don't churn the FAT for unchanged bytes.
+    first.failSaveWrite = true;
+    write(two, Code::kUncertain);
+    first.failSaveWrite = false;
+    check(one);
+    write(two);
+    check(two);
+    TEST_ASSERT_TRUE(ws.run.host.fsRead(ticket(), {file, 1, 96}) == Code::kOk);
+    const auto slice = finish(Code::kOk);
+    TEST_ASSERT_EQUAL_UINT(2, slice.data.size);
+    TEST_ASSERT_EQUAL_MEMORY(two + 1, slice.data.data, 2);
+    core::VfsDirEntry dir[2]{};
+    TEST_ASSERT_EQUAL_UINT(1, first.listDir("/InkSlip/data", dir, 2));
+    const std::string latest = std::string("/InkSlip/data/") + dir[0].name + "/1.sav";
+    uint8_t raw[1024];
+    const auto n = first.readAt(latest.c_str(), 0, raw, sizeof(raw));
+    TEST_ASSERT_TRUE(n > 136 && n < sizeof(raw));
+    first.readOnly = false;
+    raw[n - 1] ^= 1;
+    TEST_ASSERT_TRUE(first.writeAll(latest.c_str(), raw, n));
+    first.readOnly = true;
+    check(one); // Newest record corrupted: fall back to the previous valid copy.
+    write(two);
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {{"data:/e", 7}, {}, false}) == Code::kOk);
+    finish(Code::kOk);
+    TEST_ASSERT_TRUE(ws.run.host.fsStat(ticket(), {{"data:/e", 7}}) == Code::kOk);
+    TEST_ASSERT_EQUAL_UINT(0, finish(Code::kOk).size);
+    const uint8_t full[96]{};
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), {{"data:/b", 7}, {full, sizeof(full)}, true}) == Code::kOk);
+    finish(Code::kQuota);
+    check(two);
+    open("/mnt/mmcblk0p2/other.inkapp", Host::kData);
+    check(nullptr); // Same manifest and bytes, different path and partition.
+    write(one);
+    TEST_ASSERT_EQUAL_UINT(2, first.listDir("/InkSlip/data", dir, 2));
+    install(card, "/apps/demo.inkapp", (std::string(doc) + " ").c_str());
+    open(entry, Host::kData);
+    check(nullptr); // Same path and manifest, different raw program.
+    install(card, "/apps/demo.inkapp", doc);
+    open(entry, Host::kData);
+    check(two);
+    first.readOnly = false;
+    raw[0] ^= 1; // Simulate an unrelated installation at the same directory key.
+    TEST_ASSERT_TRUE(first.writeAll(latest.c_str(), raw, n));
+    first.readOnly = true;
+    write(one, Code::kDenied);
+    TEST_ASSERT_TRUE(ws.run.host.fsWrite(ticket(), save) == Code::kOk);
+    TEST_ASSERT_TRUE(fs.unmount("/mnt/mmcblk0p2"));
+    finish(Code::kRemoved);
+    sd.parts[2].state = core::PartitionState::kMountFailed;
+    open(entry, Host::kData);
+    TEST_ASSERT_EQUAL_UINT(2, fs.firstSdPartition());
+    write(one, Code::kRemoved);
+    TEST_ASSERT_FALSE(card.stat("/InkSlip").exists || flash.stat("/InkSlip").exists);
+}
+
 template <uint16_t W, uint16_t H>
 void checkSdProgram(services::FileManagerMode mode) {
     using core::Action;
@@ -3850,8 +4250,11 @@ void checkSdProgram(services::FileManagerMode mode) {
     sd.parts[0].number = 2;
     sd.parts[0].state = core::PartitionState::kMounted;
     std::strcpy(sd.parts[0].path, "/mnt/mmcblk0p2");
+    FakeGet get;
     runtime::AppRuntime rt;
-    rt.init(&fs, core::kCapSd | core::kCapWifi);
+    runtime::RuntimeHooks hooks;
+    hooks.inkappGet = &get;
+    rt.init(&fs, core::kCapSd | core::kCapWifi, hooks);
     rt.setSdStorage(&sd);
     rt.config().fileManagerMode = static_cast<uint8_t>(mode);
     std::strcpy(rt.config().lastBookPath, "/books/keep.txt");
@@ -3910,6 +4313,108 @@ void checkSdProgram(services::FileManagerMode mode) {
     act(Action::kBack);
     TEST_ASSERT_FALSE(rt.arena().files()->programActive);
     checkRedraw();
+
+    // Separate grants: deny the required resource or allow it without granting the optional timer.
+    const uint8_t message[] = "Asset";
+    TEST_ASSERT_TRUE(card.writeAll("/b.assets/msg", message, 5));
+    install(R"({"format":"INKAPP 2.0","id":"org.test","version":"1.0.0","name":"Package",
+        "requires":["pkg.read"],"optional":["timer"],"origins":[],"minimum":{},"vars":{"x":"load"},
+        "start":"p","pages":{"p":["{x}"]},"on":{
+        "start":[{"op":"fs.read","as":"r","args":{"path":"pkg:/msg","offset":0,"length":5}}],
+        "done:r":[{"op":"utf8","var":"x","value":"$reply.data"}],
+        "fail:r":[{"op":"set","var":"x","value":"$reply.code"}]}})");
+    run(true);
+    checkRedraw();
+    act(Action::kConfirm);
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    checkRedraw();
+    run(true);
+    auto& session = rt.arena().files()->run;
+    const auto beforeGrant = card.readCalls;
+    act(Action::kNext);
+    act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    TEST_ASSERT_TRUE(session.app.prepared() && !session.app.pending());
+    TEST_ASSERT_EQUAL_UINT(beforeGrant, card.readCalls);
+    checkRedraw();
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(runtime::inkapp::ForegroundHost::kPackage, session.host.info().grants);
+    TEST_ASSERT_TRUE(rt.topScreen()->sleepPolicy() == core::SleepPolicy::kFiles);
+    for (int i = 0; i < 2 && session.app.pending(); ++i) rt.tick(++now);
+    rt.render(canvas, font, panel);
+    session.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("Asset", line);
+    checkRedraw();
+    TEST_ASSERT_EQUAL_UINT(beforeGrant + 1, card.readCalls);
+    act(Action::kBack);
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    checkRedraw();
+
+    // Grant a read but refuse the optional write. Repainting or cancelling the
+    // write sheet must not create the private root or run the program early.
+    install(R"({"format":"INKAPP 2.0","id":"org.test","version":"1.0.0","name":"Storage",
+        "requires":["data.read"],"optional":["data.write"],"origins":[],"minimum":{},"vars":{"x":"start"},
+        "start":"p","pages":{"p":["{x}"]},"on":{
+        "start":[{"op":"fs.write","as":"w","args":{"path":"data:/n","data":"abc","replace":true}}],
+        "done:w":[],"fail:w":[{"op":"set","var":"x","value":"$reply.code"}]}})");
+    run(true);
+    checkRedraw();
+    act(Action::kNext);
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.arena().files()->run.app.prepared());
+    checkRedraw();
+    act(Action::kBack);
+    TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    checkRedraw();
+    run(true);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    act(Action::kConfirm);
+    auto& storage = rt.arena().files()->run;
+    TEST_ASSERT_EQUAL_UINT32(runtime::inkapp::ForegroundHost::kDataRead, storage.host.info().grants);
+    storage.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("denied", line);
+    TEST_ASSERT_FALSE(card.stat("/InkSlip").exists);
+    checkRedraw();
+    act(Action::kBack);
+    checkRedraw();
+
+    // A default denial of optional assets is independent of a required timer.
+    install(R"({"format":"INKAPP 2.0","id":"org.test","version":"1.0.0","name":"Fallback",
+        "requires":["timer"],"optional":["pkg.read"],"origins":[],"minimum":{},"vars":{"x":"load"},
+        "start":"p","pages":{"p":["{x}"]},"on":{
+        "start":[{"op":"fs.read","as":"r","args":{"path":"pkg:/msg","offset":0,"length":5}}],
+        "done:r":[],"fail:r":[{"op":"set","var":"x","value":"$reply.code"}]}})");
+    run(true);
+    const auto beforeDenial = card.readCalls;
+    act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    act(Action::kPrev);
+    act(Action::kConfirm);
+    auto* fallback = rt.arena().files();
+    TEST_ASSERT_TRUE(fallback->programActive);
+    TEST_ASSERT_EQUAL_UINT32(runtime::inkapp::ForegroundHost::kTimer, fallback->run.host.info().grants);
+    fallback->run.app.formatLine(0, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("denied", line);
+    TEST_ASSERT_EQUAL_UINT(beforeDenial, card.readCalls);
+    act(Action::kBack);
+    run(true);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    TEST_ASSERT_TRUE(fs.unmount("/mnt/mmcblk0p2"));
+    TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p2", &card, true)); // Same prefix and backend, new mount.
+    act(Action::kNext);
+    act(Action::kConfirm);
+    TEST_ASSERT_FALSE(fallback->programActive);
+    TEST_ASSERT_EQUAL_STRING("/", fallback->currentDir);
+    checkRedraw();
+    act(Action::kBack);
+    act(Action::kConfirm);
+    act(Action::kNext);
+    if (mode == services::FileManagerMode::kDirectory) act(Action::kNext);
+    act(Action::kConfirm);
+    act(Action::kNext);
 
     // Exercise the other union member from the same directory, including a
     // deferred rejection held behind a modal overlay and a fresh re-launch.
@@ -4047,6 +4552,66 @@ void checkSdProgram(services::FileManagerMode mode) {
     rt.commands().pushSimple(core::CommandType::kExitTransfer);
     rt.processCommands();
     TEST_ASSERT_FALSE(rt.arena().files()->programActive);
+    run();
+    TEST_ASSERT_TRUE(rt.arena().files()->programActive);
+    act(Action::kBack);
+
+    // Run the distributed example with real Files prompts, host and simulated SD.
+    std::ifstream input("../examples/inkapp-v2/brief.inkapp", std::ios::binary);
+    const std::string brief{std::istreambuf_iterator<char>(input), {}};
+    install(brief.c_str());
+    auto launchBrief = [&](bool network) {
+        run(true);
+        for (int i = 0; i < 2; ++i) {
+            act(Action::kNext);
+            act(Action::kConfirm);
+            TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+        }
+        TEST_ASSERT_TRUE(rt.arena().files()->run.app.prepared());
+        checkRedraw();
+        if (network) act(Action::kNext);
+        act(Action::kConfirm);
+    };
+    auto settle = [&](const char* expected) {
+        auto& app = rt.arena().files()->run.app;
+        for (int i = 0; i < 100 && app.pending(); ++i) rt.tick(++now);
+        TEST_ASSERT_TRUE(app.active() && !app.pending());
+        app.formatLine(0, line, sizeof(line));
+        TEST_ASSERT_EQUAL_STRING(expected, line);
+        rt.render(canvas, font, panel);
+        checkRedraw();
+    };
+    launchBrief(true);
+    settle("No cache");
+    TEST_ASSERT_EQUAL_UINT(0, get.calls);
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("https://example.org/brief.txt", get.url.c_str());
+    TEST_ASSERT_NOT_NULL(get.dst);
+    get.status = 404;
+    get.ready = true;
+    settle("No cache");
+    TEST_ASSERT_EQUAL_UINT(0, card.saveWrites);
+    get.status = 200;
+    act(Action::kConfirm);
+    settle("NEWS");
+    TEST_ASSERT_EQUAL_UINT(1, card.saveWrites);
+    get.ready = false;
+    act(Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(get.dst);
+    act(Action::kBack);
+    TEST_ASSERT_NULL(get.dst);
+    TEST_ASSERT_EQUAL_UINT(3, get.stops);
+    launchBrief(false);
+    settle("NEWS");
+    act(Action::kConfirm);
+    settle("NEWS");
+    rt.arena().files()->run.app.formatLine(1, line, sizeof(line));
+    TEST_ASSERT_EQUAL_STRING("Status: Offline", line);
+    TEST_ASSERT_EQUAL_UINT(3, get.calls);
+    act(Action::kBack);
+
+    // Restore the v1 removal case after the network example creates /InkSlip.
+    install("INKAPP 1\npage Test {n}\nnext add 1\nok exit");
     run();
     TEST_ASSERT_TRUE(rt.arena().files()->programActive);
     TEST_ASSERT_TRUE(fs.isReadOnly("/mnt/mmcblk0p2"));
@@ -5845,6 +6410,10 @@ int main() {
     RUN_TEST(test_ui_font_default_uses_system_external_and_falls_back);
     RUN_TEST(test_files_screen_assigns_reading_and_ui_fonts_independently);
     RUN_TEST(test_sd_program_validation_and_bounded_execution);
+    RUN_TEST(test_inkapp_package_reads_and_mount_identity);
+    RUN_TEST(test_inkapp_central_storage_identity_and_recovery);
+    RUN_TEST(test_inkapp_data_policy_and_capacity);
+    RUN_TEST(test_inkapp_get_session_timeout_and_removal);
     RUN_TEST(test_files_sd_program_launch_recovery_and_redraw);
     RUN_TEST(test_files_bmp_navigation_cancellation_and_redraw);
     RUN_TEST(test_files_recent_image_persists_only_successful_previews);

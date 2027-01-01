@@ -19,11 +19,22 @@ public:
     core::Status load(const core::IReadStream& source, IHost* host = nullptr);
     // Files can validate an offer without executing anything. start() samples
     // the actual grants from the same host after the system prompt.
-    core::Status prepare(const core::IReadStream& source, IHost* host, uint32_t offer);
+    struct Installation {
+        const char* path;
+        uint16_t scratch;
+        uint8_t* bytes = nullptr; // path including NUL, raw program, then scratch; valid until close()
+        uint16_t size = 0;        // excludes scratch
+    };
+    core::Status prepare(const core::IReadStream& source, IHost* host, uint32_t offer,
+                         Installation* install = nullptr);
     core::Status start();
     bool prepared() const { return page_ && checking_; }
     const char* name() const { return text(find(1, "name")); }
     uint32_t requested() const { return declared_; }
+#if defined(INKSLIP_INKAPP_GET)
+    // Only the single-origin, GET-only profile may be offered by Files.
+    const char* getOrigin() const;
+#endif
     uint32_t required() const { return required_; }
     void close();
     bool active() const { return page_ && !checking_; }
