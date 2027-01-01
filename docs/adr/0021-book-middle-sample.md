@@ -4,6 +4,8 @@ status: accepted
 
 # 补充书籍中段采样
 
+> [ADR-0045](0045-reader-reset-progress.md) 沿用三段采样，为 BookState 增加 v5 写入和 v4 兼容读取。
+
 [ADR-0021](README.md) | [架构蓝图](../architecture-v2.md)
 
 ## 决策

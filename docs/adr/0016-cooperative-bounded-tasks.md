@@ -6,6 +6,8 @@ status: accepted
 
 [ADR-0016](README.md) | [架构蓝图](../architecture-v2.md)
 
+> [ADR-0044](0044-boot-rss-and-full-book-index.md) 更新了扫描期间打开目录和选中当前章的行为。
+
 在不引入 RTOS、线程池或通用协程框架的前提下，为大文件章节扫描、分页索引构建及后续上传/字库校验建立有界分片执行机制，同时在 `IPanel` / `Compositor` 层区分刷新提交与硬件完成边界。
 
 ## 决策
