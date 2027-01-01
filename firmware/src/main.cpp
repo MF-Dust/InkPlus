@@ -11,6 +11,10 @@
 #include "weather_cache.h"
 
 #if defined(FIRMWARE_TARGET_NATIVE)
+#if defined(INKSLIP_INKAPP_GET)
+#include "net/sim_inkapp_get.h"
+#include <optional>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -86,12 +90,16 @@ public:
         if (n > 0u) std::memcpy(nodes_[i].data, d, n);
         return true;
     }
+    bool writeNew(const char* p, const uint8_t* data, size_t len) override {
+        return find(p) < 0 && writeAll(p, data, len);
+    }
     core::IStreamWriter* openWriteStream(const char* p) override {
         w_.begin(this, p);
         return &w_;
     }
     bool mkdir(const char* p) override {
-        if (find(p) >= 0) return true;
+        const int found = find(p);
+        if (found >= 0) return nodes_[found].isDir;
         const int i = alloc();
         if (i < 0) return false;
         nodes_[i].used = true;
@@ -630,6 +638,9 @@ bool writePbm(const char* path, const gfx::Canvas& canvas) {
 SimMemBackend gSimFlash;
 gfx::StaticFramebuffer<400, 300> gSimFb;
 vfs::MountTable gSimVfs;
+#if defined(INKSLIP_INKAPP_GET)
+std::optional<net::SimInkappGet> gSimGet; // Must outlive the runtime's active Files workspace.
+#endif
 runtime::AppRuntime gSimRuntime;
 gfx::EmergencyFont gSimFont;
 
@@ -646,6 +657,10 @@ int main(int argc, char** argv) {
     const char* outPbm = "sim_preview.pbm";
     const char* rssPath = nullptr;
     const char* programPath = nullptr;
+    const char* assetPath = nullptr;
+#if defined(INKSLIP_INKAPP_GET)
+    const char* getOrigin = nullptr;
+#endif
     const char* imagePath = nullptr;
     const char* previewPath = nullptr;
     bool live = false;
@@ -654,8 +669,11 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--help") == 0) {
-            std::printf("Usage: native_sim [--viewport WxH] [--inkapp file] [--script actions] [--out file.pbm]\n"
+            std::printf("Usage: native_sim [--viewport WxH] [--inkapp file [--inkapp-asset file]] [--script actions] [--out file.pbm]\n"
                         "       native_sim --live [--scale N] [--fps N] [--script actions]\n");
+#if defined(INKSLIP_INKAPP_GET)
+            std::printf("       --live --inkapp file --inkapp-get ORIGIN (requires interactive approval)\n");
+#endif
             std::printf("Live keys: arrows/WASD move, Enter/Space confirm, Esc/B back, H home, Q quit\n");
             return 0;
         } else if (std::strcmp(argv[i], "--live") == 0) {
@@ -673,6 +691,14 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--inkapp") == 0) {
             if (programPath || i + 1 >= argc) return 2;
             programPath = argv[++i];
+        } else if (std::strcmp(argv[i], "--inkapp-asset") == 0) {
+            if (assetPath || i + 1 >= argc) return 2;
+            assetPath = argv[++i];
+#if defined(INKSLIP_INKAPP_GET)
+        } else if (std::strcmp(argv[i], "--inkapp-get") == 0) {
+            if (getOrigin || i + 1 >= argc) return 2;
+            getOrigin = argv[++i];
+#endif
         } else if (std::strcmp(argv[i], "--rss") == 0) {
             if (rssPath || i + 1 >= argc) return 2;
             rssPath = argv[++i];
@@ -748,11 +774,36 @@ int main(int argc, char** argv) {
     vfs::VfsRecordStore weatherRec(gSimVfs, vfs::kWeatherStatePath);
     services::WeatherStore::save(weatherRec, wsnap);
 
-    gSimRuntime.init(&gSimVfs, core::kCapWifi | core::kCapRtc | core::kCapTempHumi | core::kCapSd);
+    runtime::RuntimeHooks hooks;
+#if defined(INKSLIP_INKAPP_GET)
+    if (getOrigin) {
+        auto& get = gSimGet.emplace(getOrigin);
+        if (!programPath || !live || *script || vpW < 296 || !get.available()) {
+            std::fprintf(stderr, "GET requires --live --inkapp, no script, width >= 296, a short HTTP(S) origin and async TLS libcurl\n");
+            return 2;
+        }
+        hooks.inkappGet = &get;
+    }
+#endif
+    gSimRuntime.init(&gSimVfs, core::kCapWifi | core::kCapRtc | core::kCapTempHumi | core::kCapSd, hooks);
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> programFile(
         programPath ? std::fopen(programPath, "rb") : nullptr, &std::fclose);
+    if (assetPath && !programPath) return 2;
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> assetFile(
+        assetPath ? std::fopen(assetPath, "rb") : nullptr, &std::fclose);
     if (programPath) {
         static SimMemBackend card;
+        // Expose only an explicitly selected file, never a host directory tree.
+        if (assetPath) {
+            const char* name = assetPath;
+            for (const char* p = assetPath; *p; ++p) if (*p == '/' || *p == '\\') name = p + 1;
+            char path[vfs::MountTable::kMaxPathLen];
+            if (!vfs::joinPath("/demo.assets", name, path, sizeof(path)) || !card.mkdir("/demo.assets") ||
+                !card.seedFile(path, assetFile.get())) {
+                std::fprintf(stderr, "Cannot mount program asset\n");
+                return 2;
+            }
+        }
         if (!card.seedFile("/demo.inkapp", programFile.get()) || !gSimVfs.mount("/mnt/mmcblk0p1", &card, true)) {
             std::fprintf(stderr, "Cannot mount program input %s\n", programPath);
             return 2;

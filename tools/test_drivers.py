@@ -2,12 +2,31 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 class DriverTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("pkg-config"),
+                         "Optional simulator test requires Linux socketpair and pkg-config")
+    def test_inkapp_get(self):
+        if subprocess.run(["pkg-config", "--atleast-version=7.85.0", "libcurl"]).returncode:
+            self.skipTest("Optional native_sim_net requires libcurl >= 7.85")
+        root = Path(__file__).resolve().parents[1]
+        fw = root / "firmware"
+        with tempfile.TemporaryDirectory() as out:
+            exe = Path(out) / "inkapp_get"
+            subprocess.run([
+                os.environ.get("CXX", "g++"), "-std=c++17", "-DFIRMWARE_TARGET_NATIVE", "-DNATIVE_SIM",
+                "-DINKSLIP_INKAPP_GET", "-Isrc", *[f"-I{d}" for d in (fw / "lib").iterdir() if d.is_dir()],
+                "src/net/sim_inkapp_get.cpp", root / "tools/driver_tests/inkapp_get.cpp",
+                "-Wl,--wrap=curl_multi_add_handle", "-lcurl", "-o", exe,
+            ], cwd=fw, check=True)
+            subprocess.run([exe], check=True, timeout=10)
+
     def test_esp32_ota_and_time_sync(self):
         root = Path(__file__).resolve().parents[1]
         fw = root / "firmware"

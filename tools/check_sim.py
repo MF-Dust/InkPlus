@@ -13,12 +13,14 @@ import sys
 
 def run_sim(exe: pathlib.Path, viewport: str, script: str, out_pbm: pathlib.Path,
             image: pathlib.Path | None = None, rss: pathlib.Path | None = None,
-            inkapp: pathlib.Path | None = None) -> dict:
+            inkapp: pathlib.Path | None = None, asset: pathlib.Path | None = None) -> dict:
     cmd = [str(exe), "--viewport", viewport, "--out", str(out_pbm)]
     if script:
         cmd.extend(["--script", script])
     if inkapp:
         cmd.extend(["--inkapp", str(inkapp)])
+    if asset:
+        cmd.extend(["--inkapp-asset", str(asset)])
     if rss:
         cmd.extend(["--rss", str(rss)])
     if image:
@@ -155,9 +157,9 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     card = "confirm,next,next,confirm"
     launch = card + ",confirm,confirm"
 
-    def program_frame(script: str, name: str) -> bytes:
+    def program_frame(script: str, name: str, asset: pathlib.Path | None = None) -> bytes:
         path = out_dir / f"{program.stem}_{name}_{viewport}.pbm"
-        state = run_sim(exe, viewport, script, path, inkapp=program)
+        state = run_sim(exe, viewport, script, path, inkapp=program, asset=asset)
         assert state["activeApp"] == 2, state
         return path.read_bytes()
 
@@ -191,6 +193,32 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert program_frame(allow + ",next,confirm", "reset") == ready
     assert program_frame(allow + ",next,back", "exit") == listing
     assert program_frame(allow + ",next,back,confirm,confirm", "reopen") == prompt
+
+    program = examples / "inkapp-v2" / "greeting.inkapp"
+    asset = program.with_suffix(".assets") / "note.txt"
+    # Directories sort first, so move past demo.assets before launching.
+    selected = card + ",next"
+    prompt = selected + ",confirm,confirm"
+    assert program_frame(prompt + ",confirm", "deny", asset) == program_frame(selected, "list", asset)
+    read = prompt + ",next,confirm,wait,wait,wait"
+    greeting = program_frame(read, "read", asset)
+    alternate = out_dir / "note.txt"
+    alternate.write_bytes(b"Z" * asset.stat().st_size)
+    assert greeting != program_frame(read, "changed", alternate), "Same-size file content did not reach the page"
+    assert program_frame(read + ",back", "back", asset) == program_frame(selected, "returned", asset)
+
+    program = examples / "inkapp-v2" / "save.inkapp"
+    grant = ",next,confirm"
+    assert program_frame(launch + ",confirm", "deny-read") == listing
+    assert program_frame(launch + grant + ",confirm", "deny-write") == listing
+    loaded = launch + grant * 2 + ",wait" * 4
+    empty = program_frame(loaded, "empty")
+    saved = loaded + ",confirm" + ",wait" * 40
+    result = program_frame(saved, "saved")
+    reopen = saved + ",back,confirm,confirm"
+    assert program_frame(reopen, "reauthorize") == program_frame(launch, "prompt")
+    restored = program_frame(reopen + grant * 2 + ",wait" * 40, "restored")
+    assert result != empty and restored == result, "Private save did not survive closing the app"
 
     # 3c. Load a 200x100 bottom-up 24-bit BMP through Files. Check the
     # actual centered pixels so a blank frame or a loading screen cannot pass.
@@ -322,7 +350,7 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
         assert st["frameHash"] != settings_root["frameHash"], f"{page_cmd} did not render a subpage"
         seen_hashes.add(st["frameHash"])
 
-    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard and Pomodoro + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
+    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard, Pomodoro, package reads and private saves + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
 
 
 def main() -> int:
