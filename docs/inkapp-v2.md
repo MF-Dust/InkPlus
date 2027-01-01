@@ -1,6 +1,6 @@
 # INKAPP 2.0 - MicroSD 程序与宿主接口规范
 
-**当前实现：本地执行和按次授权的前台定时器。** 文件菜单与 `native_sim --inkapp` 同时支持 [INKAPP 1](inkapp.md) 和 v2。可直接运行 [记分板](../examples/inkapp-v2/score.inkapp)，或授权运行 [番茄钟](../examples/inkapp-v2/pomodoro.inkapp)。文件和网络操作仅定义了接口，没有接入设备。设计依据见 [ADR-0048](adr/0048-inkapp-host-contract.md) 和 [ADR-0049](adr/0049-inkapp-timer.md)。
+**当前实现：本地执行、前台计时、只读包资源和 MicroSD 集中存档。** 文件菜单与 `native_sim --inkapp` 同时支持 [INKAPP 1](inkapp.md) 和 v2。可直接运行 [记分板](../examples/inkapp-v2/score.inkapp)，或按次授权运行 [番茄钟](../examples/inkapp-v2/pomodoro.inkapp) 和 [读取问候语](../examples/inkapp-v2/greeting.inkapp)。[存档示例](../examples/inkapp-v2/save.inkapp) 演示按次授权的读写，见 [ADR-0051](adr/0051-inkapp-sd-data.md)。用户目录和网络尚未接入设备。[可选联网模拟器](#联网模拟器)可按次授权单来源 HTTP / HTTPS GET。见 [ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md) 和 [ADR-0050](adr/0050-inkapp-package-reads.md)。
 
 ## 试运行与当前上限
 
@@ -14,11 +14,44 @@ python -m platformio run -e native_sim
 预期显示 `B wins!` 和 `A 0 : 3 B`。用 `--live` 继续操作：上一项给 A 加分，下一项给 B 加分，确认重置，返回退出。退出、切换模式或重新打开后不保存变量。换成自己的文件时，先在仓库根目录运行 `python tools/check_inkapp.py 文件路径`，再用模拟器验证运行结果。
 
 - 当前实现每份文件至多 3,072 B、352 个 JSON 节点（含键名和容器）、10 层容器、12 个变量、16 页、每页 4 行、每事件 32 条指令。文本按 UTF-8 边界取前 99 B 后交给字库按视口省略。这是当前共享工作区的实现上限，不是所有设备的格式限制。
-- 文件菜单只支持 `timer`。完整校验后，系统显示程序名、来源路径和授权选择。默认不授予：必需计时则取消启动，可选计时则无授权执行；返回一律取消。不声明计时不弹窗。每次启动使用新会话，不缓存选择。其他必需能力返回 `unsupported`；通过 `$has.*` 判断可选授权，未获授权的操作在后续 Tick 收到 `fail` / `denied`。
-- 设备宿主提供两槽，`timeoutMs=1800000`，文件、网络相关上限为零。计时自第一笔受理起按 1 秒窗口限 8 次，超额返回 `quota`。可选择仅允许计时，或显式开启从确认起 30 分钟的前台免自动休眠窗口，退出立即结束，程序不能续期。
+- 文件菜单按 `pkg.read`、`data.read`、`data.write`、`timer` 的顺序逐项询问程序声明且设备支持的权限。只有通过完整校验的程序才进入系统授权页。默认拒绝：必需项被拒就取消启动，可选项被拒仍可继续。返回取消整个启动，不保留此前的选择。只要还有一项未决定，就不执行 `start`。其他必需能力返回 `unsupported`；用 `$has.*` 判断可选授权，未获授权的操作在后续 Tick 收到 `fail` / `denied`。
+- 设备宿主有两个共享槽，从第一笔受理起按 1 秒窗口合计限 8 次，超额返回 `quota`。`timeoutMs=1800000`。允许计时时可另选本次 30 分钟前台免自动休眠，不因读取资源而延长。
+- `pkg.read` 只实现 `fs.stat`、`fs.read`，不含 `fs.list`。每次最多一笔文件请求，第二笔返回 `busy`。`pathBytes=requestBytes=239`，映射到实际分区后的完整路径也不能超过 239 B；`responseBytes=96`。路径段不能以空格开头或以空格、句点结尾。一个 Tick 最多查一次元数据或读一次数据；若需读多片，程序须按实际字节数推进偏移，不能假定每片都是完整 UTF-8。
+- `data.read` 支持 `fs.stat`、`fs.read`；`data.write` 支持 `fs.write`，不隐含读权限。不支持列举、删除、移动或创建子目录。`dataBytes` 至多 96 B，实际布局和容量见第 5.1.1 节。
 - 试运行番茄钟：把上述命令的文件换为 `pomodoro.inkapp`，脚本换为 `confirm,next,next,confirm,confirm,confirm,next,confirm,next`。预期显示 `Focus` 和 `25 min left`。每 5 秒续订，按已完成的区间计时，分钟变化时才更新数字。事件被弹窗阻挡或设备忙时不补发错过的区间，实际一轮可能略长。详见[操作说明](user-guide.md#运行-microsd-程序)。
 - `firmware/test/test_inkapp/test_main.cpp` 注入独立的内存宿主执行公告示例。解释器最多保留 2 个在途请求及 1 个额外拒绝结果，单个返回最多 512 B。变量、解码文本和返回内容共用紧凑存储，剩余空间不足就终止，不截断数据。连续失败链超过 8 次终止。当前脚本不支持结构化的 `$reply.ticket`、`$reply.headers` 引用，请求头必须使用静态数组。
 - 文件菜单加载错误显示 `INK2:位置 - 错误码`，位置为 JSON 语法错误所在的字节序号（从 1 开始）、校验失败的事件内指令序号或 0（无定位）。运行错误显示事件名和从 1 开始的指令序号。`unsupported` 表示版本或必需权限不可用，`resource_exhausted` 表示超过当前上限。更详细的字段路径请使用离线校验器。
+
+### 试读包资源
+
+在 `firmware/` 下执行下列命令。模拟器只把显式指定的一个资源按文件名放入虚拟卡的 `demo.assets/`，不映射电脑上的目录。目录排在程序之前，所以进入卡后多按一次下一项。
+
+```sh
+.pio/build/native_sim/program --inkapp ../examples/inkapp-v2/greeting.inkapp --inkapp-asset ../examples/inkapp-v2/greeting.assets/note.txt --script confirm,next,next,confirm,next,confirm,confirm,next,confirm,wait,wait,wait --out greeting.pbm
+```
+
+程序先查 `pkg:/note.txt` 长度，超过 96 B 时显示 `Too long`，否则读取并解码。使用随附资源应看到 `Hello from MicroSD!` 和字节数。换到设备时将程序与同名资源目录一起复制，见[用户指南](user-guide.md#运行-microsd-程序)。
+
+### 联网模拟器
+
+只有 `native_sim_net` 可授权 GET。需要系统提供带异步 DNS 和 TLS 的 libcurl 开发包（7.85.0 或更新）。在 `firmware/` 下运行：
+
+```sh
+python -m platformio run -e native_sim_net
+.pio/build/native_sim_net/program --live --inkapp ../examples/inkapp-v2/brief.inkapp --inkapp-get https://example.org
+```
+
+[brief.inkapp](../examples/inkapp-v2/brief.inkapp) 使用的是**占位地址**，不保证返回公告。实际联调时复制示例，同时将 `origins`、请求 URL 和命令行来源改成自己控制的公共测试服务，返回不超过 96 B 的 UTF-8 纯文本。不要使用真实凭据或敏感数据。退出模拟器进程即丢失模拟卡。
+
+1. 在文件菜单执行程序，分别同意存档读、存档写，再核对系统显示的完整网络来源。默认拒绝联网。不同意仍能读已有缓存；返回键取消本次启动。
+2. 程序启动时只读 `data:/brief`。确认键才请求更新。收到 200 后先验证 UTF-8，再写存档；保存成功才显示新文本。其他 HTTP 状态码和请求错误不覆盖缓存。返回退出会取消在途请求。
+3. 不关闭模拟器，重新执行并拒绝网络授权，应该仍能看到已保存的文本；按确认显示 `Offline`。无网络适配器时走同一离线分支。
+
+此配置只实现第 5.2 节的子集（[ADR-0052](adr/0052-inkapp-get.md)）：
+
+- `--inkapp-get` 仅提供能力，不代替授权。必须同时指定 `--live` 和 `--inkapp`，不能带操作脚本，视口宽度至少 296。命令行来源含协议至多 22 B，清单只能声明该来源和 GET。拒绝来源不匹配、明文替代 HTTPS 和其他方法。网络授权在存档之后、计时之前，每次启动重新询问。**明文 HTTP 不保密；即使是 GET，程序也能把读到的数据放进 URL 发给获准来源。**
+- 只接受空请求头数组和空请求体，URL 最长 239 B。响应头合计至多 8 KiB，不向程序交付头字段，正文最多 96 B，不支持压缩。文件与 GET 同时最多一笔，超出返回 `busy`。可同时使用计时器。
+- 直接连接公共 IPv4，不采用环境代理或自动跟随重定向。HTTPS 使用宿主系统的信任库和时钟，证书校验失败不降级。`native_sim` 和设备构建不链接 libcurl，也不向程序开放网络。
 
 | 面向谁 | 从这里开始 |
 | --- | --- |
@@ -156,6 +189,22 @@ python -m platformio run -e native_sim
 
 写入须使用独占暂存、校验、发布和失败恢复，避免直接截断旧文件。存储不足、取消、掉卡或关闭失败时保留最后有效版本，冲突的临时文件不覆盖。无法可靠发布的后端拒绝写入；不能假定 FAT 具备原子替换能力。跨请求无事务或快照保证。
 
+#### 5.1.1 MicroSD 集中存档
+
+每张卡只使用按分区号排序的首个受支持 FAT 分区的 `/InkSlip/data/`。例如分区 1 为 exFAT、2 和 5 为 FAT 时，从分区 5 启动也只用 `/mnt/mmcblk0p2/InkSlip/data/`。分区 2 挂载失败时不改用 5。不在 `.inkapp` 旁创建 `.data` 目录。现有同名 `.assets/` 仍只存放随程序分发的只读资源。
+
+- 宿主把 `data:/` 绑定到存档根下属于本次安装的子目录。两个程序都写 `data:/state.txt`，读回的是各自的内容。目录名为 8 位十六进制定位键，不能由程序指定。记录包含来源分区在内的规范路径及启动时加载的完整源文件。读写前逐字节比对，不按清单 `id` 或短键判定归属。程序移位或内容改变不自动继承旧数据。卡上数据未加密。
+- 只有经用户授予 `data.write` 后，宿主才能在首次写入时创建所需的存档目录。启动、只读访问和拒绝授权均不建目录。暂存和恢复副本也留在当前安装的子目录中。`data.write` 不授予 `user.write`，不改变阅读期间 MicroSD 只读的规则。
+- 存档分区不可用、只读或空间不足时，写入须明确失败，不在其他分区、程序旁或内部存储另建存档。换卡后旧会话失效，不在新卡上继续未完成的写入。
+
+**首版容量与物理格式**
+
+- 文件名为 1 至 30 字节的单段 UTF-8，按字节区分大小写，遵循第 5.1 节路径规则。每个安装的内容合计不超过 96 B；每文件另需 2 B 长度字段和文件名字节，含这些开销共用 128 B。超出任一限制返回 `quota`，不截断。根目录可查，空文件有效。程序应合并变更，避免高频写卡。
+- 逻辑文件打包在同一安装目录的 `0.sav` 和 `1.sav` 中，不是同名 FAT 文件。每份为规范路径（含末尾零）、原始源文件、136 B 记录。记录为小端序号、128 B 文件区（逐项为名字节数、内容字节数、名字、内容，余下填零）、前 132 B 的小端 FNV-1a 32 校验值。序号为非零 32 位整数。读取较新的有效副本，更新另一份，未改变的内容不重写。发布后读回核对；收到 `uncertain` 应先读回确认，不盲目重试。
+- 解释器复用 3,073 B 解析池，须同时放下解析后的文本、规范路径（含末尾零）、原始源文件、400 B 存档工作区及至少 112 B 回复空间。空间不足不提供存档，必需权限不能启动，可选权限可走不保存分支。未申请存档的程序不保留这块工作区。
+
+**试运行**：在 `firmware/` 下执行 `.pio/build/native_sim/program --live --inkapp ../examples/inkapp-v2/save.inkapp`。执行后分别允许读和写。首次显示 `not_found`，确认保存，看到 `HELLO` 后返回列表再执行并授权，仍应显示 `HELLO`。模拟卡只在同一模拟器进程内保留，不写电脑上的程序目录。
+
 ### 5.2 网络
 
 `http.request(method:Method, url:Text, headers:Headers, body:Bytes, timeoutMs:u32)`，方法为 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE`，`GET` 和 `HEAD` 的请求体必须为空。每次提交校验授权，`1 <= timeoutMs <= limits.timeoutMs`，包含排队、解析、连接、TLS、发送和读取的全部耗时。
@@ -195,3 +244,4 @@ python -m platformio run -e native_sim
 3. 覆盖所有文件操作、目录游标失效、跨根移动拒绝和授权撤销。校验 HTTPS 失败不降级，未授权目的或方法不能发出请求。
 4. 覆盖立即拒绝、满槽、取消与完成竞争、同屏连续启动、迟到结果、系统 Overlay、返回、传书及睡眠。旧世代不得修改新程序，关停后无遗留借用。
 5. 在两种视口逐字节对比局刷与全绘，分别测量 Flash、静态 RAM、堆、最大空闲块、累计栈和看门狗余量后再声明设备实际支持的能力。
+6. 在同一卡的不同目录、不同分区分别运行两个程序，写入同名存档并重开，验证两者只读回各自的内容，全卡只有一个存档根。拒绝授权、存档分区离线或写满时核对目录树，不得出现第二处存档。

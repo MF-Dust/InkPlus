@@ -67,7 +67,11 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 内部 LittleFS 只提供一个流式写入器。RSS 写入临时文件期间，AppRuntime 延后保存“上次功能”，关闭写流后再补存。休眠前先取消未写完的下载并归还写流，再保存配置。若保存失败，用户仍可打开原缓存并重试休眠。
 
-`FilesScreen` 从已挂载 MicroSD 分区显式运行 `.inkapp` 文件。`runtime::SdProgram` 只接收只读流和语义按键，加载时校验全部指令，按键时至多执行 64 条，绘制不执行指令。它与 `gfx::ImagePreview` 复用 `FilesWorkspace` 中同一块存储，挂起时销毁，恢复到文件列表（[ADR-0047](adr/0047-sd-programs.md)）。[INKAPP 2](inkapp-v2.md) 的 `runtime::inkapp::Program` 也使用该互斥槽位，先校验整个 JSON，再派发 `start`。Files 在同一槽中先构造 `TimerHost`，再构造解释器。校验和 `start` 之间由系统对计时能力单次授权，不重读程序；文件和网络请求仍不获授权。用户可另选 30 分钟前台免自动休眠，程序本身不能延长。解释器按会话和序列号匹配结果，每个前台 Tick 至多交付一次，普通 Overlay 下暂停投递，释放时先关闭宿主，再析构宿主对象（[ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md)）。
+`FilesScreen` 从已挂载 MicroSD 分区显式运行 `.inkapp` 文件。`runtime::SdProgram` 只接收只读流和语义按键，加载时校验全部指令，按键时至多执行 64 条，绘制不执行指令。它与 `gfx::ImagePreview` 复用 `FilesWorkspace` 中同一块存储，挂起时销毁，恢复到文件列表（[ADR-0047](adr/0047-sd-programs.md)）。[INKAPP 2](inkapp-v2.md) 的 `runtime::inkapp::Program` 也使用该互斥槽位，先校验整个 JSON，再派发 `start`。Files 在同一槽中先构造 `ForegroundHost`，再构造解释器。校验和 `start` 之间由系统分别询问包资源读取、存档读、存档写、前台计时，不重读程序；用户目录和设备端网络仍不授权。用户可另选 30 分钟前台免自动休眠，程序本身不能延长。解释器按会话和序列号匹配结果，每个前台 Tick 至多交付一次，普通 Overlay 下暂停投递，释放时先关闭宿主，再析构宿主对象（[ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md)）。
+
+`pkg.read` 绑定所选程序的同名 `.assets` 目录及 MountTable 挂载世代。关闭加载流后借用其规范化路径缓冲区，宿主销毁后才能重新打开流。文件读写与定时共用两个请求槽，至多一笔文件操作。每个前台 Tick 在解释器取结果之前，按预算推进一次文件操作；读取按片推进，写入以一个有界快照为单位。掉卡、换卡或挂载表发生变化时终止运行，不把旧请求交给新卡（[ADR-0050](adr/0050-inkapp-package-reads.md)）。
+
+[ADR-0052](adr/0052-inkapp-get.md) 的可选联网模拟器经 RuntimeHooks 借出一个限定来源的 `IHttpGet`。只有清单和平台指定的来源与方法完全一致，Files 才在计时授权之前单独询问。GET 与文件操作共用一个在途槽和 96 B 回复缓冲，取消或销毁会话时先停止平台传输。libcurl 仅由 `native_sim_net` 链接，不是默认模拟器或硬件依赖。
 
 `FilesScreen` 在目录内预览 BMP 和基线 JPEG。`FilesWorkspace` 保存目录项、只读流和 `gfx::ImagePreview`。带类型标记的联合体同时只保留一个解码任务和它的 1-bit 缩略图。两种任务共用等比缩放、有序抖动和裁剪绘制逻辑（[ADR-0033](adr/0033-jpeg-file-preview.md)）。
 
@@ -101,7 +105,9 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 `MountTable` 统一内部 LittleFS（`/`）与外部 MicroSD 分区（`/mnt/mmcblk0pN`），路径规整拒绝 `..`、反斜杠、控制字符与跨分区移动，正常挂载失败不自动格式化（[ADR-0009](adr/0009-linux-fhs-vfs-layout.md)）。
 
-VFS 与 `lastBookPath` 预留 240 B，含结尾零。Files 和 Web 各显示最多 48 项，文件名按字节连续存放，空间不足时停止收集，禁止用截断名称操作。打开长路径的命令独占一个路径槽，排队期间再次提交长路径会失败。Files 仅在用户确认删除或恢复时临时开启 MicroSD 写入。设备和 Web 通过 `BookRepository::removeFile` 在删除前取书籍身份，删除成功后再清理记录与引用（[ADR-0046](adr/0046-long-paths-and-file-mutations.md)）。
+[ADR-0051](adr/0051-inkapp-sd-data.md) 规定程序只在首个受支持 FAT 分区的 `/InkSlip/data/` 下保存小型快照。宿主从解析池借用本次加载的路径、原始程序和工作区，在授权后核对记录归属。目录散列不证明身份。未核验已有内容的槽只能独占新建。开启写入触发重新探卡时，先核对挂载世代再操作，不换分区或回退到内部存储。
+
+VFS 与 `lastBookPath` 预留 240 B，含结尾零。Files 和 Web 各显示最多 48 项，文件名按字节连续存放，空间不足时停止收集，禁止用截断名称操作。打开长路径的命令独占一个路径槽，排队期间再次提交长路径会失败。Files 仅在用户确认删除、恢复或授予本次程序存档写权限后，在相应操作期间临时开启 MicroSD 写入。设备和 Web 通过 `BookRepository::removeFile` 在删除前取书籍身份，删除成功后再清理记录与引用（[ADR-0046](adr/0046-long-paths-and-file-mutations.md)）。
 
 | 路径 | 用途与恢复语义 |
 | --- | --- |

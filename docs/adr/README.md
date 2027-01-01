@@ -55,3 +55,6 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0047 | 运行时 | [有界的 MicroSD 程序](0047-sd-programs.md) | 只读加载、按键驱动与图片预览互斥 |
 | 0048 | 运行时 | [INKAPP 2 运行核心与宿主接口](0048-inkapp-host-contract.md) | 有界解释、异步请求和会话隔离 |
 | 0049 | 运行时 | [INKAPP 2 前台定时器](0049-inkapp-timer.md) | 单次授权、计时续订和用户限时免休眠 |
+| 0050 | 运行时 | [INKAPP 2 只读包资源](0050-inkapp-package-reads.md) | 逐项授权、复用加载路径与换卡撤销 |
+| 0051 | 运行时 | [INKAPP 2 集中存档](0051-inkapp-sd-data.md) | 首个 FAT 分区、安装身份核对与双副本发布 |
+| 0052 | 运行时 | [INKAPP 2 单来源 GET](0052-inkapp-get.md) | 显式启用联网模拟器、按次授权与传输取消 |
