@@ -21,6 +21,12 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 | [lib/input](../firmware/lib/input/)、[lib/services](../firmware/lib/services/) | 消抖状态机与 Keymap；ConfigStore、i18n、Auth/RequestPolicy、API 编解码、遥测、天气、ReadingRun 与电源策略 |
 | [lib/core](../firmware/lib/core/) | 基础类型、状态/错误码、`CommandQueue`、`TaskRunner`、资源预算及 `IPanel`/`IVfsBackend`/`IReadStream` 接口 |
 
+### 构建期 Capability Profile
+
+`resource_budget.h` 根据 PlatformIO 的目标宏选择 `kActiveProfileBudget`：ESP8266、A7 LX106 和 native 测试使用 `kBaseline8266`，ESP32-C3 使用 `kCompactEsp32`，ESP32 / ESP32-S3 使用 `kLargeEsp32`。运行时工作区和队列的静态断言引用活动档位，而不是把 ESP8266 预算硬编码到所有目标。
+
+`esp8266_net`、`esp32_net`、`esp32c3_net`、`esp32s3_net`、`a7_sim_net` 和 `native_sim_net` 使用独立的 `.pio/build/<env>/generated/emergency_font_data.inc`。`esp8266` / `a7_sim` 保留 `standard` Emergency Font，联网配置默认生成 `minimal` UI Emergency Font，完整中文字库应作为外置 RFNT 资源安装。实际设备的 `*_net` 链接 `DeviceInkappGet`。`a7_sim_net` 不模拟 TLS，不提供 GET。ESP32 通用板没有指定 SD 插槽，不能借联网配置绕开 MicroSD 启动限制。
+
 依赖严格无环：应用通过 `ScreenContext` 接收依赖并用语义 `Action` 与命令交互，核心不反向依赖平台层。
 
 ## 事件流、容量与错误模型
@@ -67,11 +73,21 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 内部 LittleFS 只提供一个流式写入器。RSS 写入临时文件期间，AppRuntime 延后保存“上次功能”，关闭写流后再补存。休眠前先取消未写完的下载并归还写流，再保存配置。若保存失败，用户仍可打开原缓存并重试休眠。
 
-`FilesScreen` 从已挂载 MicroSD 分区显式运行 `.inkapp` 文件。`runtime::SdProgram` 只接收只读流和语义按键，加载时校验全部指令，按键时至多执行 64 条，绘制不执行指令。它与 `gfx::ImagePreview` 复用 `FilesWorkspace` 中同一块存储，挂起时销毁，恢复到文件列表（[ADR-0047](adr/0047-sd-programs.md)）。[INKAPP 2](inkapp-v2.md) 的 `runtime::inkapp::Program` 也使用该互斥槽位，先校验整个 JSON，再派发 `start`。Files 在同一槽中先构造 `ForegroundHost`，再构造解释器。校验和 `start` 之间由系统分别询问包资源读取、存档读、存档写、前台计时，不重读程序；用户目录和设备端网络仍不授权。用户可另选 30 分钟前台免自动休眠，程序本身不能延长。解释器按会话和序列号匹配结果，每个前台 Tick 至多交付一次，普通 Overlay 下暂停投递，释放时先关闭宿主，再析构宿主对象（[ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md)）。
+`FilesScreen` 从已挂载 MicroSD 分区显式运行 `.inkapp` 文件。`runtime::SdProgram` 只接收只读流和语义按键，加载时校验全部指令，按键时至多执行 64 条，绘制不执行指令。它与 `gfx::ImagePreview` 复用 `FilesWorkspace` 中同一块存储，挂起时销毁，恢复到文件列表（[ADR-0047](adr/0047-sd-programs.md)）。[INKAPP 2](inkapp-v2.md) 的 `runtime::inkapp::Program` 也使用该互斥槽位，先校验整个 JSON，再派发 `start`。Files 在同一槽中先构造 `ForegroundHost`，再构造解释器。校验和 `start` 之间由系统分别询问包资源读取、存档读、存档写、单来源 GET、前台计时，不重读程序；用户目录仍不授权。用户可另选 30 分钟前台免自动休眠，程序本身不能延长。解释器按会话和序列号匹配结果，每个前台 Tick 至多交付一次，普通 Overlay 下暂停投递，释放时先关闭宿主，再析构宿主对象（[ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md)）。
+
+[回复 JSON 扫描器](../firmware/lib/runtime/inkapp_json.h)是独立的 C++17 模块，不是 INKAPP 2.0 指令，也不替代程序源码的 `Document` 校验。`extractJsonField` 借用一份完整回复（最多 512 B，不扩大前台宿主的 96 B 限额），按 1 至 10 个字面键或数组下标单遍查找。只用固定深度栈，不建对象树，不拼接文件分片。字符串解码为 UTF-8，数字、布尔和 `null` 保留原文和类型。只检查所选路径的重名键，但会校验全部分支的语法、UTF-8 和深度；整份回复有效才返回匹配结果。输出由调用方提供，容量含 NUL，失败时可写的输出为空。
+
+按 [ADR-0053](adr/0053-inkapp-json-get.md)，启用 `INKSLIP_INKAPP_JSON` 的配置才接受 INKAPP 2.1。解释器在 `done:标签` 中同步执行 `json.get`，只读本事件已复制的 `$reply.data`。`Completion` 记录解析池的写入位置，标量统一作为文本追加；校验整份回复成功后才改变变量。下一次 `copyReply` 压实仍被引用的结果。没有新宿主接口、常驻缓冲区或额外权限。标准 `esp8266`、`a7_sim` 仅接受 v2 的 2.0 格式，不链接这条指令。
 
 `pkg.read` 绑定所选程序的同名 `.assets` 目录及 MountTable 挂载世代。关闭加载流后借用其规范化路径缓冲区，宿主销毁后才能重新打开流。文件读写与定时共用两个请求槽，至多一笔文件操作。每个前台 Tick 在解释器取结果之前，按预算推进一次文件操作；读取按片推进，写入以一个有界快照为单位。掉卡、换卡或挂载表发生变化时终止运行，不把旧请求交给新卡（[ADR-0050](adr/0050-inkapp-package-reads.md)）。
 
 [ADR-0052](adr/0052-inkapp-get.md) 的可选联网模拟器经 RuntimeHooks 借出一个限定来源的 `IHttpGet`。只有清单和平台指定的来源与方法完全一致，Files 才在计时授权之前单独询问。GET 与文件操作共用一个在途槽和 96 B 回复缓冲，取消或销毁会话时先停止平台传输。libcurl 仅由 `native_sim_net` 链接，不是默认模拟器或硬件依赖。
+
+[ADR-0054](adr/0054-inkapp-parts-device-get.md) 规定 2.2 的 `fs.writePart` 只在授权后的解析池中暂存。两个磁盘记录区在收片时不用，借第一个区的前四字节保存首片时间，末片进入读槽阶段时清零。没有跨 Tick 的 FAT 写句柄。旧版继续使用 400 B，2.2 使用 688 B，不改变目录或解码槽容量。双槽发布返回失败可能已经可见，读回也不把失败的清理改报成功。
+
+嵌入式主循环在 Screen 调用栈之外推进 `DeviceInkappGet`。先停止遗留 RSS；传书和正在运行的校时/天气优先，GET 不抢占。一次请求独占 STA、一个 `InkappWire` 及增量 HTTP 解析器；DNS 回调只持有自己的查询状态。TCP 仅连接经检查的数值 IPv4；BearSSL / mbedTLS 仍以原主机校验，限定 ISRG Root X1、TLS 1.2。只有本次启动经用户设时或已认证控制台提交的 UTC 能用于 TLS，SNTP 不继承这项信任。完成、取消、传书与休眠先终止传输，不留下指向 WorkArena 的回调。
+
+程序运行时仍保留目录项和选中位置。目录标题、退出后的列表及普通 Overlay 恢复都可能读取目录；关闭程序不是一次新的目录扫描。`FilesWorkspace::entries` 不能当作空闲缓冲区借出。若要复用，必须先撤销所有目录引用，定义换卡、重新枚举失败和选中项恢复行为。
 
 `FilesScreen` 在目录内预览 BMP 和基线 JPEG。`FilesWorkspace` 保存目录项、只读流和 `gfx::ImagePreview`。带类型标记的联合体同时只保留一个解码任务和它的 1-bit 缩略图。两种任务共用等比缩放、有序抖动和裁剪绘制逻辑（[ADR-0033](adr/0033-jpeg-file-preview.md)）。
 

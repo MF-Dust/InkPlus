@@ -1,6 +1,6 @@
-# INKAPP 2.0 - MicroSD 程序与宿主接口规范
+# INKAPP 2.0 / 2.1 / 2.2 - MicroSD 程序与宿主接口规范
 
-**当前实现：本地执行、前台计时、只读包资源和 MicroSD 集中存档。** 文件菜单与 `native_sim --inkapp` 同时支持 [INKAPP 1](inkapp.md) 和 v2。可直接运行 [记分板](../examples/inkapp-v2/score.inkapp)，或按次授权运行 [番茄钟](../examples/inkapp-v2/pomodoro.inkapp) 和 [读取问候语](../examples/inkapp-v2/greeting.inkapp)。[存档示例](../examples/inkapp-v2/save.inkapp) 演示按次授权的读写，见 [ADR-0051](adr/0051-inkapp-sd-data.md)。用户目录和网络尚未接入设备。[可选联网模拟器](#联网模拟器)可按次授权单来源 HTTP / HTTPS GET。见 [ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md) 和 [ADR-0050](adr/0050-inkapp-package-reads.md)。
+**当前实现：本地执行、前台计时、只读包资源、MicroSD 集中存档和可选单来源 GET。** 文件菜单与 `native_sim --inkapp` 同时支持 [INKAPP 1](inkapp.md) 和 v2。可直接运行 [记分板](../examples/inkapp-v2/score.inkapp)，或按次授权运行 [番茄钟](../examples/inkapp-v2/pomodoro.inkapp) 和 [读取问候语](../examples/inkapp-v2/greeting.inkapp)。[存档示例](../examples/inkapp-v2/save.inkapp) 演示按次授权的读写，见 [ADR-0051](adr/0051-inkapp-sd-data.md)。用户目录未授权。[2.2 分片和联网样例](../examples/inkapp-v2/connected.md)可在支持的配置上运行。[可选联网模拟器](#联网模拟器)可按次授权单来源 HTTP / HTTPS GET。见 [ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md) 和 [ADR-0050](adr/0050-inkapp-package-reads.md)。
 
 ## 试运行与当前上限
 
@@ -14,10 +14,10 @@ python -m platformio run -e native_sim
 预期显示 `B wins!` 和 `A 0 : 3 B`。用 `--live` 继续操作：上一项给 A 加分，下一项给 B 加分，确认重置，返回退出。退出、切换模式或重新打开后不保存变量。换成自己的文件时，先在仓库根目录运行 `python tools/check_inkapp.py 文件路径`，再用模拟器验证运行结果。
 
 - 当前实现每份文件至多 3,072 B、352 个 JSON 节点（含键名和容器）、10 层容器、12 个变量、16 页、每页 4 行、每事件 32 条指令。文本按 UTF-8 边界取前 99 B 后交给字库按视口省略。这是当前共享工作区的实现上限，不是所有设备的格式限制。
-- 文件菜单按 `pkg.read`、`data.read`、`data.write`、`timer` 的顺序逐项询问程序声明且设备支持的权限。只有通过完整校验的程序才进入系统授权页。默认拒绝：必需项被拒就取消启动，可选项被拒仍可继续。返回取消整个启动，不保留此前的选择。只要还有一项未决定，就不执行 `start`。其他必需能力返回 `unsupported`；用 `$has.*` 判断可选授权，未获授权的操作在后续 Tick 收到 `fail` / `denied`。
+- 文件菜单按 `pkg.read`、`data.read`、`data.write`、单来源 GET、`timer` 的顺序逐项询问程序声明且设备支持的权限。只有通过完整校验的程序才进入系统授权页。默认拒绝：必需项被拒就取消启动，可选项被拒仍可继续。返回取消整个启动，不保留此前的选择。只要还有一项未决定，就不执行 `start`。其他必需能力返回 `unsupported`；用 `$has.*` 判断可选授权，未获授权的操作在后续 Tick 收到 `fail` / `denied`。
 - 设备宿主有两个共享槽，从第一笔受理起按 1 秒窗口合计限 8 次，超额返回 `quota`。`timeoutMs=1800000`。允许计时时可另选本次 30 分钟前台免自动休眠，不因读取资源而延长。
 - `pkg.read` 只实现 `fs.stat`、`fs.read`，不含 `fs.list`。每次最多一笔文件请求，第二笔返回 `busy`。`pathBytes=requestBytes=239`，映射到实际分区后的完整路径也不能超过 239 B；`responseBytes=96`。路径段不能以空格开头或以空格、句点结尾。一个 Tick 最多查一次元数据或读一次数据；若需读多片，程序须按实际字节数推进偏移，不能假定每片都是完整 UTF-8。
-- `data.read` 支持 `fs.stat`、`fs.read`；`data.write` 支持 `fs.write`，不隐含读权限。不支持列举、删除、移动或创建子目录。`dataBytes` 至多 96 B，实际布局和容量见第 5.1.1 节。
+- `data.read` 支持 `fs.stat`、`fs.read`；`data.write` 支持 `fs.write`，2.2 另有 `fs.writePart`，均不隐含读权限。不支持列举、删除、移动或创建子目录。2.0/2.1 的 `dataBytes` 为 96 B，2.2 为 192 B，见第 5.1.1 节。
 - 试运行番茄钟：把上述命令的文件换为 `pomodoro.inkapp`，脚本换为 `confirm,next,next,confirm,confirm,confirm,next,confirm,next`。预期显示 `Focus` 和 `25 min left`。每 5 秒续订，按已完成的区间计时，分钟变化时才更新数字。事件被弹窗阻挡或设备忙时不补发错过的区间，实际一轮可能略长。详见[操作说明](user-guide.md#运行-microsd-程序)。
 - `firmware/test/test_inkapp/test_main.cpp` 注入独立的内存宿主执行公告示例。解释器最多保留 2 个在途请求及 1 个额外拒绝结果，单个返回最多 512 B。变量、解码文本和返回内容共用紧凑存储，剩余空间不足就终止，不截断数据。连续失败链超过 8 次终止。当前脚本不支持结构化的 `$reply.ticket`、`$reply.headers` 引用，请求头必须使用静态数组。
 - 文件菜单加载错误显示 `INK2:位置 - 错误码`，位置为 JSON 语法错误所在的字节序号（从 1 开始）、校验失败的事件内指令序号或 0（无定位）。运行错误显示事件名和从 1 开始的指令序号。`unsupported` 表示版本或必需权限不可用，`resource_exhausted` 表示超过当前上限。更详细的字段路径请使用离线校验器。
@@ -32,9 +32,13 @@ python -m platformio run -e native_sim
 
 程序先查 `pkg:/note.txt` 长度，超过 96 B 时显示 `Too long`，否则读取并解码。使用随附资源应看到 `Hello from MicroSD!` 和字节数。换到设备时将程序与同名资源目录一起复制，见[用户指南](user-guide.md#运行-microsd-程序)。
 
+### 试读本地 JSON（2.1）
+
+[天气样例及命令](../examples/inkapp-v2/weather.md)用 `pkg.read` 读取随附的合成数据，不需要网络。它先检查文件大小，再一次读取完整文件，用三条 `json.get` 显示 `Weather - Shanghai`、`Temp: 23 C` 和 `Sunny`。同一份回复可以重复读取。标准 `esp8266` 和 `a7_sim` 不支持 2.1，可用普通 `native_sim` 离线试运行，支持配置见第 1 节。
+
 ### 联网模拟器
 
-只有 `native_sim_net` 可授权 GET。需要系统提供带异步 DNS 和 TLS 的 libcurl 开发包（7.85.0 或更新）。在 `firmware/` 下运行：
+桌面端只有 `native_sim_net` 可授权 GET。需要系统提供带异步 DNS 和 TLS 的 libcurl 开发包（7.85.0 或更新）。在 `firmware/` 下运行：
 
 ```sh
 python -m platformio run -e native_sim_net
@@ -51,7 +55,18 @@ python -m platformio run -e native_sim_net
 
 - `--inkapp-get` 仅提供能力，不代替授权。必须同时指定 `--live` 和 `--inkapp`，不能带操作脚本，视口宽度至少 296。命令行来源含协议至多 22 B，清单只能声明该来源和 GET。拒绝来源不匹配、明文替代 HTTPS 和其他方法。网络授权在存档之后、计时之前，每次启动重新询问。**明文 HTTP 不保密；即使是 GET，程序也能把读到的数据放进 URL 发给获准来源。**
 - 只接受空请求头数组和空请求体，URL 最长 239 B。响应头合计至多 8 KiB，不向程序交付头字段，正文最多 96 B，不支持压缩。文件与 GET 同时最多一笔，超出返回 `busy`。可同时使用计时器。
-- 直接连接公共 IPv4，不采用环境代理或自动跟随重定向。HTTPS 使用宿主系统的信任库和时钟，证书校验失败不降级。`native_sim` 和设备构建不链接 libcurl，也不向程序开放网络。
+- 直接连接公共 IPv4，不采用环境代理或自动跟随重定向。HTTPS 使用宿主系统的信任库和时钟，证书校验失败不降级。普通 `native_sim` 不开放网络，设备端不用 libcurl。
+
+### 设备联网配置
+
+- 在 `firmware/` 运行 `python -m platformio run -e esp8266_net`。另有 `esp32_net`、`esp32c3_net`、`esp32s3_net`；这些通用板未分配 SD 引脚，尚不能从实体卡运行程序。标准版和 A7 均无设备 GET。联网配置使用 minimal Emergency Font，完整中文阅读需安装外置 RFNT。
+- 平台固定来源由构建宏 `INKSLIP_INKAPP_ORIGIN` 指定，默认 `https://example.org` 是演示占位地址，不是天气服务。含协议至多 22 B。要部署时须同步修改清单和请求 URL，用户每次启动单独授权。仅使用系统已选择的 Wi-Fi，STA 连接最多等 15 秒且不能超过总时限。不会开热点、抢占传书或正在运行的天气/校时，也不自动重放。
+- 只允许 GET，无自定义头或正文，URL 至多 239 B。公共 IPv4 直连，HTTP/1.0 或 1.1 响应分片解析，头至多 8 KiB、单行至多 2 KiB，正文至多 96 B。支持定长、chunked 和正常关闭定界；不跟随重定向，拒绝压缩、截断或歧义分帧。
+- HTTPS 使用 TLS 1.2、ISRG Root X1 信任锚、原始域名及证书有效期验证。每次开机后须经过本机手动设时或已配对控制台校时；RTC 读数或普通 SNTP 单独不足以证明时间可信，自动校时后须重新确认。没有可信时间时在启动无线电之前返回 `tls`。ESP8266 内存紧张时使用较小的 TLS 记录缓冲，服务端可能需要支持 MFLN。资源或验证失败均不转明文。
+
+### SDK 与离线打包
+
+在仓库根目录运行 `python tools/pack_inkapp.py examples/inkapp-v2/*.inkapp --out apps.zip`。仅打包通过静态校验的原文和同名 `.assets/`，拒绝链接、同名冲突和覆盖已有输出。解压到卡上，不直接运行 ZIP。打包成功不证明设备支持某项能力；例如 `notice.inkapp` 仍需要测试宿主。TypeScript 的 [writeParts](../sdk/inkapp/index.ts) 按 UTF-8 路径和会话限制切分字节，使用示例见 [SDK 测试](../sdk/inkapp/test.ts)。
 
 | 面向谁 | 从这里开始 |
 | --- | --- |
@@ -66,7 +81,7 @@ python -m platformio run -e native_sim_net
 
 - 扩展名 `.inkapp` 不区分大小写。设备只能从已挂载的 MicroSD 中由用户显式执行；不扫描自启动，不注册系统快捷键。示例路径 `/mnt/mmcblk0p2/apps/notice.inkapp`，可选的同级资源目录为 `notice.assets/`。资源不是可执行入口。
 - 去掉可选 UTF-8 BOM 后，首行 `INKAPP 1` 仍交由旧解释器，不自动赋权。v2 文件整体是 UTF-8 JSON 对象，无额外首行。只允许 JSON 空白、双引号字符串、十进制整数、布尔、数组和对象。拒绝重复键、未配对代理项、NUL、非有限值、浮点、`null`、尾随内容及未定义字段，字段名区分大小写。
-- `format` 必须与宿主声明支持的版本精确匹配，目前为 `INKAPP 2.0`。不识别的版本、操作、关键字或类型不能部分执行。改变已有语义须升级主版本；新增可选字段或操作须升级次版本并由宿主显式声明支持。程序自身 `version` 与格式版本独立。
+- `format` 必须与宿主声明支持的版本精确匹配。所有目标支持 `INKAPP 2.0`；`native_test`、两种原生模拟器、ESP32 系列、`esp8266_net` 和 `a7_sim_net` 另支持 `INKAPP 2.1` 和 `INKAPP 2.2`（`INKSLIP_INKAPP_JSON`）。2.1 只新增 `json.get`，2.2 继承该指令并新增 `fs.writePart`，旧文件不能调用它。只支持 2.0 的宿主在授权前拒绝所有 2.1 文件，即使它们没有用到新指令。2.0 文件在所有目标上都禁止使用新指令。不识别的版本、操作、关键字或类型不能部分执行。改变已有语义须升级主版本；新增可选字段或操作须升级次版本并由宿主显式声明支持。程序自身 `version` 与格式版本独立。
 - 源文件须先按字节限额读取并完整校验，包括所有页、事件、参数类型、引用及授权声明。请求参数中的动态值还必须在每次提交前校验。校验过程中不得发起程序 I/O 或执行 `start`。错误定位使用 JSON 字段路径，语法错误附行列号。
 
 ### 1.1 顶层字段
@@ -75,7 +90,7 @@ python -m platformio run -e native_sim_net
 
 | 字段 | 约束与含义 |
 | --- | --- |
-| `format` | 字符串 `INKAPP 2.0` |
+| `format` | 字符串 `INKAPP 2.0`、`INKAPP 2.1` 或 `INKAPP 2.2` |
 | `id` | 至少两段以点分隔的小写标识，每段 `[a-z][a-z0-9-]*`，如 `org.example.notice`。只用于展示和查找，不证明身份 |
 | `name` | 非空单行显示名称。授权界面同时显示来源分区及路径，不只显示此名称 |
 | `version` | `主.次.修订`，三个无符号十进制整数 |
@@ -140,6 +155,7 @@ python -m platformio run -e native_sim_net
 | `{"op":"set","var":"msg","value":"$reply.code"}` | 复制值到已声明变量，允许改变值类型，不保留返回缓冲指针 |
 | `{"op":"add","var":"count","value":1}` | 有符号 32 位整数加法，溢出报错，不回绕 |
 | `{"op":"utf8","var":"msg","value":"$reply.data"}` | 将字节串按严格 UTF-8 解码。非法序列或 NUL 报错，不提交部分文本 |
+| `{"op":"json.get","var":"temp","path":["days","0","temp"]}` | 2.1 起，取当前成功回复中一个 JSON 标量的文本，详见第 3.1 节 |
 | `{"op":"goto","page":"details"}` | 切换到已存在的页，结束本次事件；不会递归触发 `start` |
 | `{"op":"exit"}` | 请求宿主关闭会话，丢弃剩余指令 |
 | `{"op":"cancel","as":"fetch"}` | 取消该标签的当前请求；不存在则不操作，不能取消其他程序的请求 |
@@ -149,6 +165,13 @@ python -m platformio run -e native_sim_net
 
 未定义引用、类型不符、算术溢出、状态超限等程序错误终止会话并报告事件名与指令序号。宿主操作失败走 `fail`，不会自动重试。一次事件不形成跨请求事务；已经提交的外部副作用不会随退出回滚。
 
+### 3.1 `json.get`（2.1 起）
+
+- 只能写在 `done:标签` 中，必填字段为 `op`、`var`、`path`，可加 `when`。`var` 必须已声明。输入固定为当前 `$reply.data`，不接受 `value`、文件名或额外请求。只解析这一份完整的 UTF-8 JSON；不拼接字节片段。前台宿主仍为 96 B，独立宿主最多 512 B。读取文件时应先确认完整长度，不能依赖截断处恰好是合法 JSON。
+- `path` 是 1 至 10 个字面字符串组成的数组，不替换 `$变量`，也不拆分点号。对象按解码后的键精确匹配，允许空键；数组下标从 `"0"` 开始，不带符号和前导零。`["days","0","temp"]` 匹配 `{"days":[{"temp":-1.20e+2}]}` 中的 `-1.20e+2`。
+- 结果始终是文本。字符串解码转义，数字保留原文，布尔和空值分别写入 `"true"`、`"false"`、`"null"`。回复允许小数、指数和 `null`，程序源码仍不允许这些字面量。输出存入现有解析池，每次成功提取消耗文本字节数加 1，直至下次回复到达时回收未引用的值。
+- 路径缺失（含无效数组下标）为 `not_found`，终点为对象或数组是 `unsupported`。沿途选中的键重复、非法 UTF-8、NUL、坏转义或尾随内容为 `corrupted`，包括命中后才发现的损坏。回复容器超过 10 层或解析池不足为 `resource_exhausted`。失败不改变目标变量，按程序错误停止，不投递另一次 `fail`；不会撤销此前已完成的指令。[ADR-0053](adr/0053-inkapp-json-get.md)
+
 ## 4. 宿主接口与异步时序
 
 程序只能使用第 3 节的声明式调用，不直接接触 C++、指针、底层文件描述符、Wi-Fi 配置或系统命令。以下是**解释器与受信任宿主适配器**之间的本地接口，不是 SD 卡原生 ABI 或 REST 端点。C++ 使用借用视图，TypeScript 使用等价的值类型。
@@ -156,7 +179,7 @@ python -m platformio run -e native_sim_net
 | 接口 | 责任 |
 | --- | --- |
 | `info()` | 读取当前会话 `Session`，只在存活期间有效 |
-| `fsStat`、`fsList`、`fsRead`、`fsWrite`、`fsMkdir`、`fsMove`、`fsRemove`、`httpRequest`、`timerAfter` | 接收 `Ticket` 和对应请求，立即返回 `Code`。`ok` 仅表示已受理，不代表操作完成 |
+| `fsStat`、`fsList`、`fsRead`、`fsWrite`、`fsWritePart`（2.2）、`fsMkdir`、`fsMove`、`fsRemove`、`httpRequest`、`timerAfter` | 接收 `Ticket` 和对应请求，立即返回 `Code`。`ok` 仅表示已受理，不代表操作完成 |
 | `poll()` | 非阻塞取出最多一个 `Reply`。队列空返回零票据，其余字段忽略。前台循环最多投递一个完成事件再让出控制权 |
 | `cancel(ticket)` | `ok` 表示已受理取消；未知、跨会话或已交付的票据返回 `stale`。已完成未领取的结果保持原样 |
 | `close()` | 幂等，禁止新提交、退订并撤销全部借用。宿主独立持有仍需清理的资源；清理前不能复用同一存储或进入深睡 |
@@ -183,6 +206,7 @@ python -m platformio run -e native_sim_net
 | `fs.list` | `path:Text, cursor:u32` | 读目录。首次 `cursor=0`；一次返回一个直接子项的 `name, directory, size`。`next=0` 表示结束，空目录 `name=""`。非零游标只对原会话和目录有效，目录变化返回 `stale`，从 0 重新列举 |
 | `fs.read` | `path:Text, offset:u32, length:u32` | 读文件，`length>0`。返回 `data` 和总 `size`，到 EOF 可短读；恰好 EOF 返回空，超过 EOF 为 `invalid`。下一偏移为原偏移加实际字节数。未到 EOF 的短读为 `io` |
 | `fs.write` | `path:Text, data:Bytes, replace:bool` | 写完整文件，返回已提交 `size`。`replace=false` 时已有目标返回 `exists`。父目录须存在，空数据是有效空文件 |
+| `fs.writePart` | 仅 2.2，`path:Text, data:Bytes, offset:u32, final:bool, replace:bool`。仅 `data.write`，连续分片，末片才发布，详见下文 |
 | `fs.mkdir` | `path:Text` | 写权限，创建一层，父目录须存在，已有目标返回 `exists` |
 | `fs.move` | `from:Text, to:Text` | 两端校验同一授权根、同一卷的写权限。移动文件或目录，不覆盖，不移动目录到自己的子树 |
 | `fs.remove` | `path:Text` | 写权限，只删除文件或空目录，非空目录返回 `invalid`，不递归 |
@@ -197,13 +221,19 @@ python -m platformio run -e native_sim_net
 - 只有经用户授予 `data.write` 后，宿主才能在首次写入时创建所需的存档目录。启动、只读访问和拒绝授权均不建目录。暂存和恢复副本也留在当前安装的子目录中。`data.write` 不授予 `user.write`，不改变阅读期间 MicroSD 只读的规则。
 - 存档分区不可用、只读或空间不足时，写入须明确失败，不在其他分区、程序旁或内部存储另建存档。换卡后旧会话失效，不在新卡上继续未完成的写入。
 
-**首版容量与物理格式**
+**2.0 / 2.1 容量与物理格式**
 
 - 文件名为 1 至 30 字节的单段 UTF-8，按字节区分大小写，遵循第 5.1 节路径规则。每个安装的内容合计不超过 96 B；每文件另需 2 B 长度字段和文件名字节，含这些开销共用 128 B。超出任一限制返回 `quota`，不截断。根目录可查，空文件有效。程序应合并变更，避免高频写卡。
 - 逻辑文件打包在同一安装目录的 `0.sav` 和 `1.sav` 中，不是同名 FAT 文件。每份为规范路径（含末尾零）、原始源文件、136 B 记录。记录为小端序号、128 B 文件区（逐项为名字节数、内容字节数、名字、内容，余下填零）、前 132 B 的小端 FNV-1a 32 校验值。序号为非零 32 位整数。读取较新的有效副本，更新另一份，未改变的内容不重写。发布后读回核对；收到 `uncertain` 应先读回确认，不盲目重试。
 - 解释器复用 3,073 B 解析池，须同时放下解析后的文本、规范路径（含末尾零）、原始源文件、400 B 存档工作区及至少 112 B 回复空间。空间不足不提供存档，必需权限不能启动，可选权限可走不保存分支。未申请存档的程序不保留这块工作区。
 
 **试运行**：在 `firmware/` 下执行 `.pio/build/native_sim/program --live --inkapp ../examples/inkapp-v2/save.inkapp`。执行后分别允许读和写。首次显示 `not_found`，确认保存，看到 `HELLO` 后返回列表再执行并授权，仍应显示 `HELLO`。模拟卡只在同一模拟器进程内保留，不写电脑上的程序目录。
+
+**2.2 分片存档**（[ADR-0054](adr/0054-inkapp-parts-device-get.md)）
+
+- 每片 1 至 96 B，单段文件名不超过 30 B。偏移 0 开始或重置，后续必须使用同名、同一 `replace` 和前一片的 `$reply.size` 作为偏移。非末片成功只确认已暂存的累计字节数；末片成功才表示发布并读回。空文件用 `fs.write`。读取用 `fs.read` 每次至多 96 B；总长看 `$reply.size`，偏移按实际读到的字节推进。
+- 一次仅暂存一个文件。另一笔受理的存档操作、取消在途片、退出、换卡或从首片起 30 分钟到期会丢弃暂存；发布后取消不能改写已发生的结果。名称或偏移不匹配为 `invalid`，超额为 `quota`，覆盖冲突在末片检查。发布或同步有歧义时返回 `uncertain`，先重读，不自动重试。
+- 安装内容合计 192 B；文件区连同名字及长度字段最多 224 B。记录 232 B，工作区 688 B，沿用双槽、完整来源校验和写后读回。2.2 不是把未完成写入直接追加到原文件。新安装不转换旧格式。
 
 ### 5.2 网络
 
