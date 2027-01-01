@@ -730,10 +730,10 @@ void FilesScreen::askPermission(runtime::ScreenContext& ctx, const runtime::File
     if (grant & Host::kNet) {
         // Never take the permission target from a program-provided display string.
         title = ws.run.host.origin();
-        // The desktop-only prompt must not add strings to the embedded catalog.
+        // Keep the method and the difference between cleartext and TLS visible.
         if (grant == runtime::inkapp::capabilityBit(runtime::inkapp::Capability::kNetHttp))
-            items[1] = lang == Lang::kZhCn ? "GET - 明文发送" : "GET - sends cleartext";
-        else items[1] = lang == Lang::kZhCn ? "GET - 可发送数据" : "GET - may send data";
+            items[1] = lang == Lang::kZhCn ? "GET - 明文传数据" : "GET - sends cleartext";
+        else items[1] = lang == Lang::kZhCn ? "GET - 可上传数据" : "GET - may send data";
         icon = nullptr;
     }
 #endif

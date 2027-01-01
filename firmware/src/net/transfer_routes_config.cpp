@@ -103,6 +103,9 @@ void TransferServer::handleSystemTime() {
     }
     rt_.mutableState().timeValid = true;
     rt_.mutableState().utcSeconds = parsed;
+#if defined(INKSLIP_INKAPP_DEVICE)
+    rt_.mutableState().tlsClockTrusted = true;
+#endif
     sendOk();
 }
 

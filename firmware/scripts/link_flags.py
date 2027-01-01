@@ -34,5 +34,5 @@ if env.BoardConfig().get("build.mcu") == "esp8266":  # noqa: F821
 else:
     # Append nano.specs after the ESP32 Arduino builder's nosys.specs.
     env.Append(LINKFLAGS=["--specs=nano.specs"])  # noqa: F821
-    if env.subst("$PIOENV") in ("esp32", "esp32c3"):  # noqa: F821
+    if env.subst("$PIOENV") in ("esp32", "esp32c3", "esp32_net", "esp32c3_net"):  # noqa: F821
         env.Append(LINKFLAGS=["-flto-partition=one"])  # noqa: F821

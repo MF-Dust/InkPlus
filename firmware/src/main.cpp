@@ -977,6 +977,13 @@ int main(int argc, char** argv) {
 #include "net/transfer_server.h"
 #include "net/weather_sync.h"
 #include "net/rss_sync.h"
+#if defined(INKSLIP_INKAPP_DEVICE)
+#include "net/device_inkapp_get.h"
+#ifndef INKSLIP_INKAPP_ORIGIN
+#define INKSLIP_INKAPP_ORIGIN "https://example.org"
+#endif
+static_assert(sizeof(INKSLIP_INKAPP_ORIGIN) <= 23, "The entire GET origin must fit the permission sheet");
+#endif
 #if defined(INKSLIP_A7_SIM)
 #include <LittleFS.h>
 #include "net/a7_network.h"
@@ -1010,6 +1017,9 @@ drivers::SensorDriver gSensors(gBus);
 drivers::InputDriver gInput(gBus);
 panels::PanelIl3820 gPanel(gBus);
 runtime::AppRuntime gRuntime;
+#if defined(INKSLIP_INKAPP_DEVICE)
+net::DeviceInkappGet gAppGet(gRuntime, INKSLIP_INKAPP_ORIGIN);
+#endif
 platform::RuntimeTelemetry gTelemetry;
 gfx::EmergencyFont gEmergencyFont;
 telemetry::Clock gClock;
@@ -1134,6 +1144,9 @@ core::Status handleSleep(void*, core::SleepReason reason, bool clearScreen) {
     gLittleFs.finishReads();
     gTransferStartPending = false;
     gTransferStopPending = false;
+#if defined(INKSLIP_INKAPP_DEVICE)
+    gAppGet.stop();
+#endif
     net::abortWeatherSync(gRuntime);
     net::stopRssSync();
     net::stopTransfer();
@@ -1183,6 +1196,9 @@ void setup() {
     runtime::RuntimeHooks hooks{};
     hooks.microsNow = []() -> uint32_t { return micros(); };
     hooks.onSleep = handleSleep;
+#if defined(INKSLIP_INKAPP_DEVICE)
+    hooks.inkappGet = &gAppGet;
+#endif
     hooks.onEnterTransfer = handleEnterTransfer;
     hooks.onExitTransfer = handleExitTransfer;
     hooks.onSyncUtcSeconds = syncUtcSeconds;
@@ -1331,19 +1347,31 @@ void loop() {
         net::stopTransfer();
     } else if (gTransferStartPending) {
         gTransferStartPending = false;
+#if defined(INKSLIP_INKAPP_DEVICE)
+        gAppGet.stop();
+#endif
         net::abortWeatherSync(gRuntime);
         net::stopRssSync();
         (void)net::startTransfer(gRuntime, nowMs);  // failure toasts and queues kExitTransfer
     }
     gSd.retryPendingAbort();
     net::tickTransfer(nowMs);
-    // A running weather request finishes before RSS can claim the radio.
+    // Files and RSS never share WorkArena. Retire any stale RSS link before
+    // starting a foreground app; an active weather sync retains priority.
+    bool appBusy = false;
+#if defined(INKSLIP_INKAPP_DEVICE)
+    appBusy = gAppGet.active();
+    if (appBusy) {
+        net::stopRssSync();
+        gAppGet.tick(nowMs);
+    }
+#endif
     bool rssBusy = false;
-    if (!net::transferActive() && !net::weatherSyncActive()) {
+    if (!appBusy && !net::transferActive() && !net::weatherSyncActive()) {
         gRuntime.tickBootRssUpdate(nowMs);
         rssBusy = net::tickRssSync(gRuntime.arena(), gVfs, gRuntime.config(), nowMs);
     }
-    if (!rssBusy) net::tickWeatherSync(gRuntime, nowMs);
+    if (!rssBusy && (!appBusy || net::weatherSyncActive())) net::tickWeatherSync(gRuntime, nowMs);
 #if defined(INKSLIP_A7_SIM)
     if (!net::transferActive()) {
         const bool connected = (net::radio.status() == WL_CONNECTED);

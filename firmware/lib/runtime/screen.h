@@ -40,6 +40,9 @@ struct AppState {
     BoardInfo boardInfo{};
     bool timeValid = false;
     bool rtcBacked = false;
+#if defined(INKSLIP_INKAPP_DEVICE)
+    bool tlsClockTrusted = false; // Confirmed locally or by the paired console this boot.
+#endif
     uint8_t batteryPct = 0;
     bool batteryValid = false;
     bool indoorValid = false;

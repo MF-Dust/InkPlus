@@ -55,6 +55,12 @@ TARGET_PROFILES: Dict[str, Dict[str, object]] = {
     },
 }
 
+# A7 and network variants use the same LX106 linker/accounting rules as ESP8266.
+for _alias in ("esp8266_net", "a7_sim", "a7_sim_net"):
+    TARGET_PROFILES[_alias] = dict(TARGET_PROFILES["esp8266"])
+for _board in ("esp32", "esp32c3", "esp32s3"):
+    TARGET_PROFILES[_board + "_net"] = dict(TARGET_PROFILES[_board])
+
 
 def find_tool(env_name: str, tool_name: str) -> Optional[str]:
     profile = TARGET_PROFILES.get(env_name, {})
@@ -93,7 +99,8 @@ def top_ram_symbols(
     objdump_exe: str, elf_path: pathlib.Path, env_name: str, limit: Optional[int]
 ) -> List[Tuple[int, str, str]]:
     out = subprocess.check_output([objdump_exe, "-t", "-C", str(elf_path)], text=True)
-    ram_sections = {".data", ".bss", ".rodata"} if env_name == "esp8266" else {".dram0.data", ".dram0.bss"}
+    is_esp8266 = env_name in ("esp8266", "esp8266_net", "a7_sim", "a7_sim_net")
+    ram_sections = {".data", ".bss", ".rodata"} if is_esp8266 else {".dram0.data", ".dram0.bss"}
     items: List[Tuple[int, str, str]] = []
     # GNU objdump -t format: "<addr> <7-char flags> <section>\t<hex-size> <symbol>"
     for line in out.splitlines():
@@ -136,7 +143,8 @@ def summarize_env(repo_root: pathlib.Path, env_name: str, top_n: int) -> Dict[st
     sections = parse_size_sections(size_exe, elf_path)
 
     profile = TARGET_PROFILES[env_name]
-    if env_name == "esp8266":
+    is_esp8266 = env_name in ("esp8266", "esp8266_net", "a7_sim", "a7_sim_net")
+    if is_esp8266:
         text_iram = sections.get(".text", 0) + sections.get(".text1", 0)
         text_flash = sections.get(".irom0.text", 0)
         text_total = text_iram + text_flash
@@ -162,7 +170,7 @@ def summarize_env(repo_root: pathlib.Path, env_name: str, top_n: int) -> Dict[st
     if objdump_exe:
         all_ram = top_ram_symbols(objdump_exe, elf_path, env_name, None)
         top_syms = all_ram[:top_n] if top_n > 0 else []
-        if env_name == "esp8266":
+        if is_esp8266:
             # Guard ADR-0011: large (>1024 B) InkSlip buffers must reside in .bss, not .data.
             for sz, sec, name in all_ram:
                 if sec == ".data" and sz > 1024:

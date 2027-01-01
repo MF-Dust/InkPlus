@@ -34,21 +34,27 @@ jobs:
           python tools/gen_schema.py --check
           python tools/test_inkapp.py
           python tools/check_inkapp.py examples/inkapp-v2/*.inkapp
-          web/node_modules/.bin/tsc --noEmit --strict --target es2020 sdk/inkapp/host.generated.ts
+          python tools/pack_inkapp.py examples/inkapp-v2/*.inkapp --out "$RUNNER_TEMP/apps.zip"
+          web/node_modules/.bin/tsc --strict --target es2020 --module commonjs --outDir "$RUNNER_TEMP/sdk" sdk/inkapp/test.ts
+          node "$RUNNER_TEMP/sdk/test.js"
       - name: Validate localization catalogs and generated bindings
         run: python tools/gen_i18n.py --check
       - name: Verify Emergency Font and standalone 12px RFNT generation
         run: python tools/gen_builtin_fonts.py --force --rfnt-out tools/fonts/fusion12.rfnt
       - name: Exercise ESP8266 drivers with simulated peripherals
-        run: python tools/test_drivers.py
+        run: |
+          python tools/test_drivers.py
+          python tools/test_inkapp_station.py
+          python tools/test_inkapp_http.py
       - name: Run native unit tests
         working-directory: firmware
         run: pio test -e native_test
       - name: Build and run dual-resolution native simulator regression
         working-directory: firmware
         run: |
-          pio run -e native_sim
+          pio run -e native_sim -e native_sim_net
           python ../tools/check_sim.py .pio/build/native_sim/program
+          python ../tools/check_sim.py .pio/build/native_sim_net/program
       - name: Upload simulator preview artifact
         uses: actions/upload-artifact@v4
         with:
@@ -67,15 +73,15 @@ jobs:
       - name: Build ESP8266 firmware (primary hardware-verified target)
         working-directory: firmware
         run: |
-          pio run -e esp8266
-          python ../tools/check_budget.py esp8266 --check --top 10
+          pio run -e esp8266 -e esp8266_net -e a7_sim -e a7_sim_net
+          python ../tools/check_budget.py esp8266 esp8266_net a7_sim a7_sim_net --check --top 10
 
   esp32-family-build:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        env: [ esp32, esp32c3, esp32s3 ]
+        env: [ esp32, esp32c3, esp32s3, esp32_net, esp32c3_net, esp32s3_net ]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

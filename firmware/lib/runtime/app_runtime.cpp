@@ -28,6 +28,9 @@ bool needsCleanTransition(const IScreen* from, const IScreen* to) {
 }  // namespace
 
 bool AppRuntime::syncUtcSeconds(uint64_t utcSeconds) {
+#if defined(INKSLIP_INKAPP_DEVICE)
+    state_.tlsClockTrusted = false; // SNTP can set display time, not authenticate it.
+#endif
     if (!hooks_.onSyncUtcSeconds) return false;
     return hooks_.onSyncUtcSeconds(hooks_.userData, utcSeconds);
 }
@@ -691,6 +694,9 @@ void AppRuntime::processCommands() {
                 if (ok) {
                     state_.timeValid = true;
                     state_.utcSeconds = cmd.utcSeconds;
+#if defined(INKSLIP_INKAPP_DEVICE)
+                    state_.tlsClockTrusted = true;
+#endif
                     syncSystemBar();
                 } else {
                     recordError(core::Status::Fail(core::ErrorCode::kIoError));
