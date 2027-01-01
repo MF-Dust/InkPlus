@@ -101,11 +101,15 @@ const char* MountTable::mountPrefixAt(size_t index) const {
     return nullptr;
 }
 
-const MountTable::MountEntry* MountTable::resolve(const char* vfsPath, char* relOut, size_t relCap) const {
-    if (!relOut || relCap == 0u) return nullptr;
-    if (!normalizePath(vfsPath, relOut, relCap)) return nullptr;
+const MountTable::MountEntry* MountTable::resolve(const char*& path, char (&buffer)[kMaxPathLen]) const {
+    if (!normalizePath(path, buffer, sizeof(buffer))) return nullptr;
+    path = buffer;
+    return resolveNormalized(path);
+}
+
+const MountTable::MountEntry* MountTable::resolveNormalized(const char*& path) const {
     // The first access can populate mounts_. Take no entry pointers before it.
-    if (sd_ && relOut[1] == 'm' && parseSdPartitionPath(relOut) && !sd_->ensureLoaded()) {
+    if (sd_ && path[1] == 'm' && parseSdPartitionPath(path) && !sd_->ensureLoaded()) {
         return nullptr;
     }
 
@@ -113,37 +117,30 @@ const MountTable::MountEntry* MountTable::resolve(const char* vfsPath, char* rel
     for (size_t i = 0; i < kMaxMounts; ++i) {
         const auto& m = mounts_[i];
         if (!m.backend) continue;
-        if (!pathHasPrefix(relOut, m.prefix)) continue;
+        if (!pathHasPrefix(path, m.prefix)) continue;
         if (!best || m.prefixLen > best->prefixLen) {
             best = &m;
         }
     }
     // An absent/removed partition must not redirect SD paths to the internal root filesystem.
     if (!best || !best->backend->isMounted()) return nullptr;
-    if (best->prefixLen == 1u && pathHasPrefix(relOut, "/mnt")) return nullptr;
+    if (best->prefixLen == 1u && pathHasPrefix(path, "/mnt")) return nullptr;
 
-    if (best->prefixLen == 1u && best->prefix[0] == '/') {
-        return best;
+    if (best->prefixLen > 1u) {
+        path += best->prefixLen;
+        if (!*path) path = "/";
     }
-    const char* rel = relOut + best->prefixLen;
-    if (rel[0] == '\0') {
-        if (relCap < 2u) return nullptr;
-        relOut[0] = '/';
-        relOut[1] = '\0';
-        return best;
-    }
-    const size_t rlen = std::strlen(rel);
-    std::memmove(relOut, rel, rlen + 1u);
     return best;
 }
 
-MountTable::MountEntry* MountTable::resolveMutable(const char* vfsPath, char* relOut, size_t relCap) {
-    return const_cast<MountEntry*>(resolve(vfsPath, relOut, relCap));
+core::VfsStat MountTable::stat(const char* vfsPath) const {
+    char path[kMaxPathLen];
+    if (!normalizePath(vfsPath, path, sizeof(path))) return {};
+    return statNormalized(path);
 }
 
-core::VfsStat MountTable::stat(const char* vfsPath) const {
-    char rel[kMaxPathLen];
-    const MountEntry* m = resolve(vfsPath, rel, sizeof(rel));
+core::VfsStat MountTable::statNormalized(const char* rel) const {
+    const MountEntry* m = resolveNormalized(rel);
     if (!m) return {};
     core::VfsStat st = m->backend->stat(rel);
     if (m->forceReadOnly) st.readOnly = true;
@@ -155,60 +152,73 @@ bool MountTable::exists(const char* vfsPath) const {
 }
 
 size_t MountTable::readAt(const char* vfsPath, uint32_t offset, uint8_t* dst, size_t len) const {
-    char rel[kMaxPathLen];
-    const MountEntry* m = resolve(vfsPath, rel, sizeof(rel));
-    if (!m) return 0u;
-    return m->backend->readAt(rel, offset, dst, len);
+    char path[kMaxPathLen];
+    if (!normalizePath(vfsPath, path, sizeof(path))) return 0u;
+    return readAtNormalized(path, offset, dst, len);
+}
+
+size_t MountTable::readAtNormalized(const char* rel, uint32_t offset, uint8_t* dst, size_t len) const {
+    const MountEntry* m = resolveNormalized(rel);
+    return m ? m->backend->readAt(rel, offset, dst, len) : 0u;
 }
 
 bool MountTable::writeAll(const char* vfsPath, const uint8_t* data, size_t len) {
-    char rel[kMaxPathLen];
-    MountEntry* m = resolveMutable(vfsPath, rel, sizeof(rel));
+    char path[kMaxPathLen];
+    return normalizePath(vfsPath, path, sizeof(path)) && writeAllNormalized(path, data, len);
+}
+
+bool MountTable::writeAllNormalized(const char* path, const uint8_t* data, size_t len) {
+    const MountEntry* m = resolveNormalized(path);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return false;
-    return m->backend->writeAll(rel, data, len);
+    return m->backend->writeAll(path, data, len);
 }
 
 core::IStreamWriter* MountTable::openWriteStream(const char* vfsPath) {
-    char rel[kMaxPathLen];
-    MountEntry* m = resolveMutable(vfsPath, rel, sizeof(rel));
+    char path[kMaxPathLen];
+    const MountEntry* m = resolve(vfsPath, path);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return nullptr;
-    return m->backend->openWriteStream(rel);
+    return m->backend->openWriteStream(vfsPath);
 }
 
 bool MountTable::mkdir(const char* vfsPath) {
-    char rel[kMaxPathLen];
-    MountEntry* m = resolveMutable(vfsPath, rel, sizeof(rel));
+    char path[kMaxPathLen];
+    const MountEntry* m = resolve(vfsPath, path);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return false;
-    return m->backend->mkdir(rel);
+    return m->backend->mkdir(vfsPath);
 }
 
 bool MountTable::remove(const char* vfsPath) {
-    char rel[kMaxPathLen];
-    MountEntry* m = resolveMutable(vfsPath, rel, sizeof(rel));
+    char path[kMaxPathLen];
+    const MountEntry* m = resolve(vfsPath, path);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return false;
-    return m->backend->remove(rel);
+    return m->backend->remove(vfsPath);
 }
 
 bool MountTable::rename(const char* oldVfsPath, const char* newVfsPath) {
     char oldRel[kMaxPathLen];
     char newRel[kMaxPathLen];
-    MountEntry* mOld = resolveMutable(oldVfsPath, oldRel, sizeof(oldRel));
-    MountEntry* mNew = resolveMutable(newVfsPath, newRel, sizeof(newRel));
+    return normalizePath(oldVfsPath, oldRel, sizeof(oldRel)) &&
+           normalizePath(newVfsPath, newRel, sizeof(newRel)) && renameNormalized(oldRel, newRel);
+}
+
+bool MountTable::renameNormalized(const char* from, const char* to) {
+    const MountEntry* mOld = resolveNormalized(from);
+    const MountEntry* mNew = resolveNormalized(to);
     if (!mOld || mOld != mNew) return false;  // Cross-mount rename disallowed
     if (mOld->forceReadOnly || mOld->backend->isReadOnly()) return false;
-    return mOld->backend->rename(oldRel, newRel);
+    return mOld->backend->rename(from, to);
 }
 
 size_t MountTable::listDir(const char* vfsPath, core::VfsDirEntry* out, size_t maxEntries) const {
-    char rel[kMaxPathLen];
-    const MountEntry* m = resolve(vfsPath, rel, sizeof(rel));
+    char path[kMaxPathLen];
+    const MountEntry* m = resolve(vfsPath, path);
     if (!m) return 0u;
-    return m->backend->listDir(rel, out, maxEntries);
+    return m->backend->listDir(vfsPath, out, maxEntries);
 }
 
 core::StorageStats MountTable::storageStats(const char* prefix) const {
-    char rel[kMaxPathLen];
-    const MountEntry* m = resolve(prefix, rel, sizeof(rel));
+    char path[kMaxPathLen];
+    const MountEntry* m = resolve(prefix, path);
     if (!m) return {};
     core::StorageStats st = m->backend->storageStats();
     if (m->forceReadOnly) st.readOnly = true;
@@ -253,12 +263,16 @@ size_t MountTable::clearDirectoryFiles(const char* dirVfsPath) {
 
 bool VfsReadStream::open(const MountTable& vfs, const char* vfsPath) {
     close();
-    char norm[MountTable::kMaxPathLen];
-    if (!normalizePath(vfsPath, norm, sizeof(norm))) return false;
-    const core::VfsStat st = vfs.stat(norm);
-    if (!st.exists || st.isDir) return false;
+    if (!normalizePath(vfsPath, path_, sizeof(path_))) {
+        path_[0] = '\0';
+        return false;
+    }
+    const core::VfsStat st = vfs.statNormalized(path_);
+    if (!st.exists || st.isDir) {
+        path_[0] = '\0';
+        return false;
+    }
     vfs_ = &vfs;
-    std::memcpy(path_, norm, std::strlen(norm) + 1u);
     size_ = st.size;
     return true;
 }
@@ -271,7 +285,7 @@ void VfsReadStream::close() {
 
 size_t VfsReadStream::readAt(uint32_t offset, uint8_t* dst, size_t len) const {
     if (!vfs_ || !dst || len == 0u || offset >= size_) return 0u;
-    return vfs_->readAt(path_, offset, dst, len);
+    return vfs_->readAtNormalized(path_, offset, dst, len);
 }
 
 }  // namespace vfs

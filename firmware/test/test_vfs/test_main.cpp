@@ -275,7 +275,8 @@ void test_sd_image_path_never_reads_internal_file_when_card_is_absent() {
     vfs::VfsReadStream stream;
     TEST_ASSERT_FALSE(stream.open(vfs, path));
     TEST_ASSERT_TRUE(vfs.mount("/mnt/mmcblk0p1", &card, true));
-    TEST_ASSERT_TRUE(stream.open(vfs, path));
+    TEST_ASSERT_TRUE(stream.open(vfs, "//mnt/mmcblk0p1/./pics//a.bmp"));
+    TEST_ASSERT_EQUAL_STRING(path, stream.path());
     uint8_t data[sizeof(external)]{};
     TEST_ASSERT_EQUAL_UINT(1u, stream.readAt(0u, data, 1u));
     TEST_ASSERT_EQUAL_UINT8(external[0], data[0]);
@@ -293,6 +294,13 @@ void test_sd_image_path_never_reads_internal_file_when_card_is_absent() {
     TEST_ASSERT_EQUAL_UINT(sizeof(data), stream.readAt(0u, data, sizeof(data)));
     TEST_ASSERT_EQUAL_MEMORY(external, data, sizeof(data));
     TEST_ASSERT_TRUE(vfs.isReadOnly("/mnt/mmcblk0p1"));
+    TEST_ASSERT_FALSE(stream.open(vfs, "/mnt/mmcblk0p1/pics/../a.bmp"));
+    TEST_ASSERT_FALSE(stream.isOpen());
+    TEST_ASSERT_EQUAL_STRING("", stream.path());
+    TEST_ASSERT_EQUAL_UINT32(0, stream.size());
+    TEST_ASSERT_FALSE(stream.open(vfs, "/mnt/mmcblk0p1/"));
+    TEST_ASSERT_EQUAL_STRING("", stream.path());
+    TEST_ASSERT_TRUE(stream.open(vfs, path));
 }
 
 namespace {
@@ -729,6 +737,77 @@ void test_record_store_atomic_replace_and_backup_recovery() {
     TEST_ASSERT_FALSE(vfs::loadWithBackup(reboot, out, sizeof(out), valid));
 }
 
+void test_record_store_routes_normalized_names_again_after_mount_changes() {
+    MemoryVfsBackend flash, card;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    const char* mount = "/mnt/mmcblk0p1";
+    TEST_ASSERT_TRUE(fs.mount(mount, &card, true));
+    vfs::VfsRecordStore store;
+    TEST_ASSERT_TRUE(store.bind(fs, "//mnt/mmcblk0p1//./state.bin/"));
+    const uint8_t first = 1, second = 2;
+    TEST_ASSERT_FALSE(store.replace(&first, 1));
+    TEST_ASSERT_FALSE(card.stat("/state.bin.tmp").exists);
+    TEST_ASSERT_TRUE(fs.setReadOnly(mount, false));
+    TEST_ASSERT_TRUE(store.replace(&first, 1));
+    TEST_ASSERT_TRUE(card.stat("/state.bin").exists);
+    TEST_ASSERT_TRUE(fs.unmount(mount));
+    TEST_ASSERT_FALSE(store.replace(&second, 1));
+    TEST_ASSERT_FALSE(flash.stat("/mnt/mmcblk0p1/state.bin").exists);
+    TEST_ASSERT_FALSE(flash.stat("/mnt/mmcblk0p1/state.bin.tmp").exists);
+    TEST_ASSERT_TRUE(fs.mount(mount, &card));
+    TEST_ASSERT_TRUE(store.replace(&second, 1));
+    uint8_t value = 0;
+    TEST_ASSERT_EQUAL_UINT(1, card.readAt("/state.bin.bak", 0, &value, 1));
+    TEST_ASSERT_EQUAL_UINT8(first, value);
+    TEST_ASSERT_EQUAL_UINT(1, card.readAt("/state.bin", 0, &value, 1));
+    TEST_ASSERT_EQUAL_UINT8(second, value);
+    TEST_ASSERT_FALSE(store.bind(fs, "/var/state/../bad"));
+    TEST_ASSERT_FALSE(store.replace(&first, 1));
+
+    // Even an auxiliary name can be a separate mount. Preserve the primary on failure.
+    TEST_ASSERT_TRUE(store.bind(fs, "/record"));
+    TEST_ASSERT_TRUE(store.replace(&first, 1));
+    TEST_ASSERT_TRUE(fs.mount("/record.old", &card));
+    TEST_ASSERT_FALSE(store.replace(&second, 1));
+    TEST_ASSERT_FALSE(flash.stat("/record.tmp").exists);
+    TEST_ASSERT_EQUAL_UINT(1, flash.readAt("/record", 0, &value, 1));
+    TEST_ASSERT_EQUAL_UINT8(first, value);
+    TEST_ASSERT_TRUE(fs.unmount("/record.old"));
+    TEST_ASSERT_TRUE(store.replace(&second, 1));
+}
+
+void test_record_store_suffixes_fit_maximum_path_and_failed_rebind_clears_path() {
+    MemoryVfsBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    char name[81];
+    std::memset(name, 'a', sizeof(name));
+    name[0] = '/';
+    name[79] = '\0';
+    vfs::VfsRecordStore store;
+    TEST_ASSERT_TRUE(store.bind(fs, name));
+    uint8_t value = 7;
+    TEST_ASSERT_TRUE(store.replace(&value, 1));
+    ++value;
+    TEST_ASSERT_TRUE(store.replace(&value, 1));
+    size_t got = 0;
+    TEST_ASSERT_TRUE(store.readBackup(&value, 1, got));
+    TEST_ASSERT_EQUAL_UINT8(7, value);
+    name[79] = 'b';
+    name[80] = '\0';
+    TEST_ASSERT_FALSE(store.bind(fs, name));
+    TEST_ASSERT_FALSE(store.readPrimary(&value, 1, got));
+    TEST_ASSERT_FALSE(store.readBackup(&value, 1, got));
+    TEST_ASSERT_FALSE(store.remove());
+    name[79] = '\0';
+    TEST_ASSERT_TRUE(store.bind(fs, name));
+    TEST_ASSERT_TRUE(store.readPrimary(&value, 1, got));
+    TEST_ASSERT_EQUAL_UINT8(8, value);
+    TEST_ASSERT_TRUE(store.remove());
+    TEST_ASSERT_FALSE(store.readBackup(&value, 1, got));
+}
+
 void test_file_browser_hides_system_dirs_and_sorts() {
     MemoryVfsBackend flash;
     MemoryVfsBackend sd;
@@ -895,6 +974,8 @@ int main() {
     RUN_TEST(test_fat32_and_fat16_volume_labels);
     RUN_TEST(test_file_browser_lists_mounted_partitions_in_lba_order);
     RUN_TEST(test_record_store_atomic_replace_and_backup_recovery);
+    RUN_TEST(test_record_store_routes_normalized_names_again_after_mount_changes);
+    RUN_TEST(test_record_store_suffixes_fit_maximum_path_and_failed_rebind_clears_path);
     RUN_TEST(test_file_browser_hides_system_dirs_and_sorts);
     RUN_TEST(test_fat32_fsinfo_parsing_and_scan_metadata);
     RUN_TEST(test_decode_gb2312_sfn_to_utf8);

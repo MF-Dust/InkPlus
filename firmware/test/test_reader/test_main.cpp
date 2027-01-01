@@ -249,6 +249,42 @@ void test_book_repository_state_index_and_chapters() {
     TEST_ASSERT_EQUAL_UINT8(0u, state3.bookmarkCount());
 }
 
+void test_book_repository_rebinds_to_legacy_state_after_invalid_primary() {
+    MemBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    reader::BookRepository repo(vfs);
+    reader::TxtDocument doc;
+    reader::BookState state;
+    const char* path = "/books/legacy.txt";
+    TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>("abcdef"), 6));
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    state.setResume(2);
+    TEST_ASSERT_TRUE(state.toggleBookmark(1));
+    TEST_ASSERT_TRUE(repo.saveBookState(path, state, doc.identity()));
+
+    char primary[64], legacy[64];
+    TEST_ASSERT_TRUE(vfs::bookStatePathByIdentity(doc.identity().contentKey(), doc.size(),
+                                                 primary, sizeof(primary)));
+    TEST_ASSERT_TRUE(vfs::bookStatePath(path, legacy, sizeof(legacy)));
+    TEST_ASSERT_TRUE(vfs.rename(primary, legacy));
+    const uint8_t corrupt[] = {0xff};
+    TEST_ASSERT_TRUE(vfs.writeAll(primary, corrupt, sizeof(corrupt)));
+    state.clear();
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    TEST_ASSERT_EQUAL_UINT32(2, state.resumeOffset());
+    TEST_ASSERT_TRUE(state.containsBookmark(1));
+
+    state.setResume(4);
+    TEST_ASSERT_TRUE(repo.saveBookState(path, state, doc.identity()));
+    state.clear();
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    TEST_ASSERT_EQUAL_UINT32(4, state.resumeOffset());
+    TEST_ASSERT_TRUE(repo.deleteBookState(path));
+    TEST_ASSERT_FALSE(vfs.exists(primary));
+    TEST_ASSERT_FALSE(vfs.exists(legacy));
+}
+
 void test_empty_legacy_and_split_multibyte_prefix() {
     MemBackend flash;
     vfs::MountTable vfs;
@@ -557,6 +593,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_txt_document_utf16le_detection_and_pagination);
     RUN_TEST(test_book_repository_state_index_and_chapters);
+    RUN_TEST(test_book_repository_rebinds_to_legacy_state_after_invalid_primary);
     RUN_TEST(test_empty_legacy_and_split_multibyte_prefix);
     RUN_TEST(test_large_stream_short_read_and_long_line_progress);
     RUN_TEST(test_page_index_keeps_all_recent_offsets_across_wraps);

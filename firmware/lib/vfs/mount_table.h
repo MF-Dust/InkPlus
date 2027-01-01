@@ -47,8 +47,18 @@ private:
         core::IVfsBackend* backend;
     };
 
-    const MountEntry* resolve(const char* vfsPath, char* relOut, size_t relCap) const;
-    MountEntry* resolveMutable(const char* vfsPath, char* relOut, size_t relCap);
+    // Only these adapters own normalized paths. RecordStore appends fixed suffixes.
+    // Borrow the strings for one operation and resolve the mount again on each call.
+    friend class VfsRecordStore;
+    friend class VfsReadStream;
+    // Both return a backend-relative path in the caller's pointer. resolve() first
+    // normalizes into the supplied buffer. The pointer is valid for this call only.
+    const MountEntry* resolve(const char*& path, char (&buffer)[kMaxPathLen]) const;
+    const MountEntry* resolveNormalized(const char*& path) const;
+    core::VfsStat statNormalized(const char* path) const;
+    size_t readAtNormalized(const char* path, uint32_t offset, uint8_t* dst, size_t len) const;
+    bool writeAllNormalized(const char* path, const uint8_t* data, size_t len);
+    bool renameNormalized(const char* from, const char* to);
 
     MountEntry mounts_[kMaxMounts]{};
     core::ISdStorage* sd_ = nullptr;

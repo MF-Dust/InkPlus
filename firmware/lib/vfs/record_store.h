@@ -25,6 +25,9 @@ private:
 
     MountTable* vfs_ = nullptr;
     char primary_[80]{};
+    using RecordPath = char[sizeof(primary_) + 4];
+    static_assert(sizeof(RecordPath) <= MountTable::kMaxPathLen);
+    void makePath(RecordPath& out, const char (&suffix)[5]) const;
 };
 
 // Try loading and validating from primary copy, falling back to backup copy automatically.

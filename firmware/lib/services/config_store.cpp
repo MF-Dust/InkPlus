@@ -20,10 +20,13 @@ inline void fnv1aUpdateStr(uint32_t& hash, const char* s) {
     fnv1aUpdate(hash, reinterpret_cast<const uint8_t*>(s), std::strlen(s));
 }
 
-bool loadSingleFile(const vfs::MountTable& vfs, const char* path, Config* out, uint32_t* checksum = nullptr) {
-    const core::VfsStat st = vfs.stat(path);
-    if (!st.exists || st.isDir || st.size == 0u) return false;
-
+// Allocate the parser's line and chunk buffers only after the filesystem
+// lookup has returned. Keep that separation under ESP8266 LTO.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+bool parseConfigFile(const vfs::MountTable& vfs, const char* path, uint32_t size,
+                     Config* out, uint32_t* checksum) {
     if (out) configInitDefaults(*out, false);
 
     // Stack-safe streaming parser: 128 B chunk buffer + 160 B line buffer (<= 288 B total).
@@ -85,7 +88,7 @@ bool loadSingleFile(const vfs::MountTable& vfs, const char* path, Config* out, u
     };
 
     uint32_t offset = 0;
-    while (offset < st.size) {
+    while (offset < size) {
         const size_t got = vfs.readAt(path, offset, chunk, sizeof(chunk));
         if (got == 0u) return false;
         offset += static_cast<uint32_t>(got);
@@ -111,6 +114,12 @@ bool loadSingleFile(const vfs::MountTable& vfs, const char* path, Config* out, u
 
     if (checksum) *checksum = computedCrc;
     return sawVersion && sawCrc && (computedCrc == expectedCrc);
+}
+
+bool loadSingleFile(const vfs::MountTable& vfs, const char* path, Config* out, uint32_t* checksum = nullptr) {
+    const core::VfsStat st = vfs.stat(path);
+    if (!st.exists || st.isDir || st.size == 0u) return false;
+    return parseConfigFile(vfs, path, st.size, out, checksum);
 }
 
 bool writeText(core::IStreamWriter* w, uint32_t* crc, const char* s) {

@@ -13,6 +13,17 @@ bool isValidBookPath(const char* vfsPath) {
     return vfs::normalizePath(vfsPath, norm, sizeof(norm));
 }
 
+// bind() owns a normalized copy. Keep the temporary path off the stack during
+// nested BookState and filesystem calls, including with LTO on ESP8266.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+bool bindBookStateStore(vfs::VfsRecordStore& store, vfs::MountTable& fs, const BookIdentity& id) {
+    char path[64];
+    return vfs::bookStatePathByIdentity(id.contentKey(), id.fileSize, path, sizeof(path)) &&
+           store.bind(fs, path);
+}
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
@@ -27,18 +38,14 @@ bool BookRepository::openBook(const char* vfsPath, TxtDocument& outDoc, BookStat
     if (!outDoc.open(vfs_, vfsPath, EncodingPreference::kAuto)) return false;
 
     const BookIdentity& id = outDoc.identity();
-    char statePath[64];
-    bool loaded = false;
-
     // 1. Primary lookup by lightweight content fingerprint (survives renames & moves).
-    if (vfs::bookStatePathByIdentity(id.contentKey(), id.fileSize, statePath, sizeof(statePath))) {
-        vfs::VfsRecordStore store(vfs_, statePath);
-        loaded = outState.load(store, id);
-    }
+    vfs::VfsRecordStore store;
+    bool loaded = bindBookStateStore(store, vfs_, id) && outState.load(store, id);
     // 2. Fallback lookup by legacy path-hash key (still verified against full content identity).
-    if (!loaded && vfs::bookStatePath(outDoc.vfsPath(), statePath, sizeof(statePath))) {
-        vfs::VfsRecordStore store(vfs_, statePath);
-        loaded = outState.load(store, id);
+    if (!loaded) {
+        char legacyPath[64];
+        loaded = vfs::bookStatePath(outDoc.vfsPath(), legacyPath, sizeof(legacyPath)) &&
+                 store.bind(vfs_, legacyPath) && outState.load(store, id);
     }
 
     if (loaded) {
@@ -56,13 +63,8 @@ bool BookRepository::openBook(const char* vfsPath, TxtDocument& outDoc, BookStat
 bool BookRepository::saveBookState(const char* vfsPath, const BookState& state,
                                    const BookIdentity& identity) {
     if (!isValidBookPath(vfsPath)) return false;
-    char statePath[64];
-    if (!vfs::bookStatePathByIdentity(identity.contentKey(), identity.fileSize,
-                                      statePath, sizeof(statePath))) {
-        return false;
-    }
-    vfs::VfsRecordStore store(vfs_, statePath);
-    return state.save(store, identity);
+    vfs::VfsRecordStore store;
+    return bindBookStateStore(store, vfs_, identity) && state.save(store, identity);
 }
 
 bool BookRepository::deleteBookState(const char* vfsPath) {
@@ -74,10 +76,8 @@ bool BookRepository::deleteBookState(const char* vfsPath) {
     // If book file still exists, remove its identity-keyed state and PageIndex.
     BookIdentity id{};
     if (computeIdentityForPath(vfs_, norm, id)) {
-        if (vfs::bookStatePathByIdentity(id.contentKey(), id.fileSize, statePath, sizeof(statePath))) {
-            vfs::VfsRecordStore store(vfs_, statePath);
-            removed = store.remove() || removed;
-        }
+        vfs::VfsRecordStore store;
+        if (bindBookStateStore(store, vfs_, id)) removed = store.remove() || removed;
         if (vfs::pageIndexPathByIdentity(id.contentKey(), id.fileSize, statePath, sizeof(statePath))) {
             removed = vfs_.remove(statePath) || removed;
         }

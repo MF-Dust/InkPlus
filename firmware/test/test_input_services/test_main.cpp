@@ -232,6 +232,17 @@ void test_streaming_config_store_roundtrip_and_backup_recovery() {
     cfg.readingFontSizePx = 20;
     TEST_ASSERT_TRUE(services::ConfigStore::save(vfs, cfg));
 
+    // A missing or empty primary must still load the previous, non-default settings.
+    TEST_ASSERT_TRUE(vfs.remove(vfs::kConfigPath));
+    loaded = {};
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+    TEST_ASSERT_EQUAL_UINT8(18u, loaded.readingFontSizePx);
+    loaded = {};
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kConfigPath, nullptr, 0));
+    TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+    TEST_ASSERT_EQUAL_UINT8(18u, loaded.readingFontSizePx);
+    TEST_ASSERT_EQUAL_UINT32(12345u, loaded.lastBookOffset);
+
     // Corrupt primary /etc/config.cfg -> must transparently recover readingFontSizePx=18 from .bak
     const uint8_t junk[] = "# version=2\nreadingFontSizePx=24\n# crc=deadbeef\n";
     TEST_ASSERT_TRUE(vfs.writeAll(vfs::kConfigPath, junk, sizeof(junk) - 1u));
