@@ -24,7 +24,11 @@ struct ColumnGroup {
     uint16_t firstRef;
 };
 
+#if defined(INKSLIP_GENERATED_ASSETS)
+#include "generated/emergency_font_data.inc"
+#else
 #include "emergency_font_data.inc"
+#endif
 
 static_assert(sizeof(ColumnGroup) == 4 && sizeof(kLeftGroups) == sizeof(kRightGroups));
 

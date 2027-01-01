@@ -76,6 +76,26 @@ inline constexpr ProfileBudget kBudgetLargeEsp32 = {
     1280u,
 };
 
+#if defined(FIRMWARE_TARGET_ESP32C3)
+inline constexpr CapabilityProfile kActiveCapabilityProfile = CapabilityProfile::kCompactEsp32;
+#elif defined(FIRMWARE_TARGET_ESP32) || defined(FIRMWARE_TARGET_ESP32S3)
+inline constexpr CapabilityProfile kActiveCapabilityProfile = CapabilityProfile::kLargeEsp32;
+#else
+// Native tests, A7 LX106, and ESP8266 deliberately use the smallest profile.
+inline constexpr CapabilityProfile kActiveCapabilityProfile = CapabilityProfile::kBaseline8266;
+#endif
+
+constexpr const ProfileBudget& budgetFor(CapabilityProfile profile) {
+    switch (profile) {
+        case CapabilityProfile::kCompactEsp32: return kBudgetCompactEsp32;
+        case CapabilityProfile::kLargeEsp32: return kBudgetLargeEsp32;
+        case CapabilityProfile::kBaseline8266:
+        default: return kBudgetBaseline8266;
+    }
+}
+
+inline constexpr const ProfileBudget& kActiveProfileBudget = budgetFor(kActiveCapabilityProfile);
+
 // Reproducible static memory breakdown built directly from sizeof(...) (ADR-0013).
 // WorkArena is counted ONCE in runtimeTotalBytes; individual exclusive workspaces
 // (readerWorkspaceBytes, filesWorkspaceBytes, transferWorkspaceBytes) are reported

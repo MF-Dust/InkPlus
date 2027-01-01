@@ -193,13 +193,13 @@ private:
     services::ResetReason resetReason_ = services::ResetReason::kUnknown;
 };
 
-// Compile-time capacity and alignment checks against baseline Capability Profile (ADR-0013).
-static_assert(WorkArena::kStorageBytes <= core::kBudgetBaseline8266.maxWorkArenaBytes,
-              "WorkArena exceeds ESP8266 baseline budget");
-static_assert(uikit::OverlaySlot::kStorageBytes <= core::kBudgetBaseline8266.maxOverlaySlotBytes,
-              "OverlaySlot exceeds ESP8266 baseline budget");
-static_assert(sizeof(core::CommandQueue<8>) <= core::kBudgetBaseline8266.maxCommandQueueBytes,
-              "CommandQueue<8> exceeds ESP8266 baseline budget");
+// Compile-time capacity and alignment checks against the active Capability Profile (ADR-0013).
+static_assert(WorkArena::kStorageBytes <= core::kActiveProfileBudget.maxWorkArenaBytes,
+              "WorkArena exceeds active Capability Profile budget");
+static_assert(uikit::OverlaySlot::kStorageBytes <= core::kActiveProfileBudget.maxOverlaySlotBytes,
+              "OverlaySlot exceeds active Capability Profile budget");
+static_assert(sizeof(core::CommandQueue<8>) <= core::kActiveProfileBudget.maxCommandQueueBytes,
+              "CommandQueue<8> exceeds active Capability Profile budget");
 static_assert(alignof(WorkArena) >= alignof(ReaderWorkspace) &&
                   alignof(WorkArena) >= alignof(FilesWorkspace) &&
                   alignof(WorkArena) >= alignof(TransferWorkspace),

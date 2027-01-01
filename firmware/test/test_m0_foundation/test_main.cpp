@@ -6,6 +6,7 @@
 #include "api_contract_generated.h"
 #include "config_generated.h"
 #include "emergency_font.h"
+#include "resource_budget.h"
 
 namespace {
 // Static instance verifies zero-initialized .bss compatibility (ADR-0011).
@@ -268,6 +269,14 @@ void test_emergency_font_budget_and_glyphs() {
     TEST_ASSERT_FALSE(font.measureAdvance(0xE000u, missingAdv));
 }
 
+void test_active_capability_profile_uses_baseline_for_native() {
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(core::CapabilityProfile::kBaseline8266),
+        static_cast<uint8_t>(core::kActiveCapabilityProfile));
+    TEST_ASSERT_EQUAL_UINT32(53248u, core::kActiveProfileBudget.staticRamCeilingBytes);
+    TEST_ASSERT_EQUAL_UINT16(4736u, core::kActiveProfileBudget.maxFramebufferBytes);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_config_bss_and_defaults);
@@ -276,5 +285,6 @@ int main() {
     RUN_TEST(test_api_contract_constants);
     RUN_TEST(test_rom_font_reconstructs_repeated_and_unique_columns);
     RUN_TEST(test_emergency_font_budget_and_glyphs);
+    RUN_TEST(test_active_capability_profile_uses_baseline_for_native);
     return UNITY_END();
 }

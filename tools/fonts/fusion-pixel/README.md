@@ -20,6 +20,8 @@ python tools/gen_builtin_fonts.py --rfnt-only --rfnt-charset standard --rfnt-out
 python tools/gen_builtin_fonts.py --rfnt-only --rfnt-charset full --rfnt-out tools/fonts/fusion12.rfnt
 ```
 
+PlatformIO 会把每个环境的 Emergency Font 写入自己的 `.pio/build/<env>/generated/`，因此连续构建 `esp8266` 与 `*_net` 不会互相覆盖。需要手工生成其他位置时可使用 `--emergency-out <路径>`；仓库源码中的同名 include 只作为非 PlatformIO 直接编译的回退。
+
 [生成器](../../gen_builtin_fonts.py)会报告字形数、补字数、跳过数和体积。默认通过 `--fallback-font auto` 自动探测本机开源简体中文字体（优先更纱黑体 SC，其次思源黑体 SC）在 `mono` 模式下补齐 `fusion-pixel` 缺失的 `GB2312`、`full_font_extra.txt` 及必需 UI 字形；传 `--fallback-font <路径>` 可指定字体，传 `--fallback-font none` 可禁用补字。以本版资源为例，无补字时标准外置文件 8,834 个字形、295,237 B，完整外置文件 26,753 个字形、890,347 B；启用更纱黑体 SC 补字后可覆盖全部 `GB2312` 与扩展字表。通常构建会按需更新应急字库，`python tools/device.py images` 会独立生成完整资源。
 
 ## 选择和恢复

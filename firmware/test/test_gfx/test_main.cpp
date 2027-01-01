@@ -465,6 +465,42 @@ void test_stream_rfnt_and_font_renderer_fallback() {
     TEST_ASSERT_GREATER_THAN_UINT32(hitsBefore, extFont.cacheHits());
 }
 
+void test_rfnt_bitmap_failure_draws_emergency_glyph_and_recovers() {
+    uint8_t bytes[128]{};
+    const size_t len = buildTestRfnt(bytes, sizeof(bytes));
+    TEST_ASSERT_GREATER_THAN_UINT(0, len);
+    gfx::RfntGlyphEntry entry{};
+    std::memcpy(&entry, bytes + sizeof(gfx::RfntHeader), sizeof(entry));
+    gfx::EmergencyFont emergency;
+    gfx::StaticFramebuffer<16, 24> reference, actual;
+    auto expected = reference.makeCanvas();
+    auto canvas = actual.makeCanvas();
+    expected.clear(true);
+    gfx::FontRenderer builtIn(&emergency);
+    builtIn.setTargetPixelSize(16);
+    builtIn.drawText(expected, 0, 0, "A", true);
+
+    for (bool shortRead : {true, false}) {
+        ShortReadMemoryStream stream(bytes, len);
+        auto glyph = entry;
+        if (shortRead) stream.shortReadOnceAt(glyph.bitmapOffset);
+        else glyph.bitmapOffset = UINT32_MAX;
+        std::memcpy(bytes + sizeof(gfx::RfntHeader), &glyph, sizeof(glyph));
+        gfx::StreamRfntFont font;
+        TEST_ASSERT_TRUE(font.open(&stream)); // The header and table still fit.
+        gfx::FontRenderer renderer(&font, &emergency);
+        canvas.clear(true);
+        renderer.drawText(canvas, 0, 0, "A", true);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(expected.data(), canvas.data(), canvas.bufferBytes());
+        if (shortRead) {
+            uint8_t scratch[72]{};
+            gfx::GlyphMetrics recovered{};
+            TEST_ASSERT_TRUE(font.loadGlyph('A', recovered, scratch, sizeof(scratch)));
+            TEST_ASSERT_EQUAL_UINT8(0x18, recovered.bitmap[0]);
+        }
+    }
+}
+
 void test_stream_rfnt_punct_probe_near_table_tail() {
     // Sorted table whose punctuation entries sit just past the last gallop probe.
     // Regression guard for the monotonic lower-bound probe used during open().
@@ -952,6 +988,7 @@ int main() {
     RUN_TEST(test_jpeg_preview_rejects_truncated_and_progressive_inputs);
     RUN_TEST(test_jpeg_preview_bounds_metadata_and_mcu_count);
     RUN_TEST(test_stream_rfnt_and_font_renderer_fallback);
+    RUN_TEST(test_rfnt_bitmap_failure_draws_emergency_glyph_and_recovers);
     RUN_TEST(test_stream_rfnt_punct_probe_near_table_tail);
     RUN_TEST(test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph);
     RUN_TEST(test_scaled_clock_glyphs_use_the_same_grid_under_clipping);

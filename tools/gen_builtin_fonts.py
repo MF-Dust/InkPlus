@@ -437,15 +437,16 @@ def generate_emergency_font(
     force: bool = False,
     fallback_font: str | pathlib.Path | None = "auto",
     charset: str = "standard",
+    out_path: pathlib.Path | None = None,
 ) -> int:
-    """Generate the embedded 12px ROM font (`firmware/lib/gfx/emergency_font_data.inc`)."""
+    """Generate the embedded 12px ROM font, optionally into a build-local path."""
     font_path = repo_root / "tools/fonts/fusion-pixel/fusion-pixel-12px-monospaced-zh_hans.ttf"
     if not font_path.is_file():
         raise FileNotFoundError(f"Required Fusion Pixel font missing: {font_path}")
 
     locales = sorted((repo_root / "locales").glob("*.json"))
     extra_path = repo_root / "tools/full_font_extra.txt"
-    out_path = repo_root / "firmware/lib/gfx/emergency_font_data.inc"
+    out_path = out_path or (repo_root / "firmware/lib/gfx/emergency_font_data.inc")
     fb_path = resolve_fallback_font(fallback_font)
 
     digest = hashlib.sha256(f"inkslip-v2-rom-font:{charset}".encode("ascii"))
@@ -703,6 +704,12 @@ def main() -> int:
         help="Charset embedded in ROM emergency_font_data.inc: 'standard' (9,048 glyphs, ~117 KiB) or 'minimal' (UI only, ~10 KB)",
     )
     parser.add_argument(
+        "--emergency-out",
+        type=pathlib.Path,
+        default=None,
+        help="Output path for the generated Emergency Font include",
+    )
+    parser.add_argument(
         "--fallback-font",
         default="auto",
         help="SC fallback TTF/TTC for missing glyphs ('auto' probes Sarasa/Noto, 'none' disables)",
@@ -716,6 +723,11 @@ def main() -> int:
             force=args.force,
             fallback_font=args.fallback_font,
             charset=args.emergency_charset,
+            out_path=(
+                args.emergency_out
+                if args.emergency_out is None or args.emergency_out.is_absolute()
+                else repo_root / args.emergency_out
+            ),
         )
         if rc != 0:
             return rc
