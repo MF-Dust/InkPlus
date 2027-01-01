@@ -35,6 +35,8 @@ constexpr uint32_t kTlsHandshakeTimeoutMs = 20000u;
 constexpr size_t kMaxDnsNameBytes = 253u;
 constexpr size_t kMaxQueuedRxBytes = 32768u;
 constexpr size_t kTcpWriteChunk = 2048u;
+// Keep this at namespace scope: Xtensa LTO puts a function-local table in DRAM.
+const uint16_t kBufferSizes[] PROGMEM = {16709u, 4421u, 2373u, 1349u, 837u};
 
 // Public ISRG Root X1 trust anchor extracted from /etc/ssl/certs/ISRG_Root_X1.pem.
 // No private key material is read or stored.
@@ -202,18 +204,17 @@ struct InkappWire::State {
     tcp_pcb* pcb = nullptr;
     pbuf* rxHead = nullptr;
     uint16_t rxOffset = 0;
+    int8_t ioResult = 0;  // 0 active, otherwise -1 clean EOF, -2 I/O, -3 TLS.
     size_t rxBytes = 0;
     volatile bool tcpEstablished = false;
     volatile bool peerClosed = false;
     volatile bool tcpError = false;
+    bool thunkActive = false;
 
     br_ssl_client_context* client = nullptr;
     br_x509_minimal_context* x509 = nullptr;
     uint8_t* ioBuffer = nullptr;
-    size_t ioBufferSize = 0;
     br_x509_trust_anchor trustAnchor{};
-    bool thunkActive = false;
-    int ioResult = 0;  // 0 active, otherwise -1 clean EOF, -2 I/O, -3 TLS.
 
     ~State() { cleanup(); }
 
@@ -246,7 +247,6 @@ struct InkappWire::State {
             std::free(ioBuffer);
             ioBuffer = nullptr;
         }
-        ioBufferSize = 0;
         if (client) br_ssl_engine_set_x509(&client->eng, nullptr);
         delete x509;
         x509 = nullptr;
@@ -495,8 +495,9 @@ struct InkappWire::State {
 
         // Use full 16 KiB records when contiguous heap allows it. Otherwise a
         // half-duplex 4 KiB buffer advertises RFC 6066 MFLN=4096 automatically.
-        static constexpr size_t kBufferSizes[] = {16709u, 4421u, 2373u, 1349u, 837u};
-        for (size_t candidate : kBufferSizes) {
+        size_t ioBufferSize = 0;
+        for (const auto& entry : kBufferSizes) {
+            const size_t candidate = pgm_read_word(&entry);
             if (candidate + 4096u <= ESP.getMaxFreeBlockSize() &&
                 candidate + 8192u <= ESP.getFreeHeap()) {
                 ioBuffer = static_cast<uint8_t*>(std::malloc(candidate));

@@ -14,12 +14,15 @@ struct DeviceInkappGet::Request {
     Request(uint8_t* dst, uint32_t cap) : response(dst, cap) {}
     InkappHttp response;
     InkappWire wire;
-    Code result = Code::kBusy;
     uint32_t deadline;
     uint16_t port, length, sent = 0;
+    Code result = Code::kBusy;
     bool tls, connected = false, finished = false;
     char host[16]; // 22 bytes including the scheme on the grant sheet.
-    char message[352]; // 239-byte URL plus request line and constant headers.
+    // The authority moves from the URL to Host. Worst case: http://, a
+    // query-only target (extra slash) and the terminating NUL from kMaxPathLen.
+    char message[vfs::MountTable::kMaxPathLen - sizeof("http://") +
+                 sizeof("GET / HTTP/1.1\r\nHost: \r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")];
 };
 
 DeviceInkappGet::Code DeviceInkappGet::begin(runtime::inkapp::Text url, uint32_t timeoutMs,

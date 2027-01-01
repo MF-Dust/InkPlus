@@ -239,7 +239,7 @@ public:
                 case Phase::kBodyUntilClose: {
                     size_t count = n - i;
                     if (phase_ == Phase::kBodyContentLength) {
-                        const uint32_t left = expected_ - received_;
+                        const uint32_t left = contentLength_ - received_;
                         if (count > left) count = left;
                     } else if (count > capacity_ - received_) {
                         return fail(Code::kQuota);
@@ -247,7 +247,7 @@ public:
                     if (count) std::memcpy(dst_ + received_, data + i, count);
                     received_ += static_cast<uint32_t>(count);
                     i += count;
-                    if (phase_ == Phase::kBodyContentLength && received_ == expected_) {
+                    if (phase_ == Phase::kBodyContentLength && received_ == contentLength_) {
                         phase_ = Phase::kDone;
                     }
                     break;
@@ -433,7 +433,7 @@ private:
             if (status_ == 101) return Code::kUnsupported;  // Protocol switch, not an HTTP body.
             // Interim response: parse one final response, retaining cumulative header budget.
             seenContentLength_ = seenTransferEncoding_ = seenContentEncoding_ = false;
-            contentLength_ = expected_ = 0;
+            contentLength_ = 0;
             status_ = 0;
             http11_ = false;
             resetLine();
@@ -455,8 +455,7 @@ private:
         }
         if (seenContentLength_) {
             if (contentLength_ > capacity_) return Code::kQuota;
-            expected_ = contentLength_;
-            if (!expected_) {
+            if (!contentLength_) {
                 phase_ = Phase::kDone;
             } else {
                 phase_ = Phase::kBodyContentLength;
@@ -617,12 +616,12 @@ private:
     uint8_t* dst_ = nullptr;
     uint32_t capacity_ = 0;
     uint32_t received_ = 0;
-    uint32_t expected_ = 0;
     uint32_t contentLength_ = 0;
     uint32_t chunkLeft_ = 0;
     uint32_t number_ = 0;
-    uint32_t headerBytes_ = 0;
-    uint32_t trailerBytes_ = 0;
+    static_assert(kMaxHeaderBytes < UINT16_MAX); // Allow one extra byte for the quota check.
+    uint16_t headerBytes_ = 0;
+    uint16_t trailerBytes_ = 0;
     uint16_t lineBytes_ = 0;
     uint16_t nameLen_ = 0;
     uint16_t valueDigits_ = 0;

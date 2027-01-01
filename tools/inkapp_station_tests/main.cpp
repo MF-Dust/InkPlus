@@ -315,6 +315,14 @@ bool testDeviceGet() {
     trace.reply = "HTTP/1.1 302 Found\r\nLocation: https://example.org\r\nContent-Length: 0\r\n\r\n";
     CHECK(finish(http, Code::kOk) && status == 302 && !size && !trace.tls && trace.connects == 2);
     CHECK(trace.sent.find("GET /?q HTTP/1.1\r\nHost: example.org:808\r\n") == 0);
+    std::string longest = "http://example.org:808?";
+    longest.resize(vfs::MountTable::kMaxPathLen - 1, 'a');
+    CHECK(begin(http, longest + "x") == Code::kQuota);
+    CHECK(begin(http, longest) == Code::kOk);
+    trace.reply = "HTTP/1.1 204 Empty\r\n\r\n";
+    CHECK(finish(http, Code::kOk));
+    CHECK(trace.sent == "GET /" + longest.substr(std::strlen(http.origin)) + " HTTP/1.1\r\nHost: example.org:808\r\n"
+                        "Accept-Encoding: identity\r\nConnection: close\r\n\r\n");
     return true;
 }
 
