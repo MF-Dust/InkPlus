@@ -188,11 +188,11 @@ void TextPaginator::layoutInto(StreamWindow& win, uint32_t startOffset, PageLayo
 
         // Recompute exact byte length & pixel width after any wrap pullback
         LineSpan& span = page.lines[page.lineCount++];
-        span.startOffset = lineStart;
+        span.offsetInPage = static_cast<uint16_t>(lineStart - page.startOffset);
         span.hardBreak = hardBreak || (!page.readError && nextLineStart >= total);
         page.decodeError |= line.invalid;
         span.byteLen = static_cast<uint16_t>(line.end - lineStart);
-        span.pixelWidth = line.width;
+        span.justify = !span.hardBreak && line.width < cfg_.maxWidthPx;
         usedY = static_cast<uint16_t>(usedY + cfg_.lineStepPx +
                                       (span.hardBreak ? cfg_.paragraphGapPx : 0u));
 

@@ -715,16 +715,17 @@ void ReaderScreen::drawPage(runtime::ReaderWorkspace& workspace, gfx::Canvas& ca
         const core::Rect lineRect{padX, ly, static_cast<int16_t>(lc.maxWidthPx),
                                   static_cast<int16_t>(lc.lineStepPx)};
         if (lineRect.intersects(damage)) {
-            reader::TextDecoder dec(win, ws->doc.encoding(), span.startOffset);
+            const uint32_t start = page_.lineStart(i);
+            reader::TextDecoder dec(win, ws->doc.encoding(), start);
             size_t outLen = 0;
             reader::DecodedChar ch{};
-            while (dec.offset() < span.startOffset + span.byteLen && dec.next(ch)) {
+            while (dec.offset() < start + span.byteLen && dec.next(ch)) {
                 if (outLen + 5u > sizeof(lineUtf8)) break;
                 outLen += reader::encodeUtf8(ch.codepoint, lineUtf8 + outLen);
             }
             lineUtf8[outLen] = '\0';
             if (outLen > 0u) {
-                if (!span.hardBreak && lc.maxWidthPx > span.pixelWidth) {
+                if (span.justify) {
                     activeFont.drawTextJustified(canvas, padX, ly, lc.maxWidthPx, lineUtf8, outLen, true);
                 } else {
                     activeFont.drawText(canvas, padX, ly, lineUtf8, outLen, true);

@@ -30,11 +30,14 @@ struct LayoutConfig {
 };
 
 struct LineSpan {
-    uint32_t startOffset = 0;  // Byte offset in stream
-    uint16_t byteLen = 0;      // Visible source bytes (excluding trailing CR/LF)
-    uint16_t pixelWidth = 0;   // Measured width in px
-    bool hardBreak = false;    // Ended by explicit newline or EOF
+    uint16_t offsetInPage = 0;  // Source bytes relative to PageLayout::startOffset
+    uint16_t byteLen : 14;      // Excludes trailing CR/LF
+    uint16_t hardBreak : 1;     // Explicit newline or EOF
+    uint16_t justify : 1;       // Soft wrap with space left at the layout width
+
+    constexpr LineSpan() : byteLen(0), hardBreak(0), justify(0) {}
 };
+static_assert(sizeof(LineSpan) == 4, "Each page stores 24 in-memory spans");
 
 struct PageLayout {
     static constexpr uint8_t kMaxLinesCap = 24;
@@ -46,6 +49,8 @@ struct PageLayout {
     bool readError = false;
     bool decodeError = false;
     LineSpan lines[kMaxLinesCap]{};
+
+    uint32_t lineStart(uint8_t i) const { return startOffset + lines[i].offsetInPage; }
 };
 
 // Streaming Unicode text paginator with fixed 256-byte read window (zero heap allocation).
@@ -53,6 +58,10 @@ class TextPaginator {
 public:
     static constexpr uint16_t kMaxLineTokens = 80;
     static constexpr size_t kMaxLineBytes = 4u * kMaxLineTokens;
+
+    static_assert(kMaxLineBytes <= 0x3FFFu, "LineSpan must fit a full line of four-byte scalars");
+    static_assert(PageLayout::kMaxLinesCap * (kMaxLineBytes + 4u) <= UINT16_MAX,
+                  "Page-relative offsets must fit even with UTF-16 CRLF on every line");
 
     TextPaginator(const gfx::FontRenderer& font, LayoutConfig cfg = {});
 

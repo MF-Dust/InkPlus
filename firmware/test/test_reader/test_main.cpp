@@ -312,6 +312,83 @@ void test_empty_legacy_and_split_multibyte_prefix() {
     TEST_ASSERT_TRUE(doc.detection().invalidUtf8);
 }
 
+void test_line_span_keeps_full_length_and_break_across_window() {
+    MemBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash));
+    constexpr auto bytes = reader::TextPaginator::kMaxLineBytes;
+    static uint8_t data[bytes + 4];
+    for (size_t i = 0; i < bytes; i += 4)
+        std::memcpy(data + i, "\xf0\x9f\x98\x80", 4);
+    std::memcpy(data + bytes, "a\r\nb", 4);
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/spans.txt", data, sizeof(data)));
+    reader::TxtDocument doc;
+    TEST_ASSERT_TRUE(doc.open(vfs, "/books/spans.txt"));
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    reader::LayoutConfig cfg;
+    cfg.maxWidthPx = 4096;
+    reader::TextPaginator paginator(font, cfg);
+    const auto page = paginator.layoutPage(*doc.stream(), 0);
+    TEST_ASSERT_TRUE(page.reachedEof);
+    TEST_ASSERT_FALSE(page.decodeError);
+    TEST_ASSERT_EQUAL_UINT8(3, page.lineCount);
+    TEST_ASSERT_EQUAL_UINT16(bytes, page.lines[0].byteLen);
+    TEST_ASSERT_FALSE(page.lines[0].hardBreak);
+    TEST_ASSERT_TRUE(page.lines[0].justify);
+    TEST_ASSERT_EQUAL_UINT32(bytes, page.lineStart(1));
+    TEST_ASSERT_EQUAL_UINT16(1, page.lines[1].byteLen);
+    TEST_ASSERT_TRUE(page.lines[1].hardBreak);
+    TEST_ASSERT_FALSE(page.lines[1].justify);
+    TEST_ASSERT_EQUAL_UINT32(bytes + 3, page.lineStart(2));
+    TEST_ASSERT_TRUE(page.lines[2].hardBreak);
+}
+
+void test_page_relative_lines_keep_large_utf16_offsets_and_alignment() {
+    // Each line contains 79 surrogate pairs and CRLF, spanning multiple read windows.
+    struct Utf16Stream final : core::IReadStream {
+        uint32_t size() const override { return 0x10000u + 24u * 320u; }
+        size_t readAt(uint32_t offset, uint8_t* dst, size_t len) const override {
+            if (offset >= size()) return 0;
+            if (len > size() - offset) len = size() - offset;
+            const uint8_t scalar[] = {0x3d, 0xd8, 0x00, 0xde};
+            const uint8_t crlf[] = {13, 0, 10, 0};
+            for (size_t i = 0; i < len; ++i) {
+                const auto pos = (offset + i - 0x10000u) % 320u;
+                dst[i] = (pos < 316u ? scalar : crlf)[pos % 4u];
+            }
+            return len;
+        }
+    } stream;
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    reader::LayoutConfig cfg;
+    cfg.maxLines = 24;
+    cfg.maxWidthPx = 4096;
+    reader::TextPaginator paginator(font, cfg);
+    paginator.setEncoding(reader::TextEncoding::kUtf16LE);
+    const auto page = paginator.layoutPage(stream, 0x10000u);
+    TEST_ASSERT_TRUE(page.reachedEof);
+    TEST_ASSERT_FALSE(page.decodeError);
+    TEST_ASSERT_EQUAL_UINT32(stream.size(), page.nextOffset);
+    TEST_ASSERT_EQUAL_UINT8(24, page.lineCount);
+    for (uint8_t i = 0; i < page.lineCount; ++i) {
+        TEST_ASSERT_EQUAL_UINT32(0x10000u + i * 320u, page.lineStart(i));
+        TEST_ASSERT_EQUAL_UINT16(316, page.lines[i].byteLen);
+        TEST_ASSERT_TRUE(page.lines[i].hardBreak);
+        TEST_ASSERT_FALSE(page.lines[i].justify);
+    }
+
+    // A soft wrap at exactly the target width must not stretch the line.
+    cfg.maxWidthPx = 2u * font.measureCodepoint(0x1f600u);
+    cfg.maxLines = 1;
+    paginator.setConfig(cfg);
+    const auto exact = paginator.layoutPage(stream, 0x10000u);
+    TEST_ASSERT_EQUAL_UINT16(8, exact.lines[0].byteLen);
+    TEST_ASSERT_FALSE(exact.lines[0].hardBreak);
+    TEST_ASSERT_FALSE(exact.lines[0].justify);
+}
+
 void test_large_stream_short_read_and_long_line_progress() {
     struct LargeStream final : core::IReadStream {
         bool failMiddle = false;
@@ -595,6 +672,8 @@ int main() {
     RUN_TEST(test_book_repository_state_index_and_chapters);
     RUN_TEST(test_book_repository_rebinds_to_legacy_state_after_invalid_primary);
     RUN_TEST(test_empty_legacy_and_split_multibyte_prefix);
+    RUN_TEST(test_line_span_keeps_full_length_and_break_across_window);
+    RUN_TEST(test_page_relative_lines_keep_large_utf16_offsets_and_alignment);
     RUN_TEST(test_large_stream_short_read_and_long_line_progress);
     RUN_TEST(test_page_index_keeps_all_recent_offsets_across_wraps);
     RUN_TEST(test_middle_replacement_and_sampling_limit);

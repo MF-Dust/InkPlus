@@ -207,12 +207,12 @@ void drawPage(const RssWorkspace& ws, gfx::Canvas& canvas, const gfx::FontRender
     for (uint8_t i = 0; i < ws.page.lineCount; ++i) {
         const auto& line = ws.page.lines[i];
         const int16_t ly = static_cast<int16_t>(area.y + 3 + i * ws.stepPx);
-        if (!line.hardBreak && width > line.pixelWidth) {
+        const char* text = ws.window.bytes + ws.page.lineStart(i);
+        if (line.justify) {
             font.drawTextJustified(canvas, x, ly, static_cast<uint16_t>(width),
-                                   ws.window.bytes + line.startOffset, line.byteLen, true);
+                                   text, line.byteLen, true);
         } else {
-            font.drawText(canvas, x, ly,
-                          ws.window.bytes + line.startOffset, line.byteLen, true);
+            font.drawText(canvas, x, ly, text, line.byteLen, true);
         }
     }
     const unsigned item = ws.list.selected();
