@@ -18,10 +18,39 @@ struct GlyphBlock {
     uint32_t mask;
 };
 
+// For each group of 16 glyphs, bit i marks a reference to an earlier pattern.
+struct ColumnGroup {
+    uint16_t repeats;
+    uint16_t firstRef;
+};
+
 #include "emergency_font_data.inc"
+
+static_assert(sizeof(ColumnGroup) == 4 && sizeof(kLeftGroups) == sizeof(kRightGroups));
 
 static_assert(sizeof(kEmergencyVariable) / sizeof(kEmergencyVariable[0]) >= 95u,
               "Emergency Font must include all 95 printable ASCII glyphs");
+
+uint16_t rankBefore(uint32_t mask, uint32_t bit) {
+    uint16_t count = 0;
+    for (uint32_t lower = mask & (bit - 1u); lower; lower &= lower - 1u) ++count;
+    return count;
+}
+
+uint16_t columnIndex(uint16_t index, const ColumnGroup* groups, const uint16_t* refs) {
+    const ColumnGroup* group = groups + index / 16u;
+    const uint16_t mask = INKSLIP_PGM_READ_U16(&group->repeats);
+    const uint16_t bit = 1u << (index & 15u);
+    const uint16_t prior = INKSLIP_PGM_READ_U16(&group->firstRef) + rankBefore(mask, bit);
+    // Each earlier glyph contributed either a reference or one new pattern.
+    return mask & bit ? INKSLIP_PGM_READ_U16(refs + prior) : index - prior;
+}
+
+uint16_t rowBits(const uint8_t* data, unsigned bit, unsigned width) {
+    const uint8_t* p = data + (bit >> 3);
+    const uint16_t window = (uint16_t(p[0]) << 8) | p[1];
+    return (window >> (16u - (bit & 7u) - width)) & ((1u << width) - 1u);
+}
 
 bool packedIndex(uint32_t cp, uint16_t& index) {
     if (cp < 0x80u || cp > 0x10FFFFu) return false;
@@ -38,8 +67,7 @@ bool packedIndex(uint32_t cp, uint16_t& index) {
             const uint32_t mask = INKSLIP_PGM_READ_U32(&kEmergencyBlocks[mid].mask);
             const uint32_t bit = 1u << (cp & 31u);
             if (!(mask & bit)) return false;
-            index = INKSLIP_PGM_READ_U16(&kEmergencyBlocks[mid].first);
-            for (uint32_t lower = mask & (bit - 1u); lower; lower &= lower - 1u) ++index;
+            index = INKSLIP_PGM_READ_U16(&kEmergencyBlocks[mid].first) + rankBefore(mask, bit);
             return true;
         }
     }
@@ -74,7 +102,9 @@ bool variableEntry(uint32_t cp, GlyphEntry& entry) {
 uint16_t EmergencyFont::glyphCount() { return kEmergencyGlyphCount; }
 uint32_t EmergencyFont::dataHash() { return kEmergencyFontHash; }
 uint32_t EmergencyFont::storageBytes() {
-    return sizeof(kEmergencyBlocks) + sizeof(kEmergencyPackedBits) +
+    return sizeof(kEmergencyBlocks) +
+           sizeof(kLeftGroups) + sizeof(kLeftRefs) + sizeof(kLeftBits) +
+           sizeof(kRightGroups) + sizeof(kRightRefs) + sizeof(kRightBits) +
            sizeof(kEmergencyVariable) + sizeof(kEmergencyVariableBits);
 }
 
@@ -95,16 +125,16 @@ bool EmergencyFont::loadGlyph(uint32_t cp, GlyphMetrics& out, uint8_t* buf, size
     uint16_t index;
     if (packedIndex(cp, index)) {
         if (cap < 24) return false;
-        // Restore the blank top row and right column of a 12px cell from the 11-bit stream.
-        const uint32_t start = index * 121u;
-        uint8_t packed[17];
-        INKSLIP_PGM_MEMCPY(packed, kEmergencyPackedBits + (start >> 3), sizeof(packed));
+        // Fetch only this glyph's two patterns, including the last row's lookahead.
+        const uint32_t leftBit = columnIndex(index, kLeftGroups, kLeftRefs) * 44u;
+        const uint32_t rightBit = columnIndex(index, kRightGroups, kRightRefs) * 77u;
+        uint8_t left[7], right[11];
+        INKSLIP_PGM_MEMCPY(left, kLeftBits + (leftBit >> 3), sizeof(left));
+        INKSLIP_PGM_MEMCPY(right, kRightBits + (rightBit >> 3), sizeof(right));
         buf[0] = buf[1] = 0;
         for (unsigned row = 0; row < 11; ++row) {
-            const unsigned bit = (start & 7u) + row * 11;
-            const uint8_t* p = packed + (bit >> 3);
-            const uint32_t word = (uint32_t(p[0]) << 16) | (uint32_t(p[1]) << 8) | p[2];
-            const uint16_t ink = (word >> (8u - (bit & 7u))) & 0xFFE0u;
+            const uint16_t ink = (rowBits(left, (leftBit & 7u) + row * 4u, 4) << 12) |
+                                 (rowBits(right, (rightBit & 7u) + row * 7u, 7) << 5);
             buf[2 + 2 * row] = static_cast<uint8_t>(ink >> 8);
             buf[3 + 2 * row] = static_cast<uint8_t>(ink);
         }

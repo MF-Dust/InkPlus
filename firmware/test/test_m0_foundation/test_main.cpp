@@ -171,6 +171,36 @@ void test_api_contract_constants() {
     TEST_ASSERT_EQUAL_UINT(3u, api::kProtectedVfsRootCount);
 }
 
+void test_rom_font_reconstructs_repeated_and_unique_columns() {
+    // Rows from the original Fusion Pixel glyphs, before split-column storage.
+    // These cover two new sides, repeated left, repeated right and both repeated.
+    struct Sample { uint16_t cp; uint16_t rows[11]; };
+    const Sample cases[] = {
+        {0x4E2D, {0x020, 0x020, 0x7ff, 0x421, 0x421, 0x421, 0x7ff, 0x020, 0x020, 0x020, 0x020}},
+        {0x4ED6, {0x108, 0x148, 0x24b, 0x25d, 0x6e9, 0x249, 0x24b, 0x248, 0x241, 0x241, 0x23f}},
+        {0x5730, {0x208, 0x248, 0x24b, 0x75d, 0x2e9, 0x249, 0x24b, 0x348, 0x641, 0x041, 0x03f}},
+        {0x60C5, {0x108, 0x13e, 0x508, 0x5be, 0x508, 0x57f, 0x122, 0x13e, 0x122, 0x13e, 0x122}},
+    };
+    gfx::EmergencyFont font;
+    gfx::GlyphMetrics gm{};
+    uint8_t scratch[24];
+    for (const auto& sample : cases) {
+        std::memset(scratch, 0xff, sizeof(scratch));
+        TEST_ASSERT_FALSE(font.loadGlyph(sample.cp, gm, scratch, 23));
+        TEST_ASSERT_EQUAL_HEX8(0xff, scratch[0]);
+        TEST_ASSERT_TRUE(font.loadGlyph(sample.cp, gm, scratch, 24));
+        TEST_ASSERT_EQUAL_UINT8(12, gm.width);
+        TEST_ASSERT_EQUAL_UINT8(12, gm.height);
+        TEST_ASSERT_EQUAL_UINT8(12, gm.advanceX);
+        TEST_ASSERT_EQUAL_INT8(0, gm.offsetY);
+        TEST_ASSERT_EQUAL_UINT8(0, scratch[0] | scratch[1]);
+        for (unsigned y = 0; y < 11; ++y) {
+            const uint16_t ink = (uint16_t(scratch[2 + 2*y]) << 8) | scratch[3 + 2*y];
+            TEST_ASSERT_EQUAL_HEX16(sample.rows[y] << 5, ink);
+        }
+    }
+}
+
 void test_emergency_font_budget_and_glyphs() {
     gfx::EmergencyFont font;
     TEST_ASSERT_EQUAL_UINT8(12u, font.pixelSize());
@@ -244,6 +274,7 @@ int main() {
     RUN_TEST(test_config_readback_validates_every_field_without_a_destination);
     RUN_TEST(test_config_parse_format_and_validation);
     RUN_TEST(test_api_contract_constants);
+    RUN_TEST(test_rom_font_reconstructs_repeated_and_unique_columns);
     RUN_TEST(test_emergency_font_budget_and_glyphs);
     return UNITY_END();
 }

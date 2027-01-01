@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Build InkSlip v2's embedded Emergency Font (~14 KB) and standalone 12px full CJK .rfnt asset.
+"""Build the embedded 12px ROM font and optional standalone RFNT v1 font.
 
-Per ADR-0002:
-  - Firmware embeds ONLY the minimal Emergency Font (`firmware/lib/gfx/emergency_font_data.inc`),
-    covering printable ASCII + firmware UI strings (~14 KB Flash).
-  - Full 12px CJK coverage is built as a standalone `.rfnt` v1 asset (`--rfnt-out`) for
-    `/usr/fonts/fusion12.rfnt` on LittleFS or `/mnt/sd/fonts/` on MicroSD.
+The standard ROM charset includes GB2312, General Standard Han extras, ASCII
+and UI strings (ADR-0040). Both ROM charsets share the lossless split-column
+encoding (ADR-0043). The external RFNT format is independent of this encoding.
 """
 
 from __future__ import annotations
@@ -396,6 +394,44 @@ def bitmap_lines(name: str, data: bytes) -> list[str]:
     return lines + ["};", ""]
 
 
+def encode_columns(name: str, glyphs: list[tuple[int, ...]], shift: int, width: int) -> tuple[list[str], int]:
+    """Store first occurrences in order. Only repeated patterns need a reference."""
+    patterns: dict[tuple[int, ...], int] = {}
+    refs: list[int] = []
+    groups: list[str] = []
+    data = bytearray()
+    pending = bits = 0
+    for start in range(0, len(glyphs), 16):
+        first_ref = len(refs)
+        mask = 0
+        for bit, rows in enumerate(glyphs[start:start + 16]):
+            pattern = tuple((row >> shift) & ((1 << width) - 1) for row in rows)
+            if pattern in patterns:
+                mask |= 1 << bit
+                refs.append(patterns[pattern])
+                continue
+            patterns[pattern] = len(patterns)
+            for value in pattern:
+                pending = (pending << width) | value
+                bits += width
+                if bits >= 8:
+                    bits -= 8
+                    data.append(pending >> bits)
+                    pending &= (1 << bits) - 1
+        groups.append(f"    {{0x{mask:04X}u, {first_ref}u}},")
+    if bits:
+        data.append(pending << (8 - bits))
+    data.append(0)  # The last row is always read through a two-byte window.
+    if not refs:
+        refs.append(0)  # No zero-length C++ arrays for small charsets.
+    lines = [f"static const ColumnGroup {name}Groups[] INKSLIP_PROGMEM = {{", *groups, "};", ""]
+    lines.append(f"static const uint16_t {name}Refs[] INKSLIP_PROGMEM = {{")
+    for i in range(0, len(refs), 12):
+        lines.append("    " + ", ".join(f"{v}u" for v in refs[i:i + 12]) + ",")
+    lines += ["};", ""] + bitmap_lines(name + "Bits", data)
+    return lines, 4 * len(groups) + 2 * len(refs) + len(data)
+
+
 def generate_emergency_font(
     repo_root: pathlib.Path,
     force: bool = False,
@@ -448,11 +484,9 @@ def generate_emergency_font(
     entries = []
     variable = bytearray()
     blocks: dict[int, list[int]] = {}
-    fixed = bytearray()
-    fixed_count = 0
+    fixed: list[tuple[int, ...]] = []
     fb_used = 0
     skipped = 0
-    pending = bits = 0
     glyph_hash = hashlib.sha256()
 
     for cp in sorted(target_cps):
@@ -489,26 +523,17 @@ def generate_emergency_font(
             and y + h <= 12
             and not any(v & 0x1F for v in bitmap[1::2])
         ):
-            block = blocks.setdefault(cp >> 5, [fixed_count, 0])
+            block = blocks.setdefault(cp >> 5, [len(fixed), 0])
             block[1] |= 1 << (cp & 31)
-            fixed_count += 1
-            for row in range(1, 12):
-                value = struct.unpack_from(">H", bitmap, 2 * (row - y))[0] >> 5 if y <= row < y + h else 0
-                pending = (pending << 11) | value
-                bits += 11
-                while bits >= 8:
-                    bits -= 8
-                    fixed.append(pending >> bits)
-                    pending &= (1 << bits) - 1
+            fixed.append(tuple(
+                struct.unpack_from(">H", bitmap, 2 * (row - y))[0] >> 5 if y <= row < y + h else 0
+                for row in range(1, 12)
+            ))
         else:
             entries.append((cp, len(variable), w, h, advance, y))
             variable.extend(bitmap)
 
-    if bits:
-        fixed.append(pending << (8 - bits))
-    fixed.extend(b"\0\0")  # safe read-ahead for the last packed row
-
-    count = fixed_count + len(entries)
+    count = len(fixed) + len(entries)
     if count > 65535 or len(variable) > 65535:
         raise ValueError("Emergency Font exceeds 16-bit index capacity")
 
@@ -526,14 +551,16 @@ def generate_emergency_font(
     lines += ["static const GlyphBlock kEmergencyBlocks[] INKSLIP_PROGMEM = {"]
     for block, (index, mask) in blocks.items():
         lines.append(f"    {{{block}u, {index}u, 0x{mask:08X}u}},")
-    lines += ["};", ""] + bitmap_lines("kEmergencyPackedBits", fixed)
+    left, left_size = encode_columns("kLeft", fixed, 7, 4)
+    right, right_size = encode_columns("kRight", fixed, 0, 7)
+    lines += ["};", ""] + left + right
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    size = len(fixed) + len(variable) + 8 * len(blocks) + 12 * len(entries)
+    size = left_size + right_size + len(variable) + 8 * len(blocks) + 12 * len(entries)
     extra_msg = f", fallback {fb_used}" if fb_used else ""
     skip_msg = f", skipped {skipped}" if skipped else ""
-    print(f"[FONT] Embedded ROM Font 12px ({charset}): {count} glyphs ({fixed_count} packed{extra_msg}{skip_msg}), {size} B Flash")
+    print(f"[FONT] Embedded ROM Font 12px ({charset}): {count} glyphs ({len(fixed)} packed{extra_msg}{skip_msg}), {size} B Flash")
     return 0
 
 
@@ -673,7 +700,7 @@ def main() -> int:
         "--emergency-charset",
         choices=("standard", "minimal"),
         default="standard",
-        help="Charset embedded in ROM emergency_font_data.inc: 'standard' (9,048 glyphs, ~145 KB) or 'minimal' (UI only, ~10 KB)",
+        help="Charset embedded in ROM emergency_font_data.inc: 'standard' (9,048 glyphs, ~117 KiB) or 'minimal' (UI only, ~10 KB)",
     )
     parser.add_argument(
         "--fallback-font",
