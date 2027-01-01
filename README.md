@@ -64,6 +64,7 @@ python -m platformio run -e native_sim
 | `esp8266`（296×128） | 已在 015-03-A7-OTA 单板验证基础阅读、翻页、热拔卡与唤醒；两代右键板型、驱动复测与功耗验收待完成 |
 | `esp32c3` / `esp32` / `esp32s3` | 通用编译目标（C3 为 296×128，其余为 400×300），尚未适配具体板卡引脚 |
 | `native_test` / `native_sim` | 主机单元测试与内存文件系统模拟器（每次启动重置） |
+| [MicroSD 程序](docs/inkapp.md) | 在文件菜单执行 `.inkapp` 小工具，支持 [v1 计数器](examples/counter.inkapp) 、[v2 记分板](examples/inkapp-v2/score.inkapp) 和 [番茄钟](examples/inkapp-v2/pomodoro.inkapp)；[v2 宿主](docs/inkapp-v2.md) 可按次授权前台计时，尚未开放文件和网络 |
 | [RSS 阅读](docs/user-guide.md#rss-阅读) | 先取标题，点开加载正文。支持[单文件 Cloudflare Worker](relay/README.md)、离线重读和 A7RSS1 旧中继 |
 | [选择 Wi-Fi](docs/user-guide.md#选择-wi-fi) | 在设备的“设置 -> 网络”选择网络，校时、天气和 RSS 共用该选择。网络数量取决于可用存储 |
 | 无线传书 | 已实现 AP / STA、Wi-Fi 历史、Pairing PIN、AP 强制门户、34 条 HTTP API 与内嵌离线 Web 控制台（`GET /`），端到端实机验证待完成；ESP8266 禁用 OTA，请走串口升级 |

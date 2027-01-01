@@ -67,6 +67,8 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 
 内部 LittleFS 只提供一个流式写入器。RSS 写入临时文件期间，AppRuntime 延后保存“上次功能”，关闭写流后再补存。休眠前先取消未写完的下载并归还写流，再保存配置。若保存失败，用户仍可打开原缓存并重试休眠。
 
+`FilesScreen` 从已挂载 MicroSD 分区显式运行 `.inkapp` 文件。`runtime::SdProgram` 只接收只读流和语义按键，加载时校验全部指令，按键时至多执行 64 条，绘制不执行指令。它与 `gfx::ImagePreview` 复用 `FilesWorkspace` 中同一块存储，挂起时销毁，恢复到文件列表（[ADR-0047](adr/0047-sd-programs.md)）。[INKAPP 2](inkapp-v2.md) 的 `runtime::inkapp::Program` 也使用该互斥槽位，先校验整个 JSON，再派发 `start`。Files 在同一槽中先构造 `TimerHost`，再构造解释器。校验和 `start` 之间由系统对计时能力单次授权，不重读程序；文件和网络请求仍不获授权。用户可另选 30 分钟前台免自动休眠，程序本身不能延长。解释器按会话和序列号匹配结果，每个前台 Tick 至多交付一次，普通 Overlay 下暂停投递，释放时先关闭宿主，再析构宿主对象（[ADR-0048](adr/0048-inkapp-host-contract.md)、[ADR-0049](adr/0049-inkapp-timer.md)）。
+
 `FilesScreen` 在目录内预览 BMP 和基线 JPEG。`FilesWorkspace` 保存目录项、只读流和 `gfx::ImagePreview`。带类型标记的联合体同时只保留一个解码任务和它的 1-bit 缩略图。两种任务共用等比缩放、有序抖动和裁剪绘制逻辑（[ADR-0033](adr/0033-jpeg-file-preview.md)）。
 
 最近图片从文件根列表显式打开。FilesWorkspace 通过目录项序号合并成功解码后的历史写入。重新打开时按完整 VFS 路径和当前可见目录切片定位目标（[ADR-0038](adr/0038-recent-image.md)）。

@@ -52,3 +52,6 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0044 | 阅读 / RSS | [开机后台 RSS 更新与完整书籍索引](0044-boot-rss-and-full-book-index.md) | 空闲时更新订阅，分片补建全书索引，保存总页数，跨组跟随章节 |
 | 0045 | 阅读 | [阅读页复位后的进度恢复](0045-reader-reset-progress.md) | 排版后保存，BookState v5 双副本轮写并兼容读取 v4 |
 | 0046 | 文件 | [长路径与文件操作的一致性](0046-long-paths-and-file-mutations.md) | 有界目录切片、传书暂存与删除顺序 |
+| 0047 | 运行时 | [有界的 MicroSD 程序](0047-sd-programs.md) | 只读加载、按键驱动与图片预览互斥 |
+| 0048 | 运行时 | [INKAPP 2 运行核心与宿主接口](0048-inkapp-host-contract.md) | 有界解释、异步请求和会话隔离 |
+| 0049 | 运行时 | [INKAPP 2 前台定时器](0049-inkapp-timer.md) | 单次授权、计时续订和用户限时免休眠 |
