@@ -22,6 +22,10 @@ public:
     bool setReadOnly(const char* prefix, bool readOnly);
     bool isReadOnly(const char* prefix) const;
     bool isMounted(const char* prefix) const;
+    // A prefix and even its backend object may be reused after a card swap.
+    uint32_t generation() const { return generation_; }
+    // Lowest supported partition number, not the first writable or successfully mounted one.
+    uint8_t firstSdPartition() const;
     size_t mountCount() const;
     const char* mountPrefixAt(size_t index) const;
 
@@ -29,6 +33,7 @@ public:
     bool exists(const char* vfsPath) const;
     size_t readAt(const char* vfsPath, uint32_t offset, uint8_t* dst, size_t len) const;
     bool writeAll(const char* vfsPath, const uint8_t* data, size_t len);
+    bool writeNew(const char* vfsPath, const uint8_t* data, size_t len);
     core::IStreamWriter* openWriteStream(const char* vfsPath);
     bool mkdir(const char* vfsPath);
     bool remove(const char* vfsPath);
@@ -67,8 +72,24 @@ private:
                                    size_t maxEntries) const;
     bool renameNormalized(const char* from, const char* to);
 
+    uint32_t generation_ = 0;
     MountEntry mounts_[kMaxMounts]{};
     core::ISdStorage* sd_ = nullptr;
+};
+
+// Files may temporarily lift the runtime SD policy for one approved mutation.
+// Physical backend write protection and explicit mount overrides still apply.
+class ScopedSdWrite {
+public:
+    ScopedSdWrite(MountTable& fs, core::ISdStorage* sd, const char* path);
+    ~ScopedSdWrite();
+    ScopedSdWrite(const ScopedSdWrite&) = delete;
+    ScopedSdWrite& operator=(const ScopedSdWrite&) = delete;
+
+private:
+    MountTable& fs_;
+    core::ISdStorage* sd_ = nullptr;
+    char prefix_[18]{};
 };
 
 // Lightweight IReadStream adapter bound to a file path on a MountTable.
@@ -81,6 +102,12 @@ public:
     void close();
     bool isOpen() const { return vfs_ != nullptr; }
     const char* path() const { return path_; }
+    // Close and lend the normalized path as scratch until the next open/close.
+    char (&releasePath())[PathBytes] {
+        vfs_ = nullptr;
+        size_ = 0;
+        return path_;
+    }
 
     uint32_t size() const override { return size_; }
     size_t readAt(uint32_t offset, uint8_t* dst, size_t len) const override;

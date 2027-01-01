@@ -149,6 +149,7 @@ struct VfsSd::Impl {
         core::VfsStat stat(const char* relPath) const override;
         size_t readAt(const char* relPath, uint32_t offset, uint8_t* dst, size_t len) const override;
         bool writeAll(const char* relPath, const uint8_t* data, size_t len) override;
+        bool writeNew(const char* relPath, const uint8_t* data, size_t len) override;
         core::IStreamWriter* openWriteStream(const char* relPath) override;
         bool mkdir(const char* relPath) override;
         bool remove(const char* relPath) override;
@@ -184,7 +185,8 @@ struct VfsSd::Impl {
     public:
         bool open(Impl* owner, uint8_t partNumber, const char* relPath, bool upload);
         bool write(const uint8_t* data, size_t len) override;
-        bool commit() override;
+        bool commit() override { return commit(true); }
+        bool commit(bool allowReplace);
         void abort() override;
         bool pendingAbort() const { return state_ == State::kAborting; }
         bool idle() const { return state_ == State::kIdle; }
@@ -192,7 +194,7 @@ struct VfsSd::Impl {
 
     private:
         enum class State : uint8_t { kIdle, kWriting, kAborting };
-        bool publishLocked(FatVolume* vol);
+        bool publishLocked(FatVolume* vol, bool allowReplace);
         void discardLocked(FatVolume* vol);
 
         Impl* owner_ = nullptr;
@@ -908,14 +910,20 @@ struct VfsSd::Impl {
         return got;
     }
 
-    bool writeAll(uint8_t number, const char* relPath, const uint8_t* data, size_t len) {
+    bool writeAll(uint8_t number, const char* relPath, const uint8_t* data, size_t len, bool allowReplace) {
         auto* w = openWrite(number, relPath, false);
         if (!w) return false;
-        if (!w->write(data, len)) {
-            w->abort();
-            return false;
+        // Keep synchronous records on the FAT cache path. A single 1,104-byte
+        // write fails on the A7 SPI model; TransferMode keeps its streaming path.
+        for (size_t offset = 0; offset < len;) {
+            const size_t n = len - offset < 256u ? len - offset : 256u;
+            if (!data || !w->write(data + offset, n)) {
+                w->abort();
+                return false;
+            }
+            offset += n;
         }
-        return w->commit();
+        return writer_.commit(allowReplace);
     }
 
     core::IStreamWriter* openWrite(uint8_t number, const char* relPath, bool upload) {
@@ -1188,7 +1196,7 @@ bool VfsSd::Impl::StreamWriter::write(const uint8_t* data, size_t len) {
     return true;
 }
 
-bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol) {
+bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol, bool allowReplace) {
     if (!vol) return false;
     owner_->closeReadCacheForPartitionLocked(number_);
     const char* leaf = nullptr;
@@ -1210,7 +1218,7 @@ bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol) {
     std::strcpy(std::strrchr(backup, '.'), ".old");
     const bool replace = owner_->openChildLocked(owner_->dirFile_, leaf, O_RDONLY, owner_->readFile_);
     if (replace) {
-        const bool saved = !owner_->readFile_.isDir() &&
+        const bool saved = allowReplace && !owner_->readFile_.isDir() &&
                            owner_->readFile_.rename(&owner_->dirFile_, backup);
         owner_->readFile_.close();
         if (!saved) {
@@ -1244,7 +1252,7 @@ bool VfsSd::Impl::StreamWriter::publishLocked(FatVolume* vol) {
     return ok;
 }
 
-bool VfsSd::Impl::StreamWriter::commit() {
+bool VfsSd::Impl::StreamWriter::commit(bool allowReplace) {
     if (state_ != State::kWriting || !owner_ || owner_->readOnly) {
         abort();
         return false;
@@ -1257,7 +1265,7 @@ bool VfsSd::Impl::StreamWriter::commit() {
     FatVolume* vol = (slot_ >= 0) ? owner_->slots[slot_].vol : nullptr;
     const bool synced = file_.sync();
     const bool closed = file_.close();
-    if (!vol || !synced || !closed || !publishLocked(vol)) {
+    if (!vol || !synced || !closed || !publishLocked(vol, allowReplace)) {
         if (vol) discardLocked(vol);
         else {
             state_ = State::kIdle;
@@ -1332,7 +1340,10 @@ size_t VfsSd::Impl::Backend::readAt(const char* relPath, uint32_t offset, uint8_
     return owner ? owner->readAt(number, relPath, offset, dst, len) : 0u;
 }
 bool VfsSd::Impl::Backend::writeAll(const char* relPath, const uint8_t* data, size_t len) {
-    return owner && owner->writeAll(number, relPath, data, len);
+    return owner && owner->writeAll(number, relPath, data, len, true);
+}
+bool VfsSd::Impl::Backend::writeNew(const char* relPath, const uint8_t* data, size_t len) {
+    return owner && owner->writeAll(number, relPath, data, len, false);
 }
 core::IStreamWriter* VfsSd::Impl::Backend::openWriteStream(const char* relPath) {
     return owner ? owner->openWrite(number, relPath, true) : nullptr;

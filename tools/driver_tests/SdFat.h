@@ -117,6 +117,7 @@ struct SdSpiCard {
 struct FatVolume;
 struct FatFile {
     static inline bool full = false, failSync = false, failClose = false;
+    static inline size_t maxWrite = SIZE_MAX;
     static inline int handles = 0;
     static inline std::set<String> directories{"/"};
     String name;
@@ -174,7 +175,7 @@ struct FatFile {
         return static_cast<int>(len);
     }
     size_t write(const uint8_t* data, size_t n) {
-        if (full || !SPI.present) return 0;
+        if (full || !SPI.present || n > maxWrite) return 0;
         files.at(name).append(reinterpret_cast<const char*>(data), n);
         return n;
     }

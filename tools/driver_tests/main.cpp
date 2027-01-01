@@ -365,6 +365,15 @@ void testStorage() {
     sd.setReadOnly(false);
     sd.retryPendingAbort();
     assert(!files.count("/book.part") && !FatFile::handles);
+    assert(!vfs.writeNew(vpath, buf, sizeof(buf)));
+    assert(files.size() == 1 && files.at(rel) == "original" && !FatFile::handles);
+    // Reproduce the A7 adapter rejecting a single large synchronous write.
+    const std::string record(1104, 'x');
+    FatFile::maxWrite = 256;
+    assert(vfs.writeNew("/mnt/mmcblk0p1/new", reinterpret_cast<const uint8_t*>(record.data()), record.size()));
+    assert(files.at("/new") == record && !FatFile::handles);
+    FatFile::maxWrite = SIZE_MAX;
+    assert(vfs.remove("/mnt/mmcblk0p1/new"));
     for (bool* fault : {&FatFile::full, &FatFile::failSync, &FatFile::failClose, &SDFS.failPublish}) {
         *fault = true;
         assert(!vfs.writeAll(vpath, buf, sizeof(buf)));

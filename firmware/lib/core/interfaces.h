@@ -211,6 +211,8 @@ public:
     virtual VfsStat stat(const char* relPath) const = 0;
     virtual size_t readAt(const char* relPath, uint32_t offset, uint8_t* dst, size_t len) const = 0;
     virtual bool writeAll(const char* relPath, const uint8_t* data, size_t len) = 0;
+    // Check for collisions at publication, not via a prior stat (which can also fail on I/O).
+    virtual bool writeNew(const char*, const uint8_t*, size_t) { return false; }
     virtual IStreamWriter* openWriteStream(const char* relPath) = 0;
     virtual bool mkdir(const char* relPath) = 0;
     virtual bool remove(const char* relPath) = 0;

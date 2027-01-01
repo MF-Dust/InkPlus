@@ -17,6 +17,7 @@ bool MountTable::mount(const char* prefix, core::IVfsBackend* backend, bool forc
         if (mounts_[i].backend && std::strcmp(mounts_[i].prefix, norm) == 0) {
             mounts_[i].backend = backend;
             mounts_[i].forceReadOnly = forceReadOnly;
+            ++generation_;
             return true;
         }
     }
@@ -26,6 +27,7 @@ bool MountTable::mount(const char* prefix, core::IVfsBackend* backend, bool forc
             mounts_[i].prefixLen = static_cast<uint8_t>(len);
             mounts_[i].forceReadOnly = forceReadOnly;
             mounts_[i].backend = backend;
+            ++generation_;
             return true;
         }
     }
@@ -39,6 +41,7 @@ bool MountTable::unmount(const char* prefix) {
     for (size_t i = 0; i < kMaxMounts; ++i) {
         if (mounts_[i].backend && std::strcmp(mounts_[i].prefix, norm) == 0) {
             mounts_[i] = {};
+            ++generation_;
             return true;
         }
     }
@@ -81,6 +84,43 @@ bool MountTable::isMounted(const char* prefix) const {
         }
     }
     return false;
+}
+
+ScopedSdWrite::ScopedSdWrite(MountTable& fs, core::ISdStorage* sd, const char* path) : fs_(fs) {
+    uint8_t number;
+    if (!parseSdPartitionPath(path, &number)) return;
+    if (sd) {
+        sd_ = sd;
+        sd_->setReadOnly(false);
+    } else if (formatSdPartitionPath(number, prefix_, sizeof(prefix_))) {
+        if (fs_.isReadOnly(prefix_)) fs_.setReadOnly(prefix_, false);
+        else prefix_[0] = 0;
+    }
+}
+
+ScopedSdWrite::~ScopedSdWrite() {
+    if (sd_) sd_->setReadOnly(true);
+    else if (*prefix_) fs_.setReadOnly(prefix_, true);
+}
+
+uint8_t MountTable::firstSdPartition() const {
+    uint8_t first = 0;
+    if (sd_) {
+        core::PartitionInfo info;
+        for (uint8_t i = 0; i < sd_->partitionCount(); ++i) {
+            if (!sd_->partitionAt(i, info)) return 0;
+            if (info.state == core::PartitionState::kUnsupportedFs ||
+                info.state == core::PartitionState::kLimitExceeded) continue;
+            if (!first || info.number < first) first = info.number;
+        }
+    } else {
+        for (const auto& m : mounts_) {
+            uint8_t n;
+            if (m.backend && parseSdPartitionPath(m.prefix, &n) && isSdPartitionRoot(m.prefix) &&
+                (!first || n < first)) first = n;
+        }
+    }
+    return first;
 }
 
 size_t MountTable::mountCount() const {
@@ -171,6 +211,12 @@ bool MountTable::writeAllNormalized(const char* path, const uint8_t* data, size_
     const MountEntry* m = resolveNormalized(path);
     if (!m || m->forceReadOnly || m->backend->isReadOnly()) return false;
     return m->backend->writeAll(path, data, len);
+}
+
+bool MountTable::writeNew(const char* vfsPath, const uint8_t* data, size_t len) {
+    char path[kMaxPathLen];
+    const MountEntry* m = resolve(vfsPath, path);
+    return m && !m->forceReadOnly && !m->backend->isReadOnly() && m->backend->writeNew(vfsPath, data, len);
 }
 
 core::IStreamWriter* MountTable::openWriteStream(const char* vfsPath) {
