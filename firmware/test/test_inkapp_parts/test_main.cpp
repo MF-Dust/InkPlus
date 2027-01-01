@@ -34,29 +34,50 @@ public:
     bool shortSaveWrite = false;   // Stores a truncated .sav yet reports success.
     unsigned savWrites = 0;        // Successful .sav writes.
     unsigned writeNewCalls = 0;    // writeNew attempts on .sav.
+    unsigned writeAllCalls = 0;    // writeAll entries on .sav, including those reached via writeNew.
+    mutable unsigned savStats = 0; // stat() calls on .sav paths.
+    mutable unsigned savReadCalls = 0;
+    mutable size_t savReadBytes = 0;
+    mutable size_t maxSavReadLen = 0;
+    unsigned mkdirCalls = 0;
+
+    void resetIo() {
+        savWrites = writeNewCalls = writeAllCalls = savStats = savReadCalls = mkdirCalls = 0;
+        savReadBytes = maxSavReadLen = 0;
+    }
 
     bool isMounted() const override { return mounted; }
     bool isReadOnly() const override { return readOnly; }
 
     core::VfsStat stat(const char* p) const override {
         const char* rel = relPath(p);
+        if (std::strstr(rel, ".sav")) ++savStats;
         if (std::strcmp(rel, "/") == 0) return {0u, true, true, readOnly};
         const int i = find(rel);
         return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, nodes_[i].isDir, readOnly};
     }
 
     size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
-        const int i = find(relPath(p));
-        if (i < 0 || nodes_[i].isDir || off >= nodes_[i].size) return 0u;
-        const size_t avail = nodes_[i].size - off;
-        const size_t n = len < avail ? len : avail;
-        std::memcpy(dst, nodes_[i].data + off, n);
+        const char* rel = relPath(p);
+        const int i = find(rel);
+        size_t n = 0;
+        if (i >= 0 && !nodes_[i].isDir && off < nodes_[i].size) {
+            const size_t avail = nodes_[i].size - off;
+            n = len < avail ? len : avail;
+            std::memcpy(dst, nodes_[i].data + off, n);
+        }
+        if (std::strstr(rel, ".sav")) {
+            ++savReadCalls;
+            savReadBytes += n;
+            if (len > maxSavReadLen) maxSavReadLen = len;
+        }
         return n;
     }
 
     bool writeAll(const char* p, const uint8_t* data, size_t len) override {
         const char* rel = relPath(p);
         const bool sav = std::strstr(rel, ".sav") != nullptr;
+        if (sav) ++writeAllCalls;
         if (sav && (failSaveWrite || readOnly)) return false;
         size_t stored = len;
         if (sav && shortSaveWrite && len > 8) stored = len - 7; // Simulate a short write reported as ok.
@@ -86,6 +107,7 @@ public:
     core::IStreamWriter* openWriteStream(const char*) override { return nullptr; }
 
     bool mkdir(const char* p) override {
+        ++mkdirCalls;
         const char* rel = relPath(p);
         if (find(rel) >= 0) return true;
         const int i = alloc();
@@ -207,14 +229,17 @@ Ticket nextTicket(HostRun& s) {
     return {id, ++s.seq};
 }
 
-Reply finishTicket(HostRun& s, Ticket t, uint32_t budget = ForegroundHost::kReadBytes) {
+Reply finishTicket(HostRun& s, Ticket t, uint32_t budget = ForegroundHost::kReadBytes, uint32_t* steps = nullptr) {
     Reply r{};
+    uint32_t used = 0;
     for (unsigned i = 0; i < 4000; ++i) {
+        ++used;
         s.host.step({budget, 0});
         r = s.host.poll();
         if (r.ticket.sequence == t.sequence) break;
         r = {};
     }
+    if (steps) *steps = used;
     TEST_ASSERT_EQUAL_UINT32(t.sequence, r.ticket.sequence);
     TEST_ASSERT_EQUAL_UINT32(t.session, r.ticket.session);
     s.now += 1000; // Keep every submission outside the previous 1 s rate window.
@@ -1033,6 +1058,82 @@ void test_parts_publish_failures_preserve_last_valid_data() {
     }
 }
 
+void test_parts_snapshot_io_budget_and_no_replay() {
+    static_assert(ForegroundHost::kReadBytes == 96);
+    constexpr char path[] = "/mnt/mmcblk0p1/apps/a.inkapp";
+    constexpr unsigned identity = 992, record = 232, total = identity + record;
+    constexpr unsigned reads = (total + 95) / 96;
+    static_assert(reads == 13); // Separating the identity and record needs 14 reads.
+    auto doc = dataDoc();
+    doc.resize(identity - sizeof(path), ' ');
+    Card card;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount(kRoot, &card));
+    installProgram(card, "/apps/a.inkapp", doc);
+    HostRun s(fs, path, 1101);
+    const auto a = pattern(120, 1), b = pattern(120, 2);
+    auto save = [&](const std::vector<uint8_t>& data, unsigned existing, bool changed, Code expected) {
+        card.resetIo();
+        const Ticket t = nextTicket(s);
+        const auto first = makePart(textOf("data:/doc"), data.data(), 60, 0, false, true);
+        TEST_ASSERT_TRUE(s.host.fsWritePart(t, first) == Code::kOk);
+        uint32_t steps = 0;
+        const auto staged = finishTicket(s, t, 96, &steps);
+        TEST_ASSERT_TRUE(staged.code == Code::kOk && staged.size == 60);
+        TEST_ASSERT_EQUAL_UINT(1, steps);
+        TEST_ASSERT_EQUAL_UINT(0, card.savStats + card.savReadCalls + card.mkdirCalls);
+        TEST_ASSERT_EQUAL_UINT(0, card.writeAllCalls + card.writeNewCalls + card.savWrites);
+
+        const Ticket last = nextTicket(s);
+        const auto part = makePart(textOf("data:/doc"), data.data() + 60, 60, 60, true, true);
+        TEST_ASSERT_TRUE(s.host.fsWritePart(last, part) == Code::kOk);
+        const auto r = finishTicket(s, last, 96, &steps);
+        TEST_ASSERT_TRUE(r.code == expected);
+        if (expected == Code::kOk) TEST_ASSERT_EQUAL_UINT(120, r.size);
+        const unsigned dirs = existing ? 0 : 3;
+        // A failed replace meets the old sequence in the first slice containing record bytes.
+        unsigned verify = changed ? reads : 0;
+        unsigned verified = changed ? total : 0;
+        if (card.failSaveWrite) {
+            verify = identity / 96 + 1;
+            verified = verify * 96;
+        } else if (card.failWriteNewOnly) {
+            verify = 1;
+            verified = 0;
+        }
+        TEST_ASSERT_EQUAL_UINT(2, card.savStats);
+        TEST_ASSERT_EQUAL_UINT(existing * reads + verify, card.savReadCalls);
+        TEST_ASSERT_EQUAL_UINT(existing * total + verified, card.savReadBytes);
+        TEST_ASSERT_TRUE(card.maxSavReadLen <= 96);
+        TEST_ASSERT_EQUAL_UINT(dirs, card.mkdirCalls);
+        TEST_ASSERT_EQUAL_UINT(changed && existing < 2, card.writeNewCalls);
+        TEST_ASSERT_EQUAL_UINT(changed && !card.failWriteNewOnly, card.writeAllCalls);
+        TEST_ASSERT_EQUAL_UINT(changed && expected == Code::kOk, card.savWrites);
+        TEST_ASSERT_EQUAL_UINT(2 + existing * reads + dirs + changed + verify, steps);
+    };
+    card.failWriteNewOnly = true;
+    save(a, 0, true, Code::kUncertain);
+    card.failWriteNewOnly = false;
+    expectReadCode(s, "data:/doc", 0, 10, Code::kNotFound);
+    TEST_ASSERT_EQUAL_UINT(1, card.writeNewCalls);
+    TEST_ASSERT_EQUAL_UINT(0, card.savWrites);
+    save(a, 0, true, Code::kOk);
+    save(b, 1, true, Code::kOk);
+    TEST_ASSERT_TRUE(readWhole(s, "data:/doc", 120) == b);
+    save(a, 2, true, Code::kOk);
+    save(a, 2, false, Code::kOk);
+    card.failSaveWrite = true;
+    save(b, 2, true, Code::kUncertain);
+    card.failSaveWrite = false;
+    card.resetIo();
+    for (unsigned i = 0; i < 16; ++i) {
+        s.host.step({96, 0});
+        TEST_ASSERT_EQUAL_UINT(0, s.host.poll().ticket.sequence);
+    }
+    TEST_ASSERT_EQUAL_UINT(0, card.writeAllCalls + card.writeNewCalls + card.savWrites);
+    TEST_ASSERT_TRUE(readWhole(s, "data:/doc", 120) == a);
+}
+
 }  // namespace
 
 int main() {
@@ -1049,5 +1150,6 @@ int main() {
     RUN_TEST(test_parts_cancel_timeout_busy_and_close_discard_staging);
     RUN_TEST(test_parts_card_removal_and_swap);
     RUN_TEST(test_parts_publish_failures_preserve_last_valid_data);
+    RUN_TEST(test_parts_snapshot_io_budget_and_no_replay);
     return UNITY_END();
 }

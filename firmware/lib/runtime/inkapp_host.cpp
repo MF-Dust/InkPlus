@@ -52,9 +52,6 @@ bool ForegroundHost::bindPackage(vfs::MountTable& fs, vfs::VfsReadStream& source
     static_assert(vfs::MountTable::kMaxPathLen <= 256);
     path_ = source.releasePath();
     rootLen_ = std::strlen(path_);
-    constexpr size_t suffix = sizeof(".assets") - 1;
-    static_assert(suffix == sizeof(".inkapp") - 1);
-    std::memcpy(path_ + rootLen_ - suffix, ".assets", suffix);
     fs_ = &fs;
     generation_ = fs.generation();
     return true;
@@ -183,13 +180,13 @@ Code ForegroundHost::fsWritePart(Ticket t, const FsWritePart& args) {
 #endif
 
 Code ForegroundHost::queueFile(Ticket t, Text path, uint32_t offset, uint32_t length, const FsWrite* write) {
-    const bool save = path.data && path.size >= 6 && !std::memcmp(path.data, "data:/", 6);
+    const bool save = path.data && path.size >= 6 && !INKSLIP_PGM_STRNCMP(path.data, INKSLIP_PSTR("data:/"), 6);
     if (write && !save) return Code::kDenied;
     Code code = check(t, save ? (write ? kDataWrite : kDataRead) : kPackage);
     if (code != Code::kOk) return code;
     if (io_) return Code::kBusy;
     if (path.size >= vfs::MountTable::kMaxPathLen) return Code::kQuota;
-    if (!save && (!path.data || path.size < 5 || std::memcmp(path.data, "pkg:/", 5))) return Code::kDenied;
+    if (!save && (!path.data || path.size < 5 || INKSLIP_PGM_STRNCMP(path.data, INKSLIP_PSTR("pkg:/"), 5))) return Code::kDenied;
     const auto tail = path.size - (save ? 6 : 5);
     if (length > sizeof(data_) || (save ? tail > kName : rootLen_ + tail + (tail != 0) >= vfs::MountTable::kMaxPathLen))
         return Code::kQuota;
@@ -232,7 +229,13 @@ Code ForegroundHost::queueFile(Ticket t, Text path, uint32_t offset, uint32_t le
         corrupt_ = false;
         phase_ = Phase::kSlot;
     } else {
+        // Storage borrows the same path while it owns the single I/O slot.
+        // Only a storage-enabled run can overwrite the original package stem.
+        constexpr size_t suffix = sizeof(".assets") - 1;
+        static_assert(suffix == sizeof(".inkapp") - 1);
         char* end = path_ + rootLen_;
+        if (owner_) std::memcpy(path_, owner_, rootLen_ - suffix);
+        INKSLIP_PGM_MEMCPY(end - suffix, INKSLIP_PSTR(".assets"), suffix);
         if (tail) {
             *end++ = '/';
             std::memcpy(end, name, tail);

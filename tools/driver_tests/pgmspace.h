@@ -14,5 +14,6 @@
 #define pgm_read_dword(p) (*(p))
 #define pgm_read_ptr(p) (*(p))
 #define strcmp_P std::strcmp
+#define strncmp_P std::strncmp
 #define strstr_P std::strstr
 #define strncpy_P std::strncpy

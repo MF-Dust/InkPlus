@@ -21,13 +21,17 @@ void put(uint8_t* p, uint32_t n) {
 // The pinned pool contains [normalized path NUL | exact source | A | B | request].
 // Only the identity and one record are published. The hash is a locator, never proof of ownership.
 Code ForegroundHost::stepData(uint32_t budget) {
-    char prefix[18], path[64];
+    char prefix[18];
     if (!vfs::formatSdPartitionPath(dataPartition_, prefix, sizeof(prefix)) || !fs_->isMounted(prefix))
         return Code::kRemoved;
-    const int n = INKSLIP_SNPRINTF_P(path, sizeof(path), INKSLIP_PSTR("%s/InkSlip/data/%08x/%u.sav"), prefix,
+    // The stream lends one path buffer for the entire run. The selected slot
+    // cannot change during a load or read-back, even across short slices.
+    if (phase_ == Phase::kLoad || verifying()) return readSlot(path_, budget);
+    constexpr size_t capacity = vfs::VfsReadStream::kPathBytes;
+    const int n = INKSLIP_SNPRINTF_P(path_, capacity, INKSLIP_PSTR("%s/InkSlip/data/%08x/%u.sav"), prefix,
                                     static_cast<unsigned>(core::checksum32(owner_, ownerLen_)),
                                     static_cast<unsigned>(slot_));
-    if (n < 0 || static_cast<size_t>(n) >= sizeof(path)) return Code::kQuota;
+    if (n < 0 || static_cast<size_t>(n) >= capacity) return Code::kQuota;
     if (phase_ >= Phase::kRoot && phase_ <= Phase::kPublish) {
         auto* sd = fs_->sdStorage();
         vfs::ScopedSdWrite write(*fs_, sd, prefix);
@@ -35,9 +39,9 @@ Code ForegroundHost::stepData(uint32_t budget) {
         // the destination, so a same-number replacement never receives this write.
         if ((sd && !sd->ensureLoaded()) || !current()) return Code::kRemoved;
         if (fs_->isReadOnly(prefix)) return Code::kReadOnly;
-        return publishData(path, std::strlen(prefix));
+        return publishData(path_, std::strlen(prefix));
     }
-    return readSlot(path, budget);
+    return readSlot(path_, budget);
 }
 
 Code ForegroundHost::readSlot(const char* path, uint32_t budget) {
@@ -55,21 +59,24 @@ Code ForegroundHost::readSlot(const char* path, uint32_t budget) {
         }
     } else if (phase_ == Phase::kLoad || verifying()) {
         const bool verify = verifying();
-        const uint32_t end = verify || size_ >= ownerLen_ ? total : ownerLen_;
-        uint32_t n = end - size_;
+        uint32_t n = total - size_;
         if (n > budget) n = budget;
         if (n > sizeof(data_)) n = sizeof(data_);
         if (fs_->readAt(path, size_, data_, n) != n) return verify ? Code::kUncertain : Code::kIo;
-        if (verify || size_ < ownerLen_) {
-            if (std::memcmp(data_, owner_ + size_, n)) {
-                if (verify) return Code::kUncertain;
-                if (writing_) return Code::kDenied;
-                corrupt_ = true;
-                return nextSlot();
-            }
-        } else {
-            std::memcpy(owner_ + size_ + slot_ * recordSize, data_, n);
+        // A slice may straddle the identity/record boundary. Never copy any
+        // record bytes until the complete identity has matched.
+        uint32_t compare = n;
+        if (!verify) {
+            if (size_ >= ownerLen_) compare = 0;
+            else if (size_ + n > ownerLen_) compare = ownerLen_ - size_;
         }
+        if (std::memcmp(data_, owner_ + size_, compare)) {
+            if (verify) return Code::kUncertain;
+            if (writing_) return Code::kDenied;
+            corrupt_ = true;
+            return nextSlot();
+        }
+        if (compare < n) std::memcpy(owner_ + size_ + compare + slot_ * recordSize, data_ + compare, n - compare);
         size_ += n;
         if (size_ < total) return Code::kOk;
         if (verify) {
@@ -178,7 +185,8 @@ Code ForegroundHost::applyData() {
     uint32_t sequence = word(record) + 1;
     put(record, sequence ? sequence : 1);
     put(end, core::checksum32(record, recordSize - 4));
-    phase_ = Phase::kRoot;
+    // A verified snapshot already proves that the installation directory exists.
+    phase_ = present_ ? Phase::kPublish : Phase::kRoot;
     return Code::kOk;
 }
 
