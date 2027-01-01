@@ -1,0 +1,16 @@
+INKAPP 1
+page Count: {n}
+text Prev -1 / Next +1
+text OK: reset
+prev add -1
+next add 1
+next ifeq 10 2
+ok set 0
+
+page Target reached: {n}
+text Prev: keep counting
+text OK: reset / Next: exit
+prev goto 1
+ok set 0
+ok goto 1
+next exit
