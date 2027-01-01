@@ -394,6 +394,26 @@ def bitmap_lines(name: str, data: bytes) -> list[str]:
     return lines + ["};", ""]
 
 
+def pack_variable_bitmaps(bitmaps: list[bytes]) -> bytes:
+    """Share identical bytes and overlapping rows without changing GlyphEntry."""
+    # Deterministic ties: prefer longer bitmaps so they can contain shorter ones.
+    pending = sorted(set(bitmaps), key=lambda bits: (-len(bits), bits))
+    packed = bytearray()
+
+    def overlap(bits: bytes) -> int:
+        for size in range(min(len(bits), len(packed)), 0, -1):
+            if packed.endswith(bits[:size]):
+                return size
+        return 0
+
+    while pending:
+        bits = max(pending, key=overlap)
+        pending.remove(bits)
+        if bits not in packed:
+            packed.extend(bits[overlap(bits):])
+    return bytes(packed)
+
+
 def encode_columns(name: str, glyphs: list[tuple[int, ...]], shift: int, width: int) -> tuple[list[str], int]:
     """Store first occurrences in order. Only repeated patterns need a reference."""
     patterns: dict[tuple[int, ...], int] = {}
@@ -483,7 +503,6 @@ def generate_emergency_font(
     )
 
     entries = []
-    variable = bytearray()
     blocks: dict[int, list[int]] = {}
     fixed: list[tuple[int, ...]] = []
     fb_used = 0
@@ -531,9 +550,9 @@ def generate_emergency_font(
                 for row in range(1, 12)
             ))
         else:
-            entries.append((cp, len(variable), w, h, advance, y))
-            variable.extend(bitmap)
+            entries.append((cp, bitmap, w, h, advance, y))
 
+    variable = pack_variable_bitmaps([entry[1] for entry in entries])
     count = len(fixed) + len(entries)
     if count > 65535 or len(variable) > 65535:
         raise ValueError("Emergency Font exceeds 16-bit index capacity")
@@ -546,7 +565,9 @@ def generate_emergency_font(
         "",
         "static const GlyphEntry kEmergencyVariable[] INKSLIP_PROGMEM = {",
     ]
-    for cp, off, w, h, advance, y in entries:
+    for cp, bitmap, w, h, advance, y in entries:
+        # index() checks every original byte string is present before emitting offsets.
+        off = variable.index(bitmap)
         lines.append(f"    {{0x{cp:X}u, {off}u, {w}u, {h}u, {advance}u, {y}}},")
     lines += ["};", ""] + bitmap_lines("kEmergencyVariableBits", variable)
     lines += ["static const GlyphBlock kEmergencyBlocks[] INKSLIP_PROGMEM = {"]
