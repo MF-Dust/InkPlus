@@ -26,7 +26,7 @@ import {
 } from '../generated/schema';
 import type { Messages } from '../i18n';
 import type { ConfirmState, ToastTone } from '../types';
-import { rssLines, validateRssDraft } from '../utils/rss';
+import { rssLines, validateRssDraft, type RssDraft } from '../utils/rss';
 import { utf8ByteLength } from '../utils/format';
 import { apiErrorText } from '../utils/errors';
 import { DisplayTab } from './settings/DisplayTab';
@@ -105,7 +105,7 @@ export function SettingsPanel({
   const [tab, setTab] = useState<SettingsTabKey>('reading');
   const [saved, setSaved] = useState<PublicConfig>(PUBLIC_CONFIG_DEFAULTS);
   const [draft, setDraft] = useState<PublicConfig>(PUBLIC_CONFIG_DEFAULTS);
-  const [rss, setRss] = useState<RssSubscriptions | null>(null);
+  const [rss, setRss] = useState<RssDraft | null>(null);
   const [savedRss, setSavedRss] = useState<RssSubscriptions | null>(null);
   const [wifiPassword, setWifiPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -153,11 +153,10 @@ export function SettingsPanel({
   }
 
   const errors = validateConfig(draft, wifiPassword, t);
-  const rssDirty = !!(rss && (rss.relay !== savedRss?.relay || rss.feeds !== savedRss?.feeds || !!rss.key));
-  const rssCheck = rssDirty && rss ? validateRssDraft(rss) : null;
-  const subscriptions = rssCheck?.payload ?? null;
-  const invalidRss = !!(rssDirty && !subscriptions);
-  const rssErrorLine = rssCheck?.errorLine ?? 0;
+  const rssDirty = !!(rss && (rss.relay !== savedRss?.relay || rss.feeds !== savedRss?.feeds || rss.key || rss.edit));
+  const rssCheck = rss && validateRssDraft(rss);
+  const subscriptions = rssDirty && rssCheck?.payload;
+  const invalidRss = rssDirty && !subscriptions;
   const errorCount = Object.keys(errors).length + Number(invalidRss);
 
   const patch: Record<string, unknown> = {};
@@ -292,11 +291,12 @@ export function SettingsPanel({
   }
 
   const tabStatus = (key: SettingsTabKey): 'dirty' | 'error' | undefined => {
+    if (key === 'rss') return invalidRss ? 'error' : rssDirty ? 'dirty' : undefined;
     const net = key === 'network';
     if (CONFIG_FIELD_SPECS.some((s) => s.group === key && errors[s.id as keyof PublicConfig]) ||
-        (net && (errors.wifiPassword || invalidRss))) return 'error';
+        (net && errors.wifiPassword)) return 'error';
     if (CONFIG_FIELD_SPECS.some((s) => s.group === key && s.id in patch) ||
-        (net && (wifiPassword || rssDirty))) return 'dirty';
+        (net && wifiPassword)) return 'dirty';
   };
 
   const tabItems: TabItem<SettingsTabKey>[] = [
@@ -304,6 +304,7 @@ export function SettingsPanel({
     { id: 'display', label: t.settings.tabDisplay, status: tabStatus('display') },
     { id: 'time', label: t.settings.tabTime, status: tabStatus('time') },
     { id: 'network', label: t.settings.tabNetwork, status: tabStatus('network') },
+    { id: 'rss', label: 'RSS', status: tabStatus('rss'), disabled: !rss },
     { id: 'power', label: t.settings.tabPower, status: tabStatus('power') },
     { id: 'hardware', label: t.settings.tabHardware, status: tabStatus('hardware') },
     { id: 'system', label: t.settings.tabSystem, status: tabStatus('system') },
@@ -343,12 +344,11 @@ export function SettingsPanel({
           onForgetNetwork={handleForgetNetwork}
         />
       )}
-      {tab === 'network' && rss && (
+      {tab === 'rss' && rss && rssCheck && (
         <RssSection
           t={t}
           rss={rss}
-          errorLine={rssErrorLine}
-          invalid={invalidRss}
+          check={rssCheck}
           disabled={saving}
           onChange={setRss}
         />

@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "app_runtime.h"
 #include "api_codecs.h"
@@ -286,15 +287,16 @@ size_t makeRssPacket(char (&data)[4096], unsigned count = 2) {
     return offset;
 }
 
-bool publish(vfs::MountTable& fs, const char* bytes, size_t n) {
+bool publish(vfs::MountTable& fs, const char* bytes, size_t n,
+             const char* id = nullptr, uint8_t bank = 0) {
     services::RssUpdate update;
-    services::RssIndex index{};
-    if (!update.begin(fs, kFeed) ||
+    char rows[sizeof(services::RssIndex::rows)];
+    if (!update.begin(fs, kFeed, id, bank) ||
         !update.append(reinterpret_cast<const uint8_t*>(bytes), n) ||
-        !update.finish(kFeed, index)) return false;
+        !update.finish(kFeed, rows, sizeof(rows))) return false;
     char scratch[23];
     for (unsigned i = 0; i < 512; ++i) {
-        const auto result = update.verifyStep(index, 0, scratch, sizeof(scratch));
+        const auto result = update.verifyStep(0, scratch, sizeof(scratch));
         if (result != services::RssUpdate::Result::kPending)
             return result == services::RssUpdate::Result::kPublished;
     }
@@ -400,6 +402,13 @@ void checkRssReading(uint8_t locale, services::FileManagerMode mode) {
     check();
     TEST_ASSERT_EQUAL_UINT32(selected2, act(Action::kBack));
     TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kBack));
+    act(Action::kNext);
+    const auto offline = act(Action::kConfirm);
+    TEST_ASSERT_TRUE(ws.offline);
+    TEST_ASSERT_EQUAL_UINT(0, ws.index.count);
+    TEST_ASSERT_NOT_EQUAL(empty, offline);
+    act(Action::kBack);
+    TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kPrev));
     std::strcpy(rt.config().wifiSsid, "sim");
     act(Action::kConfirm);
     TEST_ASSERT_TRUE(ws.phase == runtime::RssPhase::kRequested);
@@ -433,16 +442,169 @@ void checkRssReading(uint8_t locale, services::FileManagerMode mode) {
     rt.arena().rss()->phase = runtime::RssPhase::kSuccess;
     TEST_ASSERT_EQUAL_UINT32(feeds, check());
     TEST_ASSERT_NOT_EQUAL(gen, rt.arena().generation());
+    TEST_ASSERT_EQUAL_UINT32(list, act(Action::kConfirm));
+    TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kBack));
     TEST_ASSERT_EQUAL_UINT32(root, act(Action::kBack));
+
+    // Open the cached list during the initial automatic request and read
+    // while a different packet is being verified. Its offsets are private.
+    act(Action::kConfirm);
+    auto& active = *rt.arena().rss();
+    const auto pending = act(Action::kConfirm);
+    TEST_ASSERT_NOT_EQUAL(list, pending);
+    TEST_ASSERT_EQUAL_UINT(1, active.list.selected());
+    TEST_ASSERT_TRUE(active.update.begin(fs, kFeed));
+    char packet[4096];
+    auto length = makeRssPacket(packet, 1);
+    TEST_ASSERT_TRUE(active.update.append(reinterpret_cast<uint8_t*>(packet), length));
+    auto& scratch = active.window.bytes;
+    TEST_ASSERT_TRUE(active.update.finish(kFeed, scratch, sizeof(scratch)));
+    active.phase = runtime::RssPhase::kChecking;
+    act(Action::kNext);
+    TEST_ASSERT_EQUAL_UINT(2, active.list.selected());
+    TEST_ASSERT_EQUAL_STRING("Second", active.index.title(1));
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(active.reading);
+    TEST_ASSERT_TRUE(active.phase == runtime::RssPhase::kIdle);
+    TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+    TEST_ASSERT_EQUAL_UINT32(selected2, act(Action::kBack));
+    TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kBack));
+    TEST_ASSERT_EQUAL_UINT32(list, act(Action::kConfirm));  // No automatic retry.
+
+    // A retry can fail without taking focus or covering the cached titles.
+    act(Action::kPrev);
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(active.update.begin(fs, kFeed));
+    active.phase = runtime::RssPhase::kDownloading;
+    act(Action::kNext);
+    act(Action::kNext);
+    active.phase = runtime::RssPhase::kFailed;
+    const auto failed = check();
+    TEST_ASSERT_NOT_EQUAL(selected2, failed);
+    TEST_ASSERT_EQUAL_UINT(2, active.list.selected());
+    TEST_ASSERT_FALSE(active.update.writing());
+    TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+    act(Action::kNext);
+    act(Action::kConfirm);
+    act(Action::kNext);
+    act(Action::kNext);
+    length = makeRssPacket(packet);
+    std::memcpy(packet + 80 + 19, "Second", 6);
+    std::memcpy(packet + 160 + 19, "First ", 6);
+    TEST_ASSERT_TRUE(publish(fs, packet, length));
+    active.phase = runtime::RssPhase::kSuccess;
+    act(Action::kConfirm);  // Queued against the previous packet.
+    TEST_ASSERT_FALSE(active.reading);
+    TEST_ASSERT_EQUAL_UINT(1, active.list.selected());
+    TEST_ASSERT_EQUAL_STRING("Second", active.index.title(0));
+    TEST_ASSERT_EQUAL_UINT32(feeds, act(Action::kBack));
+    TEST_ASSERT_EQUAL_UINT32(root, act(Action::kBack));
+
+    // Failure in the background remains visible and offers an explicit retry.
+    act(Action::kConfirm);
+    rt.arena().rss()->phase = runtime::RssPhase::kFailed;
+    TEST_ASSERT_NOT_EQUAL(feeds, check());
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.arena().rss()->phase == runtime::RssPhase::kIdle);
+    act(Action::kBack);
+    act(Action::kBack);
     act(Action::kConfirm);
     act(Action::kNext);
     act(Action::kConfirm);
     TEST_ASSERT_TRUE(rt.arena().rss()->phase == runtime::RssPhase::kRequested);
     TEST_ASSERT_EQUAL_UINT(1, rt.arena().rss()->slot);
+    TEST_ASSERT_EQUAL_UINT(0, rt.arena().rss()->index.count);
+    rt.arena().rss()->phase = runtime::RssPhase::kFailed;
+    TEST_ASSERT_NOT_EQUAL(offline, check());
+    act(Action::kConfirm);
+    TEST_ASSERT_TRUE(rt.arena().rss()->phase == runtime::RssPhase::kRequested);
     TEST_ASSERT_TRUE(rt.arena().rss()->update.begin(fs, kFeed));
     act(Action::kHome);
     TEST_ASSERT_FALSE(rt.arena().hasOwner());
     TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+
+    // A7RSS2 directory and two articles deliberately share their display metadata.
+    const auto header = [](unsigned count, unsigned size) {
+        char line[81];
+        std::snprintf(line, sizeof(line), "A7RSS2 %02u %06u %62s\n", count, size, "");
+        return std::string(line);
+    };
+    const auto row = [](const char* id) {
+        return std::string(id) + " 12-25 News" + std::string(56, ' ') + "\n";
+    };
+    const auto one = row("article-0001"), two = row("article-0002");
+    const auto directory = header(2, 240) + one + two;
+    const auto body = header(1, 166) + one + "Hello\n";
+    const auto other = header(1, 166) + two + "World\n";
+    TEST_ASSERT_TRUE(publish(fs, directory.data(), directory.size()));
+    const auto duplicate = header(2, 240) + one + one;
+    TEST_ASSERT_FALSE(publish(fs, duplicate.data(), duplicate.size()));
+    TEST_ASSERT_FALSE(publish(fs, body.data(), body.size()));
+    TEST_ASSERT_FALSE(publish(fs, directory.data(), directory.size(), "article-0001", 1));
+    TEST_ASSERT_FALSE(publish(fs, other.data(), other.size(), "article-0001", 1));
+
+    auto enter = [&]() {
+        rt.commands().push(core::Command::pushApp(core::AppId::kRss));
+        rt.processCommands();
+        check();
+        act(Action::kConfirm);
+        TEST_ASSERT_TRUE(rt.arena().rss()->index.onDemand());
+    };
+    enter();
+    auto& lazy = *rt.arena().rss();
+    TEST_ASSERT_NULL(lazy.requestedId());
+    act(Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("article-0001", lazy.requestedId());
+    TEST_ASSERT_TRUE(lazy.update.begin(fs, kFeed, lazy.requestedId(), lazy.fetchingBank));
+    lazy.phase = runtime::RssPhase::kDownloading;
+    act(Action::kNext);
+    TEST_ASSERT_EQUAL_UINT(1, lazy.list.selected());
+    const auto titles = act(Action::kBack);
+    TEST_ASSERT_EQUAL_UINT(0, lazy.fetchingBank);
+    TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
+    act(Action::kConfirm);
+    lazy.phase = runtime::RssPhase::kFailed;
+    check();
+    now += 3000;
+    TEST_ASSERT_EQUAL_UINT32(titles, check());
+
+    auto deliver = [&](const std::string& data) {
+        TEST_ASSERT_TRUE(lazy.phase == runtime::RssPhase::kRequested);
+        TEST_ASSERT_TRUE(publish(fs, data.data(), data.size(), lazy.requestedId(), lazy.fetchingBank));
+        lazy.phase = runtime::RssPhase::kSuccess;
+        check();
+        TEST_ASSERT_TRUE(lazy.reading);
+        TEST_ASSERT_EQUAL_UINT(6, lazy.article.end - lazy.article.start);
+        TEST_ASSERT_EQUAL_MEMORY(data.data() + 160, lazy.window.bytes, 6);
+    };
+    act(Action::kConfirm);
+    deliver(body);
+    act(Action::kNext);
+    TEST_ASSERT_EQUAL_STRING("article-0002", lazy.requestedId());
+    deliver(other);
+    act(Action::kBack);
+    act(Action::kNext);
+    act(Action::kConfirm);
+    act(Action::kPrev);  // Focus article 2 while the directory is refreshing.
+    const auto reversed = header(2, 240) + two + one;
+    TEST_ASSERT_TRUE(publish(fs, reversed.data(), reversed.size()));
+    lazy.phase = runtime::RssPhase::kSuccess;
+    check();
+    TEST_ASSERT_EQUAL_UINT(1, lazy.list.selected());
+    act(Action::kHome);
+
+    // Both exact IDs still open after an offline restart and a reorder.
+    rt.config().wifiSsid[0] = 0;
+    enter();
+    for (const auto* expected : {"World\n", "Hello\n"}) {
+        act(Action::kConfirm);
+        const auto& cached = *rt.arena().rss();
+        TEST_ASSERT_TRUE(cached.reading && cached.phase == runtime::RssPhase::kIdle);
+        TEST_ASSERT_EQUAL_MEMORY(expected, cached.window.bytes, 6);
+        act(Action::kBack);
+        act(Action::kNext);
+    }
+    act(Action::kHome);
 }
 }  // namespace
 
@@ -464,8 +626,7 @@ void test_rss_download_shares_writer_with_deferred_last_app_and_sleep() {
         std::strcpy(rt.config().wifiSsid, "sim");
         rt.start({0, 0, 296, 128}, 100);
         using core::Action;
-        for (auto action : {Action::kConfirm, Action::kPrev, Action::kConfirm,
-                            Action::kConfirm, Action::kPrev, Action::kConfirm}) {
+        for (auto action : {Action::kConfirm, Action::kPrev, Action::kConfirm, Action::kConfirm}) {
             rt.dispatchEvent(core::Event::makeAction(action, 200));
         }
         auto* ws = rt.arena().rss();
@@ -489,10 +650,11 @@ void test_rss_download_shares_writer_with_deferred_last_app_and_sleep() {
             rt.tick(5200);  // Files has been pending for five seconds.
             TEST_ASSERT_EQUAL_UINT(0, rt.config().lastApp);
             TEST_ASSERT_TRUE(ws->update.append(data + 80, n - 80));
-            TEST_ASSERT_TRUE(ws->update.finish(kFeed, ws->index));
+            TEST_ASSERT_TRUE(ws->update.finish(kFeed, ws->window.bytes, sizeof(ws->window.bytes)));
+            TEST_ASSERT_EQUAL_UINT(2, ws->index.count);  // The visible list is still the old packet.
             ws->phase = runtime::RssPhase::kChecking;
             rt.tick(5300);
-            TEST_ASSERT_TRUE(ws->update.verifyStep(ws->index, 0, packet, sizeof(packet)) ==
+            TEST_ASSERT_TRUE(ws->update.verifyStep(0, packet, sizeof(packet)) ==
                              services::RssUpdate::Result::kPublished);
             ws->phase = runtime::RssPhase::kSuccess;
             rt.tick(5400);
@@ -533,6 +695,11 @@ void test_rss_update_validation_preserves_previous_feed() {
         unchanged();
     }
     services::RssUpdate update;
+    TEST_ASSERT_TRUE(update.begin(fs, kFeed));
+    TEST_ASSERT_TRUE(update.append(reinterpret_cast<const uint8_t*>(packet), n));
+    char small[80];
+    TEST_ASSERT_FALSE(update.finish(kFeed, small, sizeof(small)));
+    unchanged();
     TEST_ASSERT_TRUE(update.begin(fs, kFeed));
     TEST_ASSERT_FALSE(update.append(original, sizeof(original))); // Full storage
     unchanged();

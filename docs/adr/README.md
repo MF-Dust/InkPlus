@@ -47,3 +47,4 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0039 | 网络 | [设备端选择 Wi-Fi 与按需同步](0039-selected-wifi-sync.md) | 时钟、天气与 RSS 使用当前选定的网络 |
 | 0040 | 字库 | [将 12px 标准 CJK 字库直接嵌入固件 ROM](0040-rom-embedded-standard-cjk-font.md) | 修订 0002，11×11 位流内嵌 9,048 字（~145 KB PROGMEM、0 B 静态 RAM），补齐 214 缺字 |
 | 0041 | 界面 | [墨水屏轻量焦点与分栏](0041-eink-focus.md) | 焦点与内容分离，保持局刷范围和内容对齐，修订 0022、0034、0035 |
+| 0042 | RSS | [先取目录，按文章 ID 取正文](0042-rss-on-demand.md) | A7RSS2 目录、单篇请求、离线缓存与旧中继兼容 |

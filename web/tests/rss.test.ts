@@ -58,3 +58,28 @@ test('RSS uses the authenticated device queue and sends the write header only on
     globalThis.fetch = restore;
   }
 });
+test('RSS accepts bare URLs, keeps UTF-8 limits and reports the original text line', () => {
+  const feed = 'https://www.news.invalid/rss';
+  const raw = '\r\n ' + feed + ' \r\n\n' + line;
+  const checked = validateRssDraft({ relay, feeds: raw });
+  assert.equal(checked.count, 2);
+  assert.equal(checked.payload?.feeds, 'news.invalid|' + feed + '|' + line);
+  assert.equal(validateRssDraft({ relay, feeds: raw + '\nhttps://?x=1' }).errorLine, 5);
+  assert.equal(validateRssDraft({ relay, feeds: '文'.repeat(11) + '|' + feed }).error, 'rssErrName');
+  assert.equal(validateRssDraft({ relay, feeds: feed + 'x'.repeat(193) }).error, 'rssErrUrl');
+  assert.equal(validateRssDraft({ relay: 'https://bad.invalid', feeds: raw }).relayInvalid, true);
+  assert.equal(validateRssDraft({ relay, key: 'x'.repeat(65), feeds: raw }).keyInvalid, true);
+  assert.equal(validateRssDraft({ relay, feeds: '' }).error, 'rssMissing');
+  assert.equal(validateRssDraft({ relay, feeds: Array(9).fill(feed).join('\n') }).error, 'rssLimit');
+});
+
+test('RSS global save includes the pending row and does not submit editor metadata', () => {
+  const edit = { index: 1, name: '', url: 'https://news.invalid/rss' };
+  const draft = { relay, feeds: line, edit };
+  assert.deepEqual(rssPayload(draft), { relay, key: '', feeds: line + '|news.invalid|' + edit.url });
+  assert.equal(validateRssDraft({ ...draft, edit: { ...edit, url: line.split('|')[1] } }).error, 'rssErrDup');
+  assert.equal(rssPayload({ ...draft, edit: { ...edit, name: '订阅', index: 0 } })?.feeds, '订阅|' + edit.url);
+  assert.equal(rssPayload({ ...draft, edit: { ...edit, url: '' } }), null);
+  assert.equal(rssPayload({ ...draft, edit: { ...edit, name: 'X|Y' } }), null);
+  assert.deepEqual(rssPayload({ relay, feeds: line, bulk: true }), { relay, key: '', feeds: line });
+});

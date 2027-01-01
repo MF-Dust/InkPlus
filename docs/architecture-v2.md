@@ -57,7 +57,9 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 
 `RssScreen` 从两种文件根列表进入，独占一代 WorkArena。源列表和文章列表共用 ListView。每次只读取当前文章的一个 1,792 B 窗口，TextPaginator 排版与合成器重绘消费同一段文字。阅读字库使用 8 槽缓存并沿用 Emergency Font 回退。回翻环形表保留最近 256 页的起点。打开普通浮层保留窗口，挂起时取消更新并释放工作区，恢复时回源列表重读订阅。RSS 不修改 BookState、PageIndex、续读和阅读统计（[ADR-0036](adr/0036-rss-reading.md)）。
 
-进入源列表后台更新首个源，改选时取消原任务，按所选源重新请求。`src/net/rss_sync.cpp` 在主循环中按工作区世代推进短时 STA，和时钟校时、天气同步、TransferMode 互斥。连接上限 15 秒，等待响应头 20 秒，正文 60 秒。每次最多处理 256 B 头、512 B 正文或 512 B 验证输入。连接和请求写入使用 SDK 同步调用，耗时需在设备测量。HTTP 会话只在下载期间分配。临时写流由工作区的 RssUpdate 持有，取消、错误和销毁时清理。发布前逐项验证连续偏移、完整长度和 UTF-8。重命名成功前原缓存始终可读。
+进入源列表后台更新首个源，改选时取消原任务，按所选源重新请求。每次进入每源自动尝试一次。A7RSS2 首次只取目录，按 12 字节 ID 请求单篇。A7RSS1 仍读取整包。缓存列表在更新期间可操作。1,792 B 窗口在下载与验证阶段暂存候选索引，RssUpdate 独立保留候选偏移，已发布的索引保持可见。打开正文先取消目录任务，单篇请求锁定行，成功后自动阅读，失败或取消回到原焦点（[ADR-0042](adr/0042-rss-on-demand.md)）。
+
+`src/net/rss_sync.cpp` 在主循环中按工作区世代推进短时 STA，和时钟校时、天气同步、TransferMode 互斥。连接上限 15 秒，等待响应头 20 秒，正文 60 秒。每次最多处理 256 B 头、512 B 正文或 512 B 正文验证输入。连接和请求写入使用 SDK 同步调用，耗时需在设备测量。HTTP 会话只在下载期间分配。临时写流由工作区的 RssUpdate 持有，取消、错误和销毁时清理。发布前验证目录或正文的身份、长度和 UTF-8，旧包还要逐项验证连续偏移。重命名成功前原缓存始终可读。
 
 A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对、HTTP 路由和 LittleFS。监听仅在传书期间开放于 `127.0.0.1:8080`，出站天气与 RSS 使用本机样本，模拟 Flash 独立保存（[ADR-0037](adr/0037-a7-sim-network.md)）。
 
@@ -100,7 +102,8 @@ A7 LX106 的 `a7_sim` 构建通过虚拟 TCP 外设复用 TransferMode 的配对
 | `/var/state/{books,weather,memo,wifi}` | 持久记录，`RecordStore` 主/备（`.old` + `.bak`）防断电损坏；壁纸为独立裸帧 `wallpaper.bin` |
 | `/var/state/rss.bin` | RecordStore 保存校验和、版本、中继和最多 8 个源。仅配对后的专用接口读写 |
 | `/var/state/image.bin` | RecordStore 保存最后一张成功解码图片的绝对 VFS 路径 |
-| `/var/cache/rss0` 至 `rss7` | 逐槽保存完整源地址和 A7RSS1 文章包。同目录的 `rss.tmp` 通过校验后一次替换，清理分页索引不删除订阅文章 |
+| `/var/cache/rss0` 至 `rss7` | 逐槽保存完整源地址和 A7RSS2 目录或 A7RSS1 整包。同目录的 `rss.tmp` 通过校验后一次替换，清理分页索引不删除订阅文章 |
+| `/var/cache/rssN.1` 与 `rssN.2` | 每源两个 A7RSS2 单篇缓存，精确匹配源地址与 ID，优先替换本次访问中较早读取的槽 |
 | `/var/cache/idx/` | 可重建 `PageIndex`，损坏时独立丢弃 |
 | `/books/`、`/fonts/`、`/mnt/mmcblk0pN/` | 仅此三类对 `FileBrowser` 与 `/api/fs` 开放；阅读期 MicroSD 严格只读 |
 

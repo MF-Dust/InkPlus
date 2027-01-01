@@ -439,12 +439,21 @@ export interface Messages {
     readonly hiddenSsid: string;
     readonly rss: string;
     readonly rssRelay: string;
+    readonly rssRelayHint: string;
     readonly rssKey: string;
     readonly rssKeyHint: string;
     readonly rssFeeds: string;
     readonly rssExample: string;
     readonly rssHint: string;
-    readonly rssInvalid: string;
+    readonly rssErrRelay: string;
+    readonly rssErrKey: string;
+    readonly rssMissing: string;
+    readonly rssLimit: string;
+    readonly rssErrName: string;
+    readonly rssErrUrl: string;
+    readonly rssUp: string;
+    readonly rssDown: string;
+    readonly rssEdit: string;
     readonly networkHint: string;
     readonly wifiSelected: (ssid:string) => string;
     readonly lblZone: string;
@@ -596,7 +605,7 @@ const _STR_KEYS: Record<string, string> = {
   files: "title,desc,sortAsc,sortDesc,moreActions,rootBooks,rootFonts,rootSd,sdUnavailable,bookProgress,bookNoState,mkdirHint,uploadHere,newFolder,search,sortName,sortSize,emptyDir,noMatch,badgeDir,actDownload,actRename,actPurge,mkdirTitle,mkdirPlaceholder,mkdirOk,mkdirFail,renameTitle,renameHint,renameOk,renameFail,downloadFail,cfmPurgeTitle,cfmRmdirTitle,delFail,purged,dropOverlay,loadFail,invalidPath,renaming,deleting,creatingDir,renamingBtn,readingDir,downloadingNow,autoUtf8,parentDir",
   fonts: "title,pageDesc,desc,nameTooLong,uploadBtn,uploadOk,badgeDefault,badgeInvalid,installSystem,cfmInstallSystemTitle,cfmInstallSystemMsg,installSystemOk,activeReading,activeUi,useReading,useUi,empty,switched,switchFail,switching,installing,installSystemFail,loading",
   standby: "cardTitle,desc,tabMemo,tabWallpaper,memoTitleLbl,memoTitlePh,memoBodyLbl,memoBodyPh,memoQrLbl,memoQrPh,memoSaveBtn,memoSaved,memoSaveFail,memoHint,memoOverLimit,wallPickBtn,wallDitherLbl,wallOptAtkinson,wallOptFs,wallOptBayer,wallThresholdLbl,wallInvertLbl,wallUploadBtn,wallClearBtn,wallUploaded,wallUploadFail,wallCleared,wallEmptyHint,cfmWallClearTitle,cfmWallClearMsg,wallSaveBtn,wallSavingBtn,memoSavingBtn,wallClearFail,wallFitLbl,wallFitCover,wallFitContain",
-  settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssInvalid,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
+  settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssRelayHint,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssErrRelay,rssErrKey,rssMissing,rssLimit,rssErrName,rssErrUrl,rssUp,rssDown,rssEdit,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
   ota: "title,desc,unsupportedEsp8266,pickBtn,startBtn,cfmTitle,ok,verifying,startBusy",
   aria: "sidebar,primaryNav,mobileNav,clearSearch",
   errors: "badRequest,unauthorized,csrfRequired,forbiddenPath,notFound,methodNotAllowed,crossMount,rateLimited,internal,unsupported,networkError,timeout,aborted",
@@ -998,13 +1007,22 @@ export const I18N: Record<LocaleCode, Messages> = {
       "连网时自动校时",
       "(隐藏网络)",
       "RSS 订阅",
-      "A7RSS1 中继地址 (HTTP)",
+      "RSS 中继地址 (HTTP)",
+      "A7RSS2 先取标题，点开再取正文。旧版 A7RSS1 仍下载整包。",
       "中继密钥",
       "留空保留同一中继的密钥。仅限可信网络，密钥和订阅地址以明文传输。",
       "订阅源",
-      "名称 | 订阅地址",
-      "最多 8 个，支持批量文本粘贴",
-      "请检查中继、密钥、订阅格式和长度。",
+      "每行填写网址或 名称|网址",
+      "在“网络与校时”选好 Wi-Fi。保存后退出传书，打开“文件 -> RSS 阅读”。",
+      "请填 http:// 地址，不含端口或查询参数，限 127 字符",
+      "限 64 位字母、数字、下划线或连字符",
+      "添加订阅，或清空中继和密钥",
+      "最多 8 个订阅源",
+      "名称限 30 字节，不能含 |",
+      "请填 HTTP(S) 网址，最多 192 个 ASCII 字符",
+      "上移",
+      "下移",
+      "编辑",
       "在这里添加 Wi-Fi。也可在设备的“系统与硬件”中选择已保存的网络。",
       "固定时区偏移",
       "外部 RTC 芯片",
@@ -1096,7 +1114,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "文本模式",
       "列表模式",
       "名称（可选）",
-      "https://... | 名称|网址",
+      "订阅网址或 名称|网址",
       "订阅已存在",
       "无线固件升级 (OTA)",
       "上传适配当前设备的 .bin 固件文件。升级期间请保持供电稳定，完成后将自动重启并保留配置与书库。",
@@ -1552,13 +1570,22 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Auto Time Sync on STA Connect",
       "(hidden network)",
       "RSS subscriptions",
-      "A7RSS1 relay address (HTTP)",
+      "RSS relay (HTTP)",
+      "A7RSS2 loads text on demand. A7RSS1 downloads the full feed.",
       "Relay key",
-      "Leave blank to keep the key for the same relay. Only use trusted networks. The key and feed URLs travel in plain text.",
+      "Blank keeps the same relay’s key. Use trusted Wi-Fi only. Keys and URLs are sent in plain text.",
       "Feeds",
-      "Feed name | URL",
-      "Max 8 feeds or paste in text mode.",
-      "Check the relay, key, feed format and length.",
+      "One URL or Name|URL per line",
+      "Save and exit transfer. Open Files -> RSS reader on Wi-Fi.",
+      "Use http:// without a port or query, up to 127 characters",
+      "Up to 64 letters, digits, _ or -",
+      "Add a feed or clear the relay and key to unsubscribe",
+      "Up to 8 feeds",
+      "Use up to 30 bytes without |",
+      "Use an HTTP(S) URL up to 192 ASCII characters",
+      "Move up",
+      "Move down",
+      "Edit",
       "Add Wi-Fi here. You can also choose a saved network under System & Hardware on the device.",
       "Fixed UTC Offset",
       "External RTC Chip",
@@ -1650,7 +1677,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Text mode",
       "List mode",
       "Name (opt.)",
-      "https://... | Name|URL",
+      "Feed URL or Name|URL",
       "Already added",
       "Wireless Firmware Update (OTA)",
       "Upload a compiled .bin firmware image for this device. Keep power steady; reboots automatically preserving settings and library.",

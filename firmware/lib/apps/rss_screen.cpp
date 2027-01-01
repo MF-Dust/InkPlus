@@ -15,7 +15,6 @@ using services::i18n::tr;
 void showList(RssWorkspace& ws, ScreenContext& ctx, bool articles, uint16_t selected) {
     ws.articles = articles;
     ws.reading = false;
-    ws.phase = ws.shownPhase = RssPhase::kIdle;
     const core::Rect curVp = ctx.compositor.viewport();
     const core::Rect listVp = curVp.h > curVp.w ? core::Rect{curVp.x, curVp.y, curVp.h, curVp.w} : curVp;
     const int16_t barH = compositor::SystemBar::heightFor(listVp);
@@ -28,14 +27,45 @@ void showList(RssWorkspace& ws, ScreenContext& ctx, bool articles, uint16_t sele
     ctx.compositor.invalidate(listArea);
 }
 
-void loadFeed(RssWorkspace& ws, ScreenContext& ctx) {
-    services::rssCachePath(ws.slot, ws.path);
-    ws.index.open(ctx.vfs, ws.path, ws.feeds[ws.slot].url);
-    showList(ws, ctx, true, ws.index.count ? 1 : 0);
-}
-
 bool canUpdate(const ScreenContext& ctx) {
     return ctx.config.wifiSsid[0] && (ctx.state.boardCaps & core::kCapWifi);
+}
+
+void loadFeed(RssWorkspace& ws, ScreenContext& ctx) {
+    // A new packet may have inserted articles ahead of the focused one.
+    const uint16_t old = ws.articles ? ws.list.selected() : 0;
+    char title[sizeof(ws.index.rows[0])]{};
+    char date[6]{};
+    const bool byId = ws.index.onDemand();
+    if (old) {
+        std::strcpy(title, byId ? ws.index.id(old - 1) : ws.index.title(old - 1));
+        std::strcpy(date, ws.index.date(old - 1));
+    }
+    services::rssCachePath(ws.slot, ws.path);
+    ws.index.open(ctx.vfs, ws.path, ws.feeds[ws.slot].url);
+    uint16_t selected = ws.index.count ? 1 : 0;
+    for (uint8_t i = 0; old && byId == ws.index.onDemand() && i < ws.index.count; ++i) {
+        if (byId ? !std::strcmp(title, ws.index.id(i)) :
+                   (!std::strcmp(title, ws.index.title(i)) && !std::strcmp(date, ws.index.date(i)))) {
+            selected = i + 1;
+            break;
+        }
+    }
+    ws.offline = !canUpdate(ctx);
+    showList(ws, ctx, true, selected);
+}
+
+void invalidateStatus(const RssWorkspace& ws, ScreenContext& ctx) {
+    if (!ws.articles) ctx.compositor.invalidate(ws.list.rowRect(ws.slot));
+    else if (ws.index.count && !ws.fetchingBank) ctx.compositor.invalidate(ws.list.rowRect(0));
+    else ctx.compositor.invalidate(ws.list.area());
+}
+
+void stopUpdate(RssWorkspace& ws, ScreenContext& ctx) {
+    ws.update.cancel();
+    ws.phase = ws.shownPhase = RssPhase::kIdle;
+    invalidateStatus(ws, ctx);
+    ws.fetchingBank = 0;
 }
 
 void requestUpdate(RssWorkspace& ws, ScreenContext& ctx) {
@@ -44,9 +74,24 @@ void requestUpdate(RssWorkspace& ws, ScreenContext& ctx) {
                                                    StrId::kWeatherErrNoWifi)));
         return;
     }
+    if (!ws.fetchingBank) {
+        ws.attempted |= 1u << ws.slot;
+        ws.failed &= ~(1u << ws.slot);
+    }
     ws.shownKb = 0;
     ws.shownPhase = ws.phase = RssPhase::kRequested;
-    ctx.compositor.invalidate(ctx.compositor.contentRect());
+    invalidateStatus(ws, ctx);
+}
+
+void updateProgress(RssWorkspace& ws, ScreenContext& ctx) {
+    const auto kb = (ws.update.received() + 1023u) / 1024u;
+    if (ws.phase == ws.shownPhase &&
+        (ws.phase != RssPhase::kDownloading || kb == ws.shownKb ||
+         (ws.shownKb && ctx.state.nowMs - ws.lastProgressMs < 1500u))) return;
+    ws.shownPhase = ws.phase;
+    ws.shownKb = ws.phase == RssPhase::kDownloading ? kb : 0;
+    ws.lastProgressMs = ctx.state.nowMs;
+    invalidateStatus(ws, ctx);
 }
 
 gfx::FontRenderer textFont(const RssWorkspace& ws) {
@@ -65,7 +110,7 @@ void readPage(RssWorkspace& ws, ScreenContext& ctx, uint16_t offset, bool wantPo
     const core::Rect area{targetVp.x, static_cast<int16_t>(targetVp.y + barH),
                           targetVp.w, static_cast<int16_t>(targetVp.h - barH)};
     auto& win = ws.window;
-    const size_t left = ws.index.offsets[ws.list.selected()] - offset;
+    const size_t left = ws.article.end - offset;
     const size_t want = left < sizeof(win.bytes) ? left : sizeof(win.bytes);
     auto* bytes = reinterpret_cast<uint8_t*>(win.bytes);
     win.length = want;
@@ -104,7 +149,39 @@ void readPage(RssWorkspace& ws, ScreenContext& ctx, uint16_t offset, bool wantPo
     ctx.compositor.invalidate(area);
 }
 
-void startArticle(RssWorkspace& ws, ScreenContext& ctx, bool wantPortrait) {
+void startArticle(RssWorkspace& ws, ScreenContext& ctx, bool wantPortrait, bool downloaded = false) {
+    const uint16_t row = ws.list.selected();
+    if (ws.index.onDemand()) {
+        ws.reading = false;
+        const auto* id = ws.index.id(row - 1);
+        auto& last = ws.lastBank[ws.slot];
+        uint8_t bank = 1;
+        for (; bank <= 2; ++bank) {
+            services::rssCachePath(ws.slot, ws.path, bank);
+            if (ws.article.open(ctx.vfs, ws.path, ws.feeds[ws.slot].url, id,
+                                ws.window.bytes, sizeof(ws.window.bytes))) break;
+        }
+        if (bank > 2) {
+            if (downloaded || !canUpdate(ctx)) {
+                ctx.compositor.invalidate(ws.list.area());
+                ctx.commands.push(core::Command::toast(tr(services::i18n::langFromConfig(ctx.config.locale),
+                    downloaded ? StrId::kFilesOpenFailed : StrId::kRssOffline)));
+                return;
+            }
+            // After re-entry the in-memory recency hint is gone. Fill the
+            // second slot before evicting the sole cached article.
+            if (!last && !ctx.vfs.exists(ws.path)) {
+                services::rssCachePath(ws.slot, ws.path, 1);
+                if (ctx.vfs.exists(ws.path)) last = 1;
+            }
+            ws.fetchingBank = last == 1 ? 2 : 1;
+            requestUpdate(ws, ctx);
+            return;
+        }
+        last = bank;
+    } else {
+        ws.article = {ws.index.offsets[row - 1], ws.index.offsets[row]};
+    }
     if (!ws.font.isOpen()) {
         const char* paths[]{ctx.config.readingFontPath, vfs::kSystemDefaultFont};
         for (const auto* path : paths) {
@@ -113,7 +190,7 @@ void startArticle(RssWorkspace& ws, ScreenContext& ctx, bool wantPortrait) {
         }
     }
     ws.firstPage = ws.pageNo = 0;
-    readPage(ws, ctx, ws.index.offsets[ws.list.selected() - 1], wantPortrait);
+    readPage(ws, ctx, ws.article.start, wantPortrait);
 }
 
 void drawPage(const RssWorkspace& ws, gfx::Canvas& canvas, const gfx::FontRenderer& ui,
@@ -134,8 +211,8 @@ void drawPage(const RssWorkspace& ws, gfx::Canvas& canvas, const gfx::FontRender
         }
     }
     const unsigned item = ws.list.selected();
-    const unsigned start = ws.index.offsets[item - 1];
-    const unsigned pct = (ws.next - start) * 100u / (ws.index.offsets[item] - start);
+    const unsigned start = ws.article.start;
+    const unsigned pct = (ws.next - start) * 100u / (ws.article.end - start);
     char status[24];
     INKSLIP_SNPRINTF_P(status, sizeof(status), INKSLIP_PSTR("%u/%u  %u%%"), item, unsigned(ws.index.count), pct);
     const int16_t right = x + width - ui.measureText(status);
@@ -180,9 +257,7 @@ bool RssScreen::persistBeforeModeChange(ScreenContext& ctx) {
     // Sleep saves the last app before onSuspend. Release the writer first
     // and leave the cached list usable if that save vetoes the transition.
     if (auto* ws = workspace(); ws && ws->update.writing()) {
-        ws->update.cancel();
-        if (ws->articles) loadFeed(*ws, ctx);
-        else showList(*ws, ctx, false, ws->list.selected());
+        stopUpdate(*ws, ctx);
     }
     return true;
 }
@@ -202,37 +277,43 @@ void RssScreen::onEvent(const core::Event& ev, ScreenContext& ctx) {
     auto& ws = *active;
     using core::Action;
     const Action a = ev.type == core::EventType::kAction ? ev.data.action : Action::kNone;
-    if (!ws.articles && ws.phase != RssPhase::kIdle) {
-        // Refresh the first subscription without taking focus from the feed list.
-        if (ws.phase == RssPhase::kFailed || ws.phase == RssPhase::kSuccess) {
-            ws.fresh = ws.phase == RssPhase::kSuccess;
-            ws.phase = ws.shownPhase = RssPhase::kIdle;
-            ctx.compositor.invalidate(ctx.compositor.contentRect());
-        } else if (a == Action::kConfirm) {
-            if (ws.list.selected() == ws.slot) {
-                ws.articles = true;
-                ctx.compositor.invalidate(ctx.compositor.contentRect());
-                return;
+    if (ws.fetchingBank) {
+        const auto phase = ws.phase;
+        if (phase == RssPhase::kSuccess || phase == RssPhase::kFailed || a == Action::kBack) {
+            stopUpdate(ws, ctx);
+            if (phase == RssPhase::kSuccess && a != Action::kBack) {
+                startArticle(ws, ctx, portrait_, true);
+                if (portrait_) ctx.compositor.invalidateFull(false);
+            } else if (phase == RssPhase::kFailed) {
+                ctx.commands.push(core::Command::toast(tr(lang_, StrId::kRssArticleFailed)));
             }
-            ws.update.cancel();
-            ws.phase = ws.shownPhase = RssPhase::kIdle;
-        }
-    }
-    if (ws.articles && ws.phase != RssPhase::kIdle) {
-        if (ws.phase == RssPhase::kSuccess || ws.phase == RssPhase::kFailed || a == Action::kBack) {
-            if (ws.phase == RssPhase::kFailed) ctx.commands.push(core::Command::toast(tr(lang_, StrId::kRssFailed)));
-            ws.update.cancel();
-            loadFeed(ws, ctx);
-        } else if (ws.phase != ws.shownPhase ||
-                   (ws.phase == RssPhase::kDownloading &&
-                    (!ws.shownKb || ctx.state.nowMs - ws.lastProgressMs >= 1500u) &&
-                    ws.shownKb != (ws.update.received() + 1023u) / 1024u)) {
-            ws.shownPhase = ws.phase;
-            ws.shownKb = (ws.update.received() + 1023u) / 1024u;
-            ws.lastProgressMs = ctx.state.nowMs;
-            ctx.compositor.invalidate(ctx.compositor.contentRect());
+        } else {
+            updateProgress(ws, ctx);
         }
         return;
+    }
+    if (ws.phase == RssPhase::kSuccess || ws.phase == RssPhase::kFailed) {
+        const bool published = ws.phase == RssPhase::kSuccess;
+        if (!published) ws.failed |= 1u << ws.slot;
+        stopUpdate(ws, ctx);
+        if (ws.articles && published) {
+            loadFeed(ws, ctx);
+            // A confirm queued against the previous list must not open a different article.
+            if (a == Action::kConfirm) return;
+        }
+    } else if (ws.articles && ws.phase != RssPhase::kIdle) {
+        if (a == Action::kBack || (a == Action::kConfirm && ws.index.count)) {
+            // Reading reuses the network scratch window. Retire the writer first.
+            stopUpdate(ws, ctx);
+            if (!ws.list.selected() && ws.index.count) {
+                ctx.compositor.invalidate(ws.list.setSelected(1).damage);
+                return;
+            }
+            if (a == Action::kBack) return;
+        } else {
+            updateProgress(ws, ctx);
+            if (!ws.index.count) return;
+        }
     }
     if (a == Action::kBack) {
         if (ws.reading) {
@@ -254,14 +335,18 @@ void RssScreen::onEvent(const core::Event& ev, ScreenContext& ctx) {
             } else {
                 ctx.commands.push(core::Command::toast(tr(lang_, StrId::kRssLimit)));
             }
-        } else if (a == Action::kNext && ws.next < ws.index.offsets[ws.list.selected()]) {
+        } else if (a == Action::kNext && ws.next < ws.article.end) {
             if (++ws.pageNo - ws.firstPage == ws.kHistory) ++ws.firstPage;
             readPage(ws, ctx, ws.next, portrait_);
         } else if (a == Action::kNext || a == Action::kConfirm) {
             if (ws.list.selected() < ws.index.count) {
                 ws.list.moveFocus(1);
                 startArticle(ws, ctx, portrait_);
-                char msg[48]{};
+                if (!ws.reading) {
+                    if (portrait_) ctx.compositor.invalidateFull(false);
+                    return;
+                }
+                char msg[80]{};
                 std::snprintf(msg, sizeof(msg), tr(lang_, StrId::kRssNextArticleFmt),
                               static_cast<unsigned>(ws.list.selected()),
                               static_cast<unsigned>(ws.index.count),
@@ -280,13 +365,13 @@ void RssScreen::onEvent(const core::Event& ev, ScreenContext& ctx) {
         if (!ws.count) {
             ctx.commands.push(core::Command::simple(core::CommandType::kEnterTransfer));
         } else if (!ws.articles) {
-            const bool refreshed = ws.fresh && ws.slot == ws.list.selected();
-            ws.fresh = false;
+            if (ws.phase != RssPhase::kIdle && ws.slot != ws.list.selected()) {
+                ws.attempted &= ~(1u << ws.slot);
+                stopUpdate(ws, ctx);
+            }
             ws.slot = ws.list.selected();
             loadFeed(ws, ctx);
-            if (!refreshed && (!ws.index.count || canUpdate(ctx))) {
-                requestUpdate(ws, ctx);
-            }
+            if (!ws.offline && !(ws.attempted & (1u << ws.slot))) requestUpdate(ws, ctx);
         } else if (!ws.list.selected()) {
             requestUpdate(ws, ctx);
         } else {
@@ -308,33 +393,50 @@ void RssScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     if (!ws->count) {
         uikit::drawEmptyState(canvas, font, area, gfx::icons::kBookOpen24,
                               tr(lang_, StrId::kRssEmpty), tr(lang_, StrId::kRssSetup));
-    } else if (ws->articles && ws->shownPhase != RssPhase::kIdle) {
-        const auto phase = ws->shownPhase;
-        char progress[64];
-        const char* message = tr(lang_, phase == RssPhase::kWaiting ? StrId::kRssWait :
-                                      phase == RssPhase::kChecking ? StrId::kRssCheck : StrId::kTransferConnecting);
+        return;
+    }
+    if (ws->reading) {
+        drawPage(*ws, canvas, font, contentArea);
+        return;
+    }
+    const auto phase = ws->shownPhase;
+    const bool updating = phase != RssPhase::kIdle;
+    const bool failed = ws->failed & (1u << ws->slot);
+    char progress[48];
+    const char* message = nullptr;
+    if (ws->articles && updating) {
         if (phase == RssPhase::kDownloading) {
             std::snprintf(progress, sizeof(progress), tr(lang_, StrId::kRssLoad), unsigned(ws->shownKb));
             message = progress;
+        } else {
+            message = tr(lang_, phase == RssPhase::kWaiting ? StrId::kRssWait :
+                                phase == RssPhase::kChecking ? StrId::kRssCheck : StrId::kTransferConnecting);
         }
-        uikit::drawEmptyState(canvas, font, area, gfx::icons::kTransfer24,
-                              message, ws->feeds[ws->slot].name);
-    } else if (ws->reading) {
-        drawPage(*ws, canvas, font, contentArea);
-    } else {
-        char article[sizeof(ws->index.rows[0])];
-        ws->list.render(canvas, font, damage, [&](uint16_t i) -> uikit::ListItemView {
-            if (!ws->articles) {
-                const bool updating = ws->phase != RssPhase::kIdle && i == ws->slot;
-                return {ws->feeds[i].name, updating ? tr(lang_, StrId::kWeatherSyncingTag) : nullptr,
-                        gfx::icons::kGlobe16, false, true};
-            }
-            if (!i) return {tr(lang_, StrId::kRssRefresh), nullptr, gfx::icons::kRefreshCw16};
-            INKSLIP_SNPRINTF_P(article, sizeof(article), INKSLIP_PSTR("%02u  %s"),
-                               static_cast<unsigned>(i), ws->index.title(i - 1));
-            return {article, ws->index.date(i - 1)};
-        });
     }
+    if (ws->articles && (!ws->index.count || ws->fetchingBank)) {
+        const auto hint = updating ? StrId::kRssCancelHint :
+                          ws->offline ? StrId::kRssWifiHint : StrId::kRssRetry;
+        uikit::drawEmptyState(canvas, font, area, gfx::icons::kTransfer24,
+                              updating ? message : tr(lang_, failed ? StrId::kRssFailed : StrId::kRssNoCache),
+                              tr(lang_, hint));
+        return;
+    }
+    char article[sizeof(ws->index.rows[0])];
+    ws->list.render(canvas, font, damage, [&](uint16_t i) -> uikit::ListItemView {
+        if (!ws->articles) {
+            const char* status = updating && i == ws->slot ? tr(lang_, StrId::kWeatherSyncingTag) :
+                                 (ws->failed & (1u << i)) ? tr(lang_, StrId::kRssFailed) : nullptr;
+            return {ws->feeds[i].name, status, gfx::icons::kGlobe16, false, true};
+        }
+        if (!i) {
+            if (updating) return {tr(lang_, StrId::kCommonCancel), message, gfx::icons::kRefreshCw16};
+            return {tr(lang_, StrId::kRssRefresh), failed ? tr(lang_, StrId::kRssCached) : nullptr,
+                    gfx::icons::kRefreshCw16};
+        }
+        INKSLIP_SNPRINTF_P(article, sizeof(article), INKSLIP_PSTR("%02u  %s"),
+                           static_cast<unsigned>(i), ws->index.title(i - 1));
+        return {article, ws->index.date(i - 1)};
+    });
 }
 
 }  // namespace apps

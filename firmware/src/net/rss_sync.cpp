@@ -37,9 +37,10 @@ bool sendRequest(TcpClient& client, RssWorkspace& ws) {
     constexpr size_t requestCap = sizeof(scratch) - encodedCap;
     char* encoded = scratch + requestCap;
     if (!services::urlEncodePercent(ws.feeds[ws.slot].url, encoded, encodedCap)) return false;
+    const char* id = ws.requestedId();
     const int n = INKSLIP_SNPRINTF_P(scratch, requestCap,
-        INKSLIP_PSTR("GET %s?k=%s&u=%s HTTP/1.0\r\nHost: %s\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"),
-        path ? path : "/", ws.config.key, encoded, host);
+        INKSLIP_PSTR("GET %s?k=%s&u=%s%s%s HTTP/1.0\r\nHost: %s\r\nUser-Agent: InkSlip/2\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"),
+        path ? path : "/", ws.config.key, encoded, id ? "&id=" : "", id ? id : "", host);
     if (n <= 0 || size_t(n) >= requestCap) return false;
 #if defined(FIRMWARE_TARGET_ESP8266)
     client.setTimeout(3000u);
@@ -108,7 +109,8 @@ bool advance(Session& s, RssWorkspace& ws, vfs::MountTable& fs, uint32_t now) {
                 if (!acceptHeader(s, line)) return false;
                 s.lineBytes = 0;
             } else {
-                if (!s.statusOk || !ws.update.begin(fs, ws.feeds[ws.slot].url)) return false;
+                if (!s.statusOk || !ws.update.begin(fs, ws.feeds[ws.slot].url,
+                                                   ws.requestedId(), ws.fetchingBank)) return false;
                 ws.phase = RssPhase::kDownloading;
                 s.deadline = now + 60000;
                 return true;
@@ -124,7 +126,8 @@ bool advance(Session& s, RssWorkspace& ws, vfs::MountTable& fs, uint32_t now) {
     }
     if (client.connected()) return true;
     if (s.expected && ws.update.received() != s.expected) return false;
-    if (!ws.update.finish(ws.feeds[ws.slot].url, ws.index)) return false;
+    static_assert(sizeof(ws.window.bytes) >= sizeof(services::RssIndex::rows));
+    if (!ws.update.finish(ws.feeds[ws.slot].url, ws.window.bytes, sizeof(ws.window.bytes))) return false;
     ws.phase = RssPhase::kChecking;
     return true;
 }
@@ -161,7 +164,7 @@ bool tickRssSync(runtime::WorkArena& arena, vfs::MountTable& fs, const services:
         ws->phase = RssPhase::kConnecting;
     } else if (ws->phase == RssPhase::kChecking) {
         using Result = services::RssUpdate::Result;
-        const auto result = ws->update.verifyStep(ws->index, ws->slot, ws->window.bytes, 512);
+        const auto result = ws->update.verifyStep(ws->slot, ws->window.bytes, 512);
         if (result != Result::kPending)
             ws->phase = result == Result::kPublished ? RssPhase::kSuccess : RssPhase::kFailed;
     } else if (session) {

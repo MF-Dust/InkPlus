@@ -81,10 +81,35 @@ function forwardHttpRequest({ hostname, port, reqPath }, onDone) {
 }
 
 // Local fixtures for offline relay/weather tests.
-function simulateResponse(hostname) {
+// Derive the directory and single-article packets from the same offline fixture.
+function rssPacket(id) {
+  const count = Number(sample.toString('ascii', 7, 9));
+  const rows = [];
+  let text = Buffer.alloc(0);
+  for (let i = 0; i < count; i++) {
+    const row = Buffer.from(sample.subarray((i + 1) * 80, (i + 2) * 80));
+    const key = 'sim-' + String(i).padStart(8, '0');
+    if (id && id !== key) continue;
+    if (id) {
+      const offset = Number(row.toString('ascii', 0, 6));
+      text = sample.subarray(offset, offset + Number(row.toString('ascii', 7, 12)));
+    }
+    row.write(key, 0, 'ascii');
+    rows.push(row);
+  }
+  if (!rows.length) return null;
+  const size = 80 + rows.length * 80 + text.length;
+  const head = Buffer.from(sample.subarray(0, 80));
+  head.write('A7RSS2 ' + String(rows.length).padStart(2, '0') + ' ' + String(size).padStart(6, '0'));
+  return Buffer.concat([head, ...rows, text]);
+}
+
+function simulateResponse(hostname, reqPath) {
   let body;
   if (hostname === 'relay.sim') {
-    body = sample;
+    const query = new URL(reqPath, 'http://relay.sim').searchParams;
+    body = rssPacket(query.get('id'));
+    if (!body) return errorResponse('404 Not Found');
   } else if (hostname === 'weather.sim') {
     body = Buffer.from(JSON.stringify({
       city: 'InkSlip', condition: 'Clear', condCode: 1, tempTenths: 235, humidityPct: 60,
@@ -160,7 +185,7 @@ class Channel {
         this.input = errorResponse('400 Bad Request');
         this.offset = 0;
       } else {
-        const simulated = simulateResponse(parsed.hostname);
+        const simulated = simulateResponse(parsed.hostname, parsed.reqPath);
         if (simulated) {
           this.input = simulated;
           this.offset = 0;

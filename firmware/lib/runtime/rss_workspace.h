@@ -9,7 +9,7 @@
 
 namespace runtime {
 
-// A page window, also used as network scratch while the list is hidden.
+// A page window, also used as network scratch until an article is opened.
 // Layout and drawing consume exactly the same bytes even after an Overlay.
 struct RssWindow final : core::IReadStream {
     char bytes[1792];
@@ -31,6 +31,10 @@ struct RssWorkspace {
     services::RssFeed feeds[services::RssConfig::kMaxFeeds];
     services::RssIndex index;
     services::RssUpdate update;
+    services::RssArticle article;
+    uint8_t lastBank[services::RssConfig::kMaxFeeds]{};
+    uint8_t fetchingBank = 0;  // Nonzero locks the selected row until cancel or publication.
+    const char* requestedId() const { return fetchingBank ? index.id(list.selected() - 1) : nullptr; }
     RssWindow window;
     reader::PageLayout page;
     gfx::EmergencyFont emergency;
@@ -46,7 +50,10 @@ struct RssWorkspace {
     uint8_t slot = 0;
     uint8_t fontPx = 0;
     uint8_t stepPx = 0;
-    bool fresh = false;
+    static_assert(services::RssConfig::kMaxFeeds <= 8);
+    uint8_t attempted = 0;  // One automatic request per feed per visit.
+    uint8_t failed = 0;
+    bool offline = false;
     bool articles = false;
     bool reading = false;
     char path[24];

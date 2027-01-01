@@ -6,6 +6,7 @@ export type SettingsTabKey =
   | 'display'
   | 'time'
   | 'network'
+  | 'rss'
   | 'power'
   | 'hardware'
   | 'system';

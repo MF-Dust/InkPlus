@@ -82,7 +82,9 @@ int main() {
         WiFi.connected = true;
         assert(tick() && ws.phase == Phase::kWaiting);
         assert(tick());
-        assert(WiFiClient::request.find("GET /rss?k=&u=https:%2F%2Ffeed.invalid%2F%3Fa%3D1%26b%3D2 ") == 0);
+        const std::string target = "GET /rss?k=&u=https:%2F%2Ffeed.invalid%2F%3Fa%3D1%26b%3D2";
+        const auto suffix = ws.fetchingBank ? std::string("&id=") + ws.requestedId() : std::string();
+        assert(WiFiClient::request.find(target + suffix + " HTTP/1.0\r\n") == 0);
     };
     auto finish = [&](Phase expected) {
         unsigned steps = 0;
@@ -122,6 +124,39 @@ int main() {
     WiFiClient::holdOpen = false;
     start("HTTP/1.0 200 OK\r\n\r\n" + packet);
     finish(Phase::kSuccess);
+    const std::string list = "A7RSS2 02 000240 " + std::string(62, ' ') + "\n" +
+        "article-0001 12-25 " + std::string(60, 'a') + "\narticle-0002 12-26 " + std::string(60, 'b') + "\n";
+    const std::string detail = "A7RSS2 01 000166 " + std::string(62, ' ') + "\n" + list.substr(80, 80) + "Hello\n";
+    auto response = [](const std::string& data) {
+        return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(data.size()) + "\r\n\r\n" + data;
+    };
+    start(response(list));
+    finish(Phase::kSuccess);
+    assert(ws.index.open(fs, path, ws.feeds[0].url) && ws.index.onDemand() && ws.index.count == 2);
+    const auto titles = flash.files.at(path);
+    ws.list.configure({0, 0, 296, 100}, 3);
+    ws.list.setSelected(1);
+    ws.fetchingBank = 1;
+    start(response(detail));
+    finish(Phase::kSuccess);
+    char articlePath[24];
+    services::rssCachePath(0, articlePath, 1);
+    assert(ws.article.open(fs, articlePath, ws.feeds[0].url, ws.requestedId(),
+                           ws.window.bytes, sizeof(ws.window.bytes)));
+    const auto cached = flash.files.at(articlePath);
+    assert(cached.substr(ws.article.start, ws.article.end - ws.article.start) == detail.substr(160));
+    ws.list.setSelected(2);
+    for (const auto& bad : {detail, list, packet}) {
+        start(response(bad));
+        finish(Phase::kFailed);
+        assert(flash.files.at(path) == titles && flash.files.at(articlePath) == cached);
+    }
+    assert(!ws.article.open(fs, articlePath, ws.feeds[0].url, ws.requestedId(),
+                            ws.window.bytes, sizeof(ws.window.bytes)));
+    ws.fetchingBank = 0;
+    start(ok + packet);
+    finish(Phase::kSuccess);
+    flash.remove(articlePath);
     start(ok + packet);
     assert(tick() && tick() && !flash.writing.empty());
     arena.release(handle);

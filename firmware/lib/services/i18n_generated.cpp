@@ -399,120 +399,127 @@ const uint16_t kStrings[kStrCount][kLangCount] I18N_PROGMEM = {
     {9752u, 9783u},
     {9814u, 9825u},
     {9836u, 9854u},
-    {9867u, 9899u},
-    {9929u, 9942u},
-    {9954u, 9973u},
-    {9991u, 10010u},
-    {10028u, 10041u},
-    {10059u, 10076u},
-    {10094u, 10122u},
-    {10144u, 10144u},
-    {10153u, 10166u},
+    {9867u, 9910u},
+    {9940u, 9953u},
+    {9965u, 10002u},
+    {10027u, 10073u},
+    {10098u, 10117u},
+    {10137u, 10168u},
+    {10193u, 10212u},
+    {10230u, 10243u},
+    {10258u, 10286u},
+    {10302u, 10321u},
+    {10339u, 10358u},
+    {10376u, 10389u},
+    {10407u, 10424u},
+    {10442u, 10470u},
+    {10492u, 10492u},
+    {10501u, 10514u},
 };
 
 const uint16_t kWeekdays[7][kLangCount] I18N_PROGMEM = {
-    {10178u, 10185u},
-    {10189u, 10196u},
-    {10200u, 10207u},
-    {10211u, 10218u},
-    {10222u, 10229u},
-    {10233u, 10240u},
-    {10244u, 10251u},
+    {10526u, 10533u},
+    {10537u, 10544u},
+    {10548u, 10555u},
+    {10559u, 10566u},
+    {10570u, 10577u},
+    {10581u, 10588u},
+    {10592u, 10599u},
 };
 
 const uint16_t kWeatherConds[kWeatherCondCount][kLangCount] I18N_PROGMEM = {
-    {10255u, 6757u},
-    {10259u, 10266u},
-    {10273u, 10277u},
-    {10286u, 10290u},
-    {10294u, 10304u},
-    {10312u, 10319u},
-    {10324u, 10331u},
-    {10342u, 10346u},
-    {10351u, 10358u},
-    {10366u, 10373u},
-    {10383u, 10393u},
-    {10399u, 10406u},
+    {10603u, 6757u},
+    {10607u, 10614u},
+    {10621u, 10625u},
+    {10634u, 10638u},
+    {10642u, 10652u},
+    {10660u, 10667u},
+    {10672u, 10679u},
+    {10690u, 10694u},
+    {10699u, 10706u},
+    {10714u, 10721u},
+    {10731u, 10741u},
+    {10747u, 10754u},
 };
 
 const uint16_t kWeatherDays[kWeatherDayCount][kLangCount] I18N_PROGMEM = {
-    {10412u, 10419u},
-    {10425u, 10432u},
-    {10437u, 10444u},
+    {10760u, 10767u},
+    {10773u, 10780u},
+    {10785u, 10792u},
 };
 
-const uint16_t kDurMinFmts[kLangCount] I18N_PROGMEM = {10450u, 10457u};
+const uint16_t kDurMinFmts[kLangCount] I18N_PROGMEM = {10798u, 10805u};
 
-const uint16_t kDurHourMinFmts[kLangCount] I18N_PROGMEM = {9280u, 10462u};
+const uint16_t kDurHourMinFmts[kLangCount] I18N_PROGMEM = {9280u, 10810u};
 
-const uint16_t kLunarLeapPrefixes[kLangCount] I18N_PROGMEM = {10474u, 10478u};
+const uint16_t kLunarLeapPrefixes[kLangCount] I18N_PROGMEM = {10822u, 10826u};
 
 const uint16_t kLunarFestivals[kLunarFestCount][kLangCount] I18N_PROGMEM = {
-    {10480u, 10487u},
-    {10497u, 10504u},
-    {10519u, 10529u},
-    {10542u, 10552u},
-    {10564u, 10571u},
-    {10576u, 10586u},
-    {10597u, 10607u},
+    {10828u, 10835u},
+    {10845u, 10852u},
+    {10867u, 10877u},
+    {10890u, 10900u},
+    {10912u, 10919u},
+    {10924u, 10934u},
+    {10945u, 10955u},
 };
 
 const uint16_t kLunarMonths[12][kLangCount] I18N_PROGMEM = {
-    {10620u, 10627u},
-    {10631u, 10638u},
-    {10642u, 10649u},
-    {10653u, 10660u},
-    {10664u, 10671u},
-    {10675u, 10682u},
-    {10686u, 10693u},
-    {10697u, 10704u},
-    {10708u, 10715u},
-    {10719u, 10726u},
-    {10730u, 10737u},
-    {10741u, 10748u},
+    {10968u, 10975u},
+    {10979u, 10986u},
+    {10990u, 10997u},
+    {11001u, 11008u},
+    {11012u, 11019u},
+    {11023u, 11030u},
+    {11034u, 11041u},
+    {11045u, 11052u},
+    {11056u, 11063u},
+    {11067u, 11074u},
+    {11078u, 11085u},
+    {11089u, 11096u},
 };
 
 const uint16_t kLunarDays[30][kLangCount] I18N_PROGMEM = {
-    {10752u, 10759u},
-    {10762u, 10769u},
-    {10772u, 10779u},
-    {10782u, 10789u},
-    {10792u, 10799u},
-    {10802u, 10809u},
-    {10812u, 10819u},
-    {10822u, 10829u},
-    {10832u, 10839u},
-    {10842u, 10849u},
-    {10852u, 10859u},
-    {10862u, 10869u},
-    {10872u, 10879u},
-    {10882u, 10889u},
-    {10892u, 10899u},
-    {10902u, 10909u},
-    {10912u, 10919u},
-    {10922u, 10929u},
-    {10932u, 10939u},
-    {10942u, 10949u},
-    {10952u, 10959u},
-    {10962u, 10969u},
-    {10972u, 10979u},
-    {10982u, 10989u},
-    {10992u, 10999u},
-    {11002u, 11009u},
-    {11012u, 11019u},
-    {11022u, 11029u},
-    {11032u, 11039u},
-    {11042u, 11049u},
+    {11100u, 11107u},
+    {11110u, 11117u},
+    {11120u, 11127u},
+    {11130u, 11137u},
+    {11140u, 11147u},
+    {11150u, 11157u},
+    {11160u, 11167u},
+    {11170u, 11177u},
+    {11180u, 11187u},
+    {11190u, 11197u},
+    {11200u, 11207u},
+    {11210u, 11217u},
+    {11220u, 11227u},
+    {11230u, 11237u},
+    {11240u, 11247u},
+    {11250u, 11257u},
+    {11260u, 11267u},
+    {11270u, 11277u},
+    {11280u, 11287u},
+    {11290u, 11297u},
+    {11300u, 11307u},
+    {11310u, 11317u},
+    {11320u, 11327u},
+    {11330u, 11337u},
+    {11340u, 11347u},
+    {11350u, 11357u},
+    {11360u, 11367u},
+    {11370u, 11377u},
+    {11380u, 11387u},
+    {11390u, 11397u},
 };
 
-const uint16_t kSampleTitles[kLangCount] I18N_PROGMEM = {11052u, 11065u};
+const uint16_t kSampleTitles[kLangCount] I18N_PROGMEM = {11400u, 11413u};
 
 const uint16_t kSampleFallbackLines[5][kLangCount] I18N_PROGMEM = {
-    {11071u, 11110u},
-    {11139u, 11184u},
-    {11217u, 11256u},
-    {11279u, 11313u},
-    {11348u, 11381u},
+    {11419u, 11458u},
+    {11487u, 11532u},
+    {11565u, 11604u},
+    {11627u, 11661u},
+    {11696u, 11729u},
 };
 
 const char kTextPool[] I18N_PROGMEM =
@@ -1152,10 +1159,24 @@ const char kTextPool[] I18N_PROGMEM =
     "RSS reader" "\0"
     "暂无 RSS 订阅" "\0"
     "No RSS feeds" "\0"
-    "请在传书网页中设置 RSS" "\0"
-    "Set up RSS in the Web Console" "\0"
+    "确认进入传书，配对后添加订阅" "\0"
+    "Confirm to pair and add feeds" "\0"
     "更新订阅" "\0"
     "Update feed" "\0"
+    "此篇未缓存，请先选择 Wi-Fi" "\0"
+    "Not cached. Choose Wi-Fi" "\0"
+    "正文获取失败，请重试或更新订阅" "\0"
+    "Retry or update the feed" "\0"
+    "暂无离线文章" "\0"
+    "No offline articles" "\0"
+    "请先在设置中选择 Wi-Fi" "\0"
+    "Choose Wi-Fi in Settings" "\0"
+    "确认更新订阅" "\0"
+    "Confirm to update" "\0"
+    "返回取消" "\0"
+    "Back to cancel" "\0"
+    "更新失败，显示缓存" "\0"
+    "Failed - cached" "\0"
     "等待中继响应" "\0"
     "Waiting for relay" "\0"
     "正在下载 %u KB" "\0"
@@ -1327,7 +1348,7 @@ const char kTextPool[] I18N_PROGMEM =
     "Hold Right to confirm or open menu" "\0"
     "传书模式  HTTP API 配对码" "\0"
     "TransferMode  HTTP API pairing";
-static_assert(sizeof(kTextPool) == 11412u, "Expected UTF-8 translation bytes");
+static_assert(sizeof(kTextPool) == 11760u, "Expected UTF-8 translation bytes");
 
 #if INKSLIP_USE_PROGMEM
 constexpr size_t kTrSlotCount = 8u;

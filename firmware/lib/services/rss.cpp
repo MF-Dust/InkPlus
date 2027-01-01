@@ -92,37 +92,54 @@ uint8_t RssConfig::split(RssFeed* out) {
     return count;
 }
 
-void rssCachePath(uint8_t slot, char (&path)[24]) {
+void rssCachePath(uint8_t slot, char (&path)[24], uint8_t bank) {
+    if (bank) {
+        INKSLIP_SNPRINTF_P(path, sizeof(path), INKSLIP_PSTR("/var/cache/rss%u.%u"), unsigned(slot), unsigned(bank));
+        return;
+    }
     INKSLIP_SNPRINTF_P(path, sizeof(path), INKSLIP_PSTR("/var/cache/rss%u"), unsigned(slot));
 }
 
-bool RssIndex::open(const vfs::MountTable& fs, const char* path, const char* url) {
+namespace {
+bool readIndex(const vfs::MountTable& fs, const char* path, const char* url, uint8_t* bytes,
+               uint16_t (&offsets)[RssIndex::kMaxItems + 1], uint8_t& count,
+               const char* expectedId = nullptr) {
     count = 0;
     const auto st = fs.stat(path);
     const size_t prefix = std::strlen(url) + 1;
     if (!st.exists || st.isDir || prefix > RssConfig::kMaxUrl + 1 || st.size < prefix + 80 ||
-        st.size > prefix + kMaxBytes) return false;
+        st.size > prefix + RssIndex::kMaxBytes) return false;
     // Reuse the as-yet empty row storage to compare the exact source address.
-    auto* bytes = reinterpret_cast<uint8_t*>(rows);
     if (fs.readAt(path, 0, bytes, prefix) != prefix || std::memcmp(bytes, url, prefix)) return false;
     char h[80];
     if (fs.readAt(path, prefix, reinterpret_cast<uint8_t*>(h), 80) != 80 ||
         h[79] != '\n' || h[6] != ' ' || h[9] != ' ' || h[16] != ' ' || !printable(h, 79)) return false;
     h[6] = 0;
-    if (INKSLIP_PGM_STRCMP(h, INKSLIP_PSTR("A7RSS1"))) return false;
+    const bool v2 = !INKSLIP_PGM_STRCMP(h, INKSLIP_PSTR("A7RSS2"));
+    if (!v2 && (expectedId || INKSLIP_PGM_STRCMP(h, INKSLIP_PSTR("A7RSS1")))) return false;
     const int n = digits(h + 7, 2);
     const int total = digits(h + 10, 6);
-    if (n <= 0 || n > kMaxItems || total != int(st.size - prefix) ||
+    if (n <= 0 || n > RssIndex::kMaxItems || total != int(st.size - prefix) ||
         fs.readAt(path, prefix + 80, bytes, n * 80) != size_t(n * 80)) return false;
     int off = (n + 1) * 80;
+    if (v2 && (expectedId ? (n != 1 || total <= off) : total != off)) return false;
     for (int i = 0; i < n; ++i) {
-        char* r = rows[i];
-        const int length = digits(r + 7, 5);
-        if (r[6] != ' ' || r[12] != ' ' || r[18] != ' ' || r[79] != '\n' ||
-            digits(r, 6) != off || length <= 0 || length > total - off ||
+        char* r = reinterpret_cast<char*>(bytes + i * 80);
+        if (r[12] != ' ' || r[18] != ' ' || r[79] != '\n' ||
             !printable(r + 13, 5) || !printable(r + 19, 60)) return false;
-        offsets[i] = static_cast<uint16_t>(prefix + off);
-        off += length;
+        if (v2) {
+            for (int j = 0; j < 12; ++j) if (!gfx::isAsciiWordChar(r[j])) return false;
+            r[12] = 0;
+            for (int j = 0; j < i; ++j) if (!std::memcmp(r, bytes + j * 80, 12)) return false;
+            if (expectedId && std::strcmp(expectedId, r)) return false;
+            offsets[i] = expectedId ? static_cast<uint16_t>(prefix + off) : 0;
+            if (expectedId) off = total;
+        } else {
+            const int length = digits(r + 7, 5);
+            if (r[6] != ' ' || digits(r, 6) != off || length <= 0 || length > total - off) return false;
+            offsets[i] = static_cast<uint16_t>(prefix + off);
+            off += length;
+        }
         r[18] = 0;
         int end = 79;
         while (end > 19 && r[end-1] == ' ') --end;
@@ -134,9 +151,28 @@ bool RssIndex::open(const vfs::MountTable& fs, const char* path, const char* url
     count = n;
     return true;
 }
+}  // namespace
 
-bool RssUpdate::begin(vfs::MountTable& fs, const char* url) {
+bool RssIndex::open(const vfs::MountTable& fs, const char* path, const char* url) {
+    return readIndex(fs, path, url, reinterpret_cast<uint8_t*>(rows), offsets, count);
+}
+
+bool RssArticle::open(const vfs::MountTable& fs, const char* path, const char* url, const char* id,
+                      char* scratch, size_t cap) {
+    uint16_t offsets[RssIndex::kMaxItems + 1];
+    uint8_t count;
+    if (!id || !scratch || cap < sizeof(RssIndex::rows) ||
+        !readIndex(fs, path, url, reinterpret_cast<uint8_t*>(scratch), offsets, count, id)) return false;
+    start = offsets[0];
+    end = offsets[1];
+    return true;
+}
+
+bool RssUpdate::begin(vfs::MountTable& fs, const char* url, const char* id, uint8_t bank) {
     cancel();
+    if (id ? (!bank || bank > 2 || std::strlen(id) != 12) : bank != 0) return false;
+    bank_ = bank;
+    if (id) std::memcpy(id_, id, sizeof(id_));
     fs_ = &fs;
     received_ = position_ = item_ = 0;
     writer_ = fs.openWriteStream(vfs::kRssTempPath);
@@ -154,24 +190,30 @@ bool RssUpdate::append(const uint8_t* bytes, size_t n) {
     return true;
 }
 
-bool RssUpdate::finish(const char* url, RssIndex& index) {
-    if (!writer_ || !writer_->commit()) {
+bool RssUpdate::finish(const char* url, char* scratch, size_t cap) {
+    if (!writer_ || !scratch || cap < sizeof(RssIndex::rows) || !writer_->commit()) {
         cancel();
         return false;
     }
     writer_ = nullptr;
-    if (!index.open(*fs_, vfs::kRssTempPath, url) ||
-        index.offsets[index.count] != received_ + std::strlen(url) + 1) {
+    if (!readIndex(*fs_, vfs::kRssTempPath, url, reinterpret_cast<uint8_t*>(scratch), offsets_, count_,
+                   bank_ ? id_ : nullptr) ||
+        offsets_[count_] != received_ + std::strlen(url) + 1) {
         cancel();
         return false;
     }
-    position_ = index.offsets[0];
+    position_ = offsets_[0];
     return true;
 }
 
-RssUpdate::Result RssUpdate::verifyStep(const RssIndex& index, uint8_t slot, char* scratch, size_t cap) {
-    if (!fs_ || writer_ || cap < 4 || item_ >= index.count) return Result::kInvalid;
-    const size_t left = index.offsets[item_ + 1] - position_;
+RssUpdate::Result RssUpdate::verifyStep(uint8_t slot, char* scratch, size_t cap) {
+    if (!fs_ || writer_ || !scratch || cap < 4 || item_ >= count_) {
+        cancel();
+        return Result::kInvalid;
+    }
+    // A directory has no text beyond the already checked rows.
+    if (!position_) return publish(slot);
+    const size_t left = offsets_[item_ + 1] - position_;
     const size_t n = left < cap ? left : cap;
     if (fs_->readAt(vfs::kRssTempPath, position_, reinterpret_cast<uint8_t*>(scratch), n) != n) {
         cancel();
@@ -188,9 +230,13 @@ RssUpdate::Result RssUpdate::verifyStep(const RssIndex& index, uint8_t slot, cha
         used += c.bytesConsumed;
     }
     position_ += used;
-    if (used != left || ++item_ != index.count) return Result::kPending;
+    if (used != left || ++item_ != count_) return Result::kPending;
+    return publish(slot);
+}
+
+RssUpdate::Result RssUpdate::publish(uint8_t slot) {
     char path[24];
-    rssCachePath(slot, path);
+    rssCachePath(slot, path, bank_);
     if (!fs_->rename(vfs::kRssTempPath, path)) {
         cancel();
         return Result::kStorage;
