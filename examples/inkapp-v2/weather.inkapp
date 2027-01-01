@@ -1,0 +1,30 @@
+{
+  "format": "INKAPP 2.1",
+  "id": "org.example.weather",
+  "version": "1.0.0",
+  "name": "Weather",
+  "requires": ["pkg.read"],
+  "optional": [],
+  "origins": [],
+  "minimum": {"responseBytes": 96},
+  "vars": {"size": 0, "city": "Loading", "temp": "-", "cond": "Loading"},
+  "start": "weather",
+  "pages": {"weather": ["Weather - {city}", "Temp: {temp} C", "{cond}"]},
+  "on": {
+    "start": [
+      {"op": "fs.stat", "as": "info", "args": {"path": "pkg:/weather.json"}}
+    ],
+    "done:info": [
+      {"op": "set", "var": "size", "value": "$reply.size"},
+      {"op": "set", "var": "city", "value": "Too long", "when": ["$size", "gt", 96]},
+      {"op": "fs.read", "as": "load", "args": {"path": "pkg:/weather.json", "offset": 0, "length": 96}, "when": ["$size", "le", 96]}
+    ],
+    "done:load": [
+      {"op": "json.get", "var": "city", "path": ["city"]},
+      {"op": "json.get", "var": "temp", "path": ["days", "0", "temp"]},
+      {"op": "json.get", "var": "cond", "path": ["days", "0", "cond"]}
+    ],
+    "fail:info": [{"op": "set", "var": "city", "value": "$reply.code"}],
+    "fail:load": [{"op": "set", "var": "city", "value": "$reply.code"}]
+  }
+}

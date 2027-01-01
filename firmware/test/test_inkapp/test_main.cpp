@@ -100,6 +100,101 @@ const char* timer = R"({"format":"INKAPP 2.0","id":"org.test","name":"Test","ver
  "prev":[{"op":"cancel","as":"t"}],"done:t":[{"op":"set","var":"x","value":"done"}],
  "fail:t":[{"op":"set","var":"x","value":"$reply.code"}]}})";
 
+const char* jsonDoc = R"({"format":"INKAPP 2.1","id":"org.test","name":"Test","version":"1.0.0",
+ "requires":["data.read"],"optional":[],"origins":[],"minimum":{},"vars":{"x":"ready","old":"","raw":""},
+ "pages":{"p":["{x}","{old}","{raw}"]},"start":"p","on":{
+ "next":[{"op":"fs.read","as":"r","args":{"path":"data:/notice.txt","offset":0,"length":256}}],
+ "ok":[],"done:r":[{"op":"json.get","var":"x","path":["rows","0","$key"]}],"fail:r":[]}})";
+
+void test_json_get_version_and_preflight() {
+    Host host;
+    Program p;
+    const auto doc = change(jsonDoc, "\"next\"", "\"start\"");
+    auto reject = [&](const std::string& bad) {
+        ++host.session.id;
+        TEST_ASSERT_FALSE(p.load(Source(bad), &host).ok());
+        TEST_ASSERT_FALSE(p.active() || p.pending());
+        TEST_ASSERT_EQUAL_UINT(0, host.calls);
+    };
+    TEST_ASSERT_TRUE(p.load(Source(change(jsonDoc, "2.1", "2.2")), &host).ok());
+    p.close();
+    reject(change(doc, "2.1", "2.0"));
+    reject(change(doc, "2.1", "2.3"));
+    TEST_ASSERT_TRUE(p.status().code == core::ErrorCode::kUnsupported);
+    for (const char* path : {"[]", "[0]", "[true]", "[[]]", "\"$x\"", "{}",
+                             R"(["0","1","2","3","4","5","6","7","8","9","10"])"}) {
+        reject(change(doc, R"(["rows","0","$key"])", path));
+    }
+    reject(change(doc, R"("var":"x")", R"("var":"missing")"));
+    reject(change(doc, R"("path":)", R"("value":"$reply.data","path":)"));
+    for (const char* event : {"\"ok\":[", "\"fail:r\":["}) {
+        reject(change(doc, event, (std::string(event) + R"({"op":"json.get","var":"x","path":["x"],"when":[0,"eq",1]})").c_str()));
+    }
+}
+
+void test_json_get_reply_lifetime_aliases_and_scalar_text() {
+    Host host;
+    Program p;
+    auto doc = change(jsonDoc, R"("done:r":[)", R"("done:r":[
+        {"op":"set","var":"old","value":"$x"},
+        {"op":"json.get","var":"raw","path":["missing"],"when":[0,"eq",1]},
+        {"op":"json.get","var":"raw","path":["rows","0","$key"]},)");
+    doc = change(doc, R"(}],"fail:r")", R"(},
+        {"op":"utf8","var":"raw","value":"$reply.data"}],"fail:r")");
+    TEST_ASSERT_TRUE(p.load(Source(doc), &host).ok());
+    std::string previous = "ready";
+    for (unsigned i = 0; i < 80; ++i) {
+        const char* values[] = {R"("\u4e2d\ud83d\ude00")", "-1.20E+03", "false", "null"};
+        const char* expected[] = {"中😀", "-1.20E+03", "false", "null"};
+        std::string body = std::string(R"({"rows":[{"$key":)") + values[i % 4] + "}]}";
+        p.handle(Action::kNext);
+        host.finish(body.c_str());
+        TEST_ASSERT_TRUE(p.tick() == Effect::kRedraw);
+        expect(p, expected[i % 4]);
+        expect(p, previous.c_str(), 1);
+        expect(p, body.c_str(), 2);
+        previous = expected[i % 4];
+    }
+}
+
+void test_json_get_failure_stops_before_later_instructions() {
+    using core::ErrorCode;
+    Host host;
+    Program p;
+    auto doc = change(jsonDoc, R"("done:r":[)", R"("done:r":[{"op":"set","var":"old","value":"$x"},)");
+    doc = change(doc, R"(}],"fail:r")", R"(},
+        {"op":"fs.stat","as":"late","args":{"path":"data:/notice.txt"}}],"done:late":[],"fail:late":[],"fail:r")");
+    const auto fail = [&](const char* body, ErrorCode error) {
+        const unsigned before = host.calls;
+        ++host.session.id;
+        TEST_ASSERT_TRUE(p.load(Source(doc), &host).ok());
+        p.handle(Action::kNext);
+        host.finish(body);
+        TEST_ASSERT_TRUE(p.tick() == Effect::kError);
+        TEST_ASSERT_TRUE(p.status().code == error);
+        TEST_ASSERT_EQUAL_STRING("done:r", p.eventName());
+        TEST_ASSERT_EQUAL_UINT(2, p.status().detail);
+        TEST_ASSERT_EQUAL_UINT(before + 1, host.calls);
+        TEST_ASSERT_FALSE(p.active() || p.pending());
+    };
+    fail("{}", ErrorCode::kNotFound);
+    fail(R"({"rows":[{"$key":[]} ]})", ErrorCode::kUnsupported);
+    fail(R"({"rows":[{"$key":"ok"}],"tail":})", ErrorCode::kCorrupted);
+    fail(R"({"rows":[{"$key":"ok","$key":1}]})", ErrorCode::kCorrupted);
+
+    // A full reply fits, but its repeated results may not. Never truncate a value.
+    std::string repeated;
+    for (int i = 0; i < 13; ++i) repeated += R"({"op":"json.get","var":"x","path":["rows","0","$key"]},)";
+    ++host.session.id;
+    TEST_ASSERT_TRUE(p.load(Source(change(jsonDoc, R"("done:r":[)", ("\"done:r\":[" + repeated).c_str())), &host).ok());
+    p.handle(Action::kNext);
+    const auto body = std::string(R"({"rows":[{"$key":")") + std::string(220, 'a') + R"("}]})";
+    host.finish(body.c_str());
+    TEST_ASSERT_TRUE(p.tick() == Effect::kError);
+    TEST_ASSERT_TRUE(p.status().code == ErrorCode::kResourceExhausted);
+    TEST_ASSERT_TRUE(p.status().detail > 1);
+}
+
 void test_timer_deadlines_cancellation_and_limits() {
     ForegroundHost h(9);
     TEST_ASSERT_EQUAL_UINT32(0, h.info().grants);
@@ -228,6 +323,16 @@ void test_local_scoreboard_and_exit() {
     TEST_ASSERT_FALSE(p.active());
     TEST_ASSERT_TRUE(p.load(Source(change(timer, "\"next\":[", "\"start\":[{\"op\":\"exit\"}],\"next\":["))).ok());
     TEST_ASSERT_FALSE(p.active());
+}
+
+void test_field_lookup_and_decoded_page_names() {
+    const auto doc = change(timer, R"("pages":{"p":["{x}"]},"start":"p","on":{)",
+        R"("pages":{"start2":["two"],"start":["one"]},"start":"sta\u0072t","on":{"ok":[{"op":"goto","page":"start2"}],)");
+    Program p;
+    TEST_ASSERT_TRUE(p.load(Source(doc)).ok());
+    expect(p, "one");
+    TEST_ASSERT_TRUE(p.handle(Action::kConfirm) == Effect::kRedraw);
+    expect(p, "two");
 }
 
 void test_types_utf8_and_overflow() {
@@ -455,10 +560,14 @@ void test_notice_with_borrowed_replies_and_without_network() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_json_get_version_and_preflight);
+    RUN_TEST(test_json_get_reply_lifetime_aliases_and_scalar_text);
+    RUN_TEST(test_json_get_failure_stops_before_later_instructions);
     RUN_TEST(test_timer_deadlines_cancellation_and_limits);
     RUN_TEST(test_prepare_cannot_execute_or_grant_before_consent);
     RUN_TEST(test_pomodoro_two_phases_and_pause);
     RUN_TEST(test_local_scoreboard_and_exit);
+    RUN_TEST(test_field_lookup_and_decoded_page_names);
     RUN_TEST(test_types_utf8_and_overflow);
     RUN_TEST(test_reject_before_start);
     RUN_TEST(test_async_deferred_cancel_stale_and_denied);

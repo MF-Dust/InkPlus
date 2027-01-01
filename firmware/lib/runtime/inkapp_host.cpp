@@ -10,7 +10,7 @@ namespace runtime::inkapp {
 Session ForegroundHost::info() const {
     constexpr uint16_t pathBytes = vfs::MountTable::kMaxPathLen - 1;
     return {id_, grants_, {Program::kMaxBytes, sizeof(Program), 16, 4, 32, kSlots,
-                           pathBytes, pathBytes, sizeof(data_), dataPartition_ ? kReadBytes : 0u, kMaxDelayMs}};
+                           pathBytes, pathBytes, sizeof(data_), dataPartition_ ? dataQuota() : 0u, kMaxDelayMs}};
 }
 
 core::Status ForegroundHost::prepare(Program& app, vfs::MountTable& fs, vfs::VfsReadStream& source, IHttpGet* get) {
@@ -20,6 +20,10 @@ core::Status ForegroundHost::prepare(Program& app, vfs::MountTable& fs, vfs::Vfs
 #endif
     dataPartition_ = fs.firstSdPartition();
     Program::Installation install{source.path(), kScratch};
+#if defined(INKSLIP_INKAPP_JSON)
+    install.partScratch = kPartScratch;
+    install.partQuota = kPartQuota;
+#endif
     const auto status = app.prepare(source, this, kTimer | kPackage | networkGrant() | (dataPartition_ ? kData : 0), &install);
     if (!status) return status;
 #if defined(INKSLIP_INKAPP_GET)
@@ -30,6 +34,9 @@ core::Status ForegroundHost::prepare(Program& app, vfs::MountTable& fs, vfs::Vfs
             if (app.required() & kNet) return core::Status::Fail(core::ErrorCode::kUnsupported);
         }
     }
+#endif
+#if defined(INKSLIP_INKAPP_JSON)
+    parts_ = install.scratch == kPartScratch;
 #endif
     owner_ = install.bytes;
     ownerLen_ = install.size;
@@ -140,6 +147,41 @@ Code ForegroundHost::fsWrite(Ticket t, const FsWrite& args) {
     return queueFile(t, args.path, 0, args.data.size, &args);
 }
 
+#if defined(INKSLIP_INKAPP_JSON)
+Code ForegroundHost::fsWritePart(Ticket t, const FsWritePart& args) {
+    if (!parts_) return Code::kUnsupported;
+    const Code checkResult = check(t, kDataWrite);
+    if (checkResult != Code::kOk) return checkResult;
+    if (io_) return Code::kBusy;
+    if (!args.data.size) return Code::kInvalid;
+    if (args.offset >= kPartQuota || args.data.size > kPartQuota - args.offset ||
+        (!args.final && args.offset + args.data.size == kPartQuota)) return Code::kQuota;
+    // The two record buffers are disposable until the last part. Only the
+    // request after them is retained, never an open file or writable mount.
+    auto* records = owner_ + ownerLen_;
+    auto* request = records + 2 * kPartRecord;
+    uint32_t started = now_;
+    if (args.offset) {
+        if (!staged_ || args.offset != request[1] || replace_ != args.replace || !args.path.data ||
+            args.path.size != 6u + request[0] || std::memcmp(args.path.data + 6, request + 2, request[0]))
+            return Code::kInvalid;
+        std::memcpy(&started, records, sizeof(started));
+        if (now_ - started >= kMaxDelayMs) {
+            staged_ = false;
+            return Code::kTimeout;
+        }
+    }
+    const FsWrite write{args.path, args.data, args.replace};
+    const Code code = queueFile(t, args.path, args.offset, args.data.size, &write);
+    if (code != Code::kOk) return code;
+    if (!args.final) std::memcpy(records, &started, sizeof(started));
+    io_->due = started; // The deadline covers the entire sequence, including verification.
+    request[1] = length_ = args.offset + args.data.size;
+    if (!args.final) phase_ = Phase::kStage;
+    return Code::kOk;
+}
+#endif
+
 Code ForegroundHost::queueFile(Ticket t, Text path, uint32_t offset, uint32_t length, const FsWrite* write) {
     const bool save = path.data && path.size >= 6 && !std::memcmp(path.data, "data:/", 6);
     if (write && !save) return Code::kDenied;
@@ -175,12 +217,15 @@ Code ForegroundHost::queueFile(Ticket t, Text path, uint32_t offset, uint32_t le
     directory_ = false;
     if (save) {
         auto* records = owner_ + ownerLen_;
-        std::memset(records, 0, 2 * kRecord);
-        auto* request = records + 2 * kRecord;
+#if defined(INKSLIP_INKAPP_JSON)
+        staged_ = false;
+#endif
+        std::memset(records, 0, 2 * recordBytes());
+        auto* request = records + 2 * recordBytes();
         request[0] = tail;
         request[1] = length;
         std::memcpy(request + 2, name, tail);
-        if (write && length) std::memcpy(request + 2 + tail, write->data.data, length);
+        if (write && length) std::memcpy(request + 2 + tail + offset, write->data.data, length);
         writing_ = write != nullptr;
         replace_ = write && write->replace;
         slot_ = present_ = 0;
@@ -218,7 +263,13 @@ void ForegroundHost::step(const core::TaskBudget& budget) {
 #endif
     if (!current()) io_->code = Code::kRemoved;
     else if (now_ - io_->due >= kMaxDelayMs)
-        io_->code = phase_ == Phase::kVerify ? Code::kUncertain : Code::kTimeout;
+        io_->code = verifying() ? Code::kUncertain : Code::kTimeout;
+#if defined(INKSLIP_INKAPP_JSON)
+    else if (phase_ == Phase::kStage) {
+        staged_ = true;
+        size_ = length_;
+    }
+#endif
     else if (phase_ >= Phase::kSlot) {
         io_->code = stepData(budget.maxUnits);
         if (!current()) io_->code = Code::kRemoved;
@@ -293,9 +344,11 @@ Code ForegroundHost::cancel(Ticket t) {
     for (auto& slot : slots_) {
         if (slot.sequence != t.sequence) continue;
         if (&slot == io_ ? phase_ != Phase::kDone : static_cast<int32_t>(now_ - slot.due) < 0) {
-            if (&slot == io_ && phase_ == Phase::kVerify) return Code::kOk; // Already published.
+            if (&slot == io_ && verifying()) return Code::kOk; // Already published.
             if (&slot == io_) {
+#if defined(INKSLIP_INKAPP_GET)
                 if (get_ && phase_ == Phase::kGet) get_->stop();
+#endif
                 phase_ = Phase::kDone;
             }
             slot.due = now_;
@@ -310,6 +363,9 @@ void ForegroundHost::close() {
 #if defined(INKSLIP_INKAPP_GET)
     if (get_ && phase_ == Phase::kGet) get_->stop();
     get_ = nullptr;
+#endif
+#if defined(INKSLIP_INKAPP_JSON)
+    staged_ = parts_ = false;
 #endif
     id_ = grants_ = 0;
     fs_ = nullptr;

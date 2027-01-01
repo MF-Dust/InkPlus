@@ -2,15 +2,46 @@
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from zipfile import ZipFile
 
 from check_inkapp import SCHEMA, validate
+from pack_inkapp import pack
 
 
 class InkAppContract(unittest.TestCase):
     def setUp(self):
         self.raw = (Path(__file__).resolve().parents[1] / 'examples/inkapp-v2/notice.inkapp').read_text('utf-8')
         self.doc = json.loads(self.raw)
+
+    def test_offline_distribution_keeps_source_identity_and_only_assets(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            program = root / 'news.inkapp'
+            raw = ('\ufeff' + self.raw.replace('\n', '\r\n')).encode()
+            program.write_bytes(raw)
+            (root / 'other.txt').write_text('unrelated', encoding='utf-8')
+            assets = root / 'news.assets'
+            assets.mkdir()
+            (assets / 'blob').write_bytes(b'\x00\xff')
+            output = root / 'apps.zip'
+            self.assertEqual(pack([program], output), 2)
+            with ZipFile(output) as archive:
+                self.assertEqual(archive.namelist(), ['news.assets/blob', 'news.inkapp'])
+                self.assertEqual(archive.read('news.inkapp'), raw)
+                self.assertEqual(archive.read('news.assets/blob'), b'\x00\xff')
+            second = root / 'second.zip'
+            pack([program], second)
+            self.assertEqual(output.read_bytes(), second.read_bytes())
+            with self.assertRaises(FileExistsError):
+                pack([program], output)
+            with self.assertRaisesRegex(ValueError, 'duplicate SD path'):
+                pack([program, program], root / 'dupe.zip')
+            (assets / 'bad.').write_bytes(b'')
+            with self.assertRaisesRegex(ValueError, 'invalid SD name'):
+                pack([program], root / 'bad.zip')
+            self.assertFalse((root / 'bad.zip').exists())
 
     def test_example_and_every_operation(self):
         validate(self.raw)
@@ -30,6 +61,47 @@ class InkAppContract(unittest.TestCase):
         for op, fields in args.items():
             with self.subTest(op=op):
                 self.doc['on'] = {'start': [{'op': op, 'args': fields, 'as': 'job'}], 'done:job': [], 'fail:job': []}
+                validate(json.dumps(self.doc))
+
+    def test_json_get_is_versioned_and_uses_literal_paths_only_in_done(self):
+        step = {'op': 'json.get', 'var': 'msg', 'path': ['days', '0', '$literal', '']}
+        self.doc['on']['done:load'].insert(0, step)
+        with self.assertRaises(ValueError):
+            validate(json.dumps(self.doc))  # 2.0 never inherits 2.1 instructions.
+        self.doc['format'] = 'INKAPP 2.1'
+        self.assertEqual('INKAPP 2.1', validate(json.dumps(self.doc)))
+        handlers = self.doc['on']
+        handlers['done:load'].pop(0)
+
+        def reject(event, **changes):
+            handlers[event].insert(0, {**step, **changes})
+            with self.subTest(event=event, changes=changes), self.assertRaises(ValueError):
+                validate(json.dumps(self.doc))
+            handlers[event].pop(0)
+
+        for bad in ([], ['a'] * 11, [0], [True], [{}], 'x', '$msg', None):
+            reject('done:load', path=bad, when=[0, 'eq', 1])
+        reject('start')
+        reject('fail:load')
+        reject('done:load', var='missing')
+        reject('done:load', value='$reply.data')
+
+    def test_write_part_requires_22_and_data_write(self):
+        args = dict(path='data:/note', data='abc', offset=0, final=False, replace=True)
+        step = {'op': 'fs.writePart', 'as': 'write', 'args': args}
+        self.doc['on'] = {'ok': [step], 'done:write': [], 'fail:write': []}
+        for version in ('2.0', '2.1'):
+            self.doc['format'] = 'INKAPP ' + version
+            with self.assertRaisesRegex(ValueError, 'on.ok'):
+                validate(json.dumps(self.doc))
+        self.doc['format'] = 'INKAPP 2.2'
+        self.assertEqual('INKAPP 2.2', validate(json.dumps(self.doc)))
+        self.doc['requires'].append('user.write')
+        for change in (dict(path='user:/note'), dict(path='data:/a/b'), dict(offset=-1),
+                       dict(data=''), dict(data='界' * 33), dict(offset=189), dict(path='data:/' + 'a' * 31),
+                       dict(final=1), dict(extra=0)):
+            step['args'] = {**args, **change}
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'on.ok'):
                 validate(json.dumps(self.doc))
 
     def test_timer_renewal_has_one_initial_call(self):

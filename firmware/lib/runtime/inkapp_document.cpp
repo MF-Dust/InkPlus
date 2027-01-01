@@ -1,4 +1,5 @@
 #include "inkapp_document.h"
+#include "progmem.h"
 #include "text_decoder.h"
 #include "utf8.h"
 
@@ -92,10 +93,11 @@ int64_t Document::number(Id i) const {
     return negative ? -int64_t(n) : int64_t(n);
 }
 
+// The Flash-safe comparison also accepts page names borrowed from the RAM pool.
 Document::Id Document::find(Id object, const char* key) const {
     if (kind(object) == Object) {
         for (Id i = object + 1; i < next(object); i = next(i + 1)) {
-            if (std::strcmp(text(i), key) == 0) return i + 1;
+            if (INKSLIP_PGM_STRCMP(text(i), key) == 0) return i + 1;
         }
     }
     return 0;

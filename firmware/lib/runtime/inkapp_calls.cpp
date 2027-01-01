@@ -73,14 +73,14 @@ int headerIndex(const char* name) {
 }  // namespace
 
 bool Program::origins() const {
-    const Id list = find(1, "origins");
+    const Id list = find(1, INKSLIP_PSTR("origins"));
     if (kind(list) != Array) return false;
     for (Id i = list + 1; i < next(list); i = next(i)) {
-        const char* origin = text(find(i, "origin"));
-        const Id methods = find(i, "methods");
+        const char* origin = text(find(i, INKSLIP_PSTR("origin")));
+        const Id methods = find(i, INKSLIP_PSTR("methods"));
         if (count(i) != 2 || !(networkGrant(origin) & declared_) || kind(methods) != Array || !count(methods)) return false;
         for (Id j = list + 1; j < i; j = next(j)) {
-            if (!std::strcmp(text(find(j, "origin")), origin)) return false;
+            if (!std::strcmp(text(find(j, INKSLIP_PSTR("origin"))), origin)) return false;
         }
         uint32_t seen = 0;
         for (Id j = methods + 1; j < next(methods); j = next(j)) {
@@ -94,19 +94,19 @@ bool Program::origins() const {
 
 #if defined(INKSLIP_INKAPP_GET)
 const char* Program::getOrigin() const {
-    const Id list = find(1, "origins");
+    const Id list = find(1, INKSLIP_PSTR("origins"));
     if (count(list) != 1) return nullptr;
-    const Id methods = find(list + 1, "methods");
+    const Id methods = find(list + 1, INKSLIP_PSTR("methods"));
     if (count(methods) != 1 || std::strcmp(text(methods + 1), "GET")) return nullptr;
-    return text(find(list + 1, "origin"));
+    return text(find(list + 1, INKSLIP_PSTR("origin")));
 }
 #endif
 
 bool Program::http(Id args, Ticket ticket, Code& code) {
-    const Id list = find(1, "origins"), headers = find(args, "headers");
+    const Id list = find(1, INKSLIP_PSTR("origins")), headers = find(args, INKSLIP_PSTR("headers"));
     if (!count(list) || count(args) != 5 || kind(headers) != Array || count(headers) > 4) return false;
-    const Value url = value(find(args, "url")), method = value(find(args, "method"));
-    const Value timeout = value(find(args, "timeoutMs")), body = value(find(args, "body"));
+    const Value url = value(find(args, INKSLIP_PSTR("url"))), method = value(find(args, INKSLIP_PSTR("method")));
+    const Value timeout = value(find(args, INKSLIP_PSTR("timeoutMs"))), body = value(find(args, INKSLIP_PSTR("body")));
     if (!url.accepts(Str) || !method.accepts(Str) || !timeout.accepts(Num) ||
         (!body.accepts(Str) && body.type != Binary)) return false;
     const int m = method.type == Dynamic ? -1 : lookup(kMethodNames, pool + method.n);
@@ -119,10 +119,10 @@ bool Program::http(Id args, Ticket ticket, Code& code) {
             if (static_cast<uint8_t>(*p) <= 32 || *p == 127 || *p == '#' || *p == '\\') return false;
         }
         for (Id i = list + 1; i < next(list); i = next(i)) {
-            const char* origin = text(find(i, "origin"));
+            const char* origin = text(find(i, INKSLIP_PSTR("origin")));
             const size_t len = std::strlen(origin);
             if (std::strncmp(origin, address, len) || (address[len] && address[len] != '/' && address[len] != '?')) continue;
-            const Id methods = find(i, "methods");
+            const Id methods = find(i, INKSLIP_PSTR("methods"));
             for (Id j = methods + 1; j < next(methods); j = next(j)) {
                 if (m < 0 || !std::strcmp(text(j), pool + method.n)) grant = networkGrant(origin);
             }
@@ -133,7 +133,7 @@ bool Program::http(Id args, Ticket ticket, Code& code) {
     unsigned seen = 0, n = 0;
     uint32_t size = url.len + body.len;
     for (Id i = headers + 1; i < next(headers); i = next(i)) {
-        const Id name = find(i, "name"), val = find(i, "value");
+        const Id name = find(i, INKSLIP_PSTR("name")), val = find(i, INKSLIP_PSTR("value"));
         const int index = headerIndex(text(name));
         if (count(i) != 2 || index < 0 || (seen & (1u << index)) || kind(val) != String || !plain(text(val))) return false;
         seen |= 1u << index;
@@ -151,11 +151,40 @@ bool Program::http(Id args, Ticket ticket, Code& code) {
     return true;
 }
 
+#if defined(INKSLIP_INKAPP_JSON)
+bool Program::writePart(Id args, Ticket ticket, Code& code) {
+    constexpr auto grant = capabilityBit(Cap::kDataWrite);
+    if (count(args) != 5 || !(declared_ & grant) ||
+        (checking_ && INKSLIP_PGM_STRCMP(text(find(1, INKSLIP_PSTR("format"))), kFormat22))) return false;
+    const Value path = value(find(args, INKSLIP_PSTR("path"))), data = value(find(args, INKSLIP_PSTR("data")));
+    const Value offset = value(find(args, INKSLIP_PSTR("offset"))), last = value(find(args, INKSLIP_PSTR("final")));
+    const Value replace = value(find(args, INKSLIP_PSTR("replace")));
+    if (!path.accepts(Str) || (!data.accepts(Str) && data.type != Binary) ||
+        !offset.accepts(Num) || offset.n < 0 || !last.accepts(Bool) || !replace.accepts(Bool)) return false;
+    if (path.type == Str) {
+        const char* file = pool + path.n;
+        if (fileGrant(file, false) != grant || std::strchr(file + 6, '/') || file[6] == ' ' ||
+            file[path.len - 1] == ' ' || file[path.len - 1] == '.') return false;
+    }
+    if (checking_) return data.type == Dynamic || data.len;
+    if (!(session_.grants & grant)) code = Code::kDenied;
+    else if (path.len > session_.limits.pathBytes || uint32_t(path.len + data.len) > session_.limits.requestBytes)
+        code = Code::kQuota;
+    else code = host_->fsWritePart(ticket, {{pool + path.n, path.len},
+        {reinterpret_cast<const uint8_t*>(pool + data.n), data.len}, static_cast<uint32_t>(offset.n),
+        last.n != 0, replace.n != 0});
+    return true;
+}
+#endif
+
 bool Program::submit(Op op, Id args, Ticket ticket, Code& code) {
+#if defined(INKSLIP_INKAPP_JSON)
+    if (op == Op::kFsWritePart) return writePart(args, ticket, code);
+#endif
     const auto& limits = session_.limits;
     if (op == Op::kHttpRequest) return http(args, ticket, code);
     if (op == Op::kTimerAfter) {
-        const Value delay = value(find(args, "delayMs"));
+        const Value delay = value(find(args, INKSLIP_PSTR("delayMs")));
         if (count(args) != 1 || !(declared_ & capabilityBit(Cap::kTimer)) || !delay.accepts(Num) ||
             (delay.type != Dynamic && delay.n < 1)) return false;
         if (checking_) return true;
@@ -169,14 +198,15 @@ bool Program::submit(Op op, Id args, Ticket ticket, Code& code) {
     const unsigned expected = op == Op::kFsRead || op == Op::kFsWrite ? 3 : move || op == Op::kFsList ? 2 : 1;
     if (count(args) != expected) return false;
     uint32_t grant = declared_ & (read ? kRead : kWrite);
-    const Value path = value(find(args, move ? "from" : "path"));
-    const Value to = move ? value(find(args, "to")) : Value{};
+    const Value path = value(find(args, move ? INKSLIP_PSTR("from") : INKSLIP_PSTR("path")));
+    const Value to = move ? value(find(args, INKSLIP_PSTR("to"))) : Value{};
     if (!path.accepts(Str) || (move && !to.accepts(Str))) return false;
     if (path.type == Str) grant &= fileGrant(pool + path.n, read);
     if (to.type == Str) grant &= fileGrant(pool + to.n, false);
     if (!grant) return false;
-    const Value a = value(find(args, op == Op::kFsList ? "cursor" : op == Op::kFsRead ? "offset" : "data"));
-    const Value b = value(find(args, op == Op::kFsRead ? "length" : "replace"));
+    const Value a = value(find(args, op == Op::kFsList ? INKSLIP_PSTR("cursor") :
+                                    op == Op::kFsRead ? INKSLIP_PSTR("offset") : INKSLIP_PSTR("data")));
+    const Value b = value(find(args, op == Op::kFsRead ? INKSLIP_PSTR("length") : INKSLIP_PSTR("replace")));
     if ((op == Op::kFsList || op == Op::kFsRead) && (!a.accepts(Num) || a.n < 0)) return false;
     if (op == Op::kFsRead && (!b.accepts(Num) || (b.type != Dynamic && b.n < 1))) return false;
     if (op == Op::kFsWrite && ((!a.accepts(Str) && a.type != Binary) || !b.accepts(Bool))) return false;

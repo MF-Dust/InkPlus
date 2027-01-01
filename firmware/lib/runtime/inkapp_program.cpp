@@ -1,4 +1,6 @@
 #include "inkapp_internal.h"
+#include "inkapp_json.h"
+#include "resource_budget.h"
 #include "utf8.h"
 
 #include <cstdio>
@@ -73,10 +75,16 @@ core::Status Program::prepare(const core::IReadStream& source, IHost* host, uint
     if (l.lines > 4) l.lines = 4;
     if (l.stepsPerEvent > 32) l.stepsPerEvent = 32;
     if (l.pending > kPending) l.pending = kPending;
-    if (l.responseBytes > 512) l.responseBytes = 512;
+    if (l.responseBytes > kJsonInputBytes) l.responseBytes = kJsonInputBytes;
     constexpr auto data = capabilityBit(Capability::kDataRead) | capabilityBit(Capability::kDataWrite);
     if (install) {
         install->bytes = nullptr;
+#if defined(INKSLIP_INKAPP_JSON)
+        if (install->partScratch && !INKSLIP_PGM_STRCMP(text(find(1, INKSLIP_PSTR("format"))), kFormat22)) {
+            install->scratch = install->partScratch;
+            if (l.dataBytes) l.dataBytes = install->partQuota;
+        }
+#endif
         const size_t pathBytes = std::strlen(install->path) + 1;
         const size_t total = pathBytes + source.size() + install->scratch;
         // Keep room for a full reply plus its code after reserving the snapshot.
@@ -110,7 +118,7 @@ core::Status Program::start() {
         fail(core::ErrorCode::kCancelled);
     } else {
         checking_ = false;
-        dispatch(find(handlers_, "start"));
+        dispatch(find(handlers_, INKSLIP_PSTR("start")));
     }
     return status_;
 }
@@ -127,22 +135,27 @@ bool Program::capabilities(Id list, uint32_t& mask) const {
 
 bool Program::validate() {
     using core::ErrorCode;
-    variables_ = find(1, "vars");
-    pages_ = find(1, "pages");
-    handlers_ = find(1, "on");
-    const Id minimum = find(1, "minimum");
-    const char* name = text(find(1, "name"));
-    if (count(1) != 12 || !validId(text(find(1, "id"))) || !*name || !plain(name) ||
-        !version(text(find(1, "version"))) || kind(variables_) != Object || kind(pages_) != Object ||
+    variables_ = find(1, INKSLIP_PSTR("vars"));
+    pages_ = find(1, INKSLIP_PSTR("pages"));
+    handlers_ = find(1, INKSLIP_PSTR("on"));
+    const Id minimum = find(1, INKSLIP_PSTR("minimum"));
+    const char* name = text(find(1, INKSLIP_PSTR("name")));
+    if (count(1) != 12 || !validId(text(find(1, INKSLIP_PSTR("id")))) || !*name || !plain(name) ||
+        !version(text(find(1, INKSLIP_PSTR("version")))) || kind(variables_) != Object || kind(pages_) != Object ||
         kind(handlers_) != Object || kind(minimum) != Object) return false;
-    if (INKSLIP_PGM_STRCMP(text(find(1, "format")), kFormat)) {
+    const char* format = text(find(1, INKSLIP_PSTR("format")));
+    bool supported = !INKSLIP_PGM_STRCMP(format, kFormat);
+#if defined(INKSLIP_INKAPP_JSON)
+    supported |= !INKSLIP_PGM_STRCMP(format, kFormat21) || !INKSLIP_PGM_STRCMP(format, kFormat22);
+#endif
+    if (!supported) {
         status_ = core::Status::Fail(ErrorCode::kUnsupported);
         return false;
     }
     declared_ = 0;
-    if (!capabilities(find(1, "requires"), declared_)) return false;
+    if (!capabilities(find(1, INKSLIP_PSTR("requires")), declared_)) return false;
     required_ = declared_;
-    if (!capabilities(find(1, "optional"), declared_) || !origins()) return false;
+    if (!capabilities(find(1, INKSLIP_PSTR("optional")), declared_) || !origins()) return false;
     session_.grants &= declared_;
     const auto& limits = session_.limits;
     bool fits = count(pages_) <= limits.pages;
@@ -159,7 +172,7 @@ bool Program::validate() {
         if (!v.type || v.n > INT32_MAX) return false;
         vars_[index++] = v;
     }
-    page_ = find(pages_, text(find(1, "start")));
+    page_ = find(pages_, text(find(1, INKSLIP_PSTR("start"))));
     if (!page_) return false;
     for (Id i = pages_ + 1; i < next(pages_); i = next(i + 1)) {
         const Id lines = i + 1;
@@ -264,27 +277,70 @@ bool Program::condition(Id when, bool& match) const {
     return true;
 }
 
+#if defined(INKSLIP_INKAPP_JSON)
+bool Program::jsonGet(Id instruction) {
+    if (checking_ && (!INKSLIP_PGM_STRCMP(text(find(1, INKSLIP_PSTR("format"))), kFormat) ||
+                      std::strncmp(text(event_), "done:", 5))) return false;
+    const char* name = text(find(instruction, INKSLIP_PSTR("var")));
+    const int index = variable(name, std::strlen(name));
+    const Id path = find(instruction, INKSLIP_PSTR("path"));
+    if (index < 0 || kind(path) != Array) return false;
+    static_assert(kJsonPathSegments <= kJsonDepth);
+    std::string_view keys[kJsonPathSegments];
+    static_assert(sizeof(keys) <= core::kActiveProfileBudget.maxStackLocalBufBytes);
+    unsigned n = 0;
+    for (Id i = path + 1; i < next(path); ++i) {
+        if (n == kJsonPathSegments || kind(i) != String) return false;
+        keys[n++] = text(i);
+    }
+    if (!n || checking_) return n != 0;
+
+    // Keep the entire reply intact for later instructions and aliases. Only
+    // publish a new pool offset after the scanner validates the full document.
+    const auto& data = reply_->data;
+    const Id dst = reply_->end;
+    if (dst == sizeof(pool)) {
+        status_ = core::Status::Fail(core::ErrorCode::kResourceExhausted);
+        return false;
+    }
+    const auto result = extractJsonField({pool + data.n, data.len}, keys, n, pool + dst, sizeof(pool) - dst);
+    if (!result) {
+        status_ = core::Status::Fail(result.error() == core::ErrorCode::kNoSpace ?
+                                     core::ErrorCode::kResourceExhausted : result.error());
+        return false;
+    }
+    const Id length = std::strlen(pool + dst);
+    reply_->end = dst + length + 1;
+    vars_[index] = {dst, length, Str};
+    dirtyVars_ |= 1u << index;
+    return true;
+}
+#endif
+
 bool Program::step(Id instruction, bool& stop) {
-    const Id when = find(instruction, "when");
+    const Id when = find(instruction, INKSLIP_PSTR("when"));
     bool match = true;
     if (when && !condition(when, match)) return false;
     if (!checking_ && !match) return true;
-    const int opIndex = lookup(kOpNames, text(find(instruction, "op")));
+    const int opIndex = lookup(kOpNames, text(find(instruction, INKSLIP_PSTR("op"))));
     if (opIndex < 0) return false;
     const auto op = static_cast<Op>(opIndex);
     const unsigned fields = count(instruction) - 1 - !!when;
+#if defined(INKSLIP_INKAPP_JSON)
+    if (op == Op::kJsonGet) return fields == 2 && jsonGet(instruction);
+#endif
     if (op == Op::kExit) {
         if (!checking_) { stop = true; close(); }
         return fields == 0;
     }
     if (op == Op::kGoto) {
-        const Id target = find(pages_, text(find(instruction, "page")));
+        const Id target = find(pages_, text(find(instruction, INKSLIP_PSTR("page"))));
         if (fields != 1 || !target) return false;
         if (!checking_) { stop = true; changed_ |= page_ != target; page_ = target; }
         return true;
     }
     if (op != Op::kSet && op != Op::kAdd && op != Op::kUtf8) {
-        const Id label = find(instruction, "as");
+        const Id label = find(instruction, INKSLIP_PSTR("as"));
         if (!identifier(text(label))) return false;
         if (op == Op::kCancel) {
             if (!checking_ && host_) {
@@ -296,12 +352,12 @@ bool Program::step(Id instruction, bool& stop) {
             }
             return fields == 1 && completion(text(label), true);
         }
-        return fields == 2 && request(op, label, find(instruction, "args"));
+        return fields == 2 && request(op, label, find(instruction, INKSLIP_PSTR("args")));
     }
-    const char* name = text(find(instruction, "var"));
+    const char* name = text(find(instruction, INKSLIP_PSTR("var")));
     const int index = variable(name, std::strlen(name));
     if (fields != 2 || index < 0) return false;
-    const Id arg = find(instruction, "value");
+    const Id arg = find(instruction, INKSLIP_PSTR("value"));
     Value v = value(arg);
     if (!v.type || (kind(arg) == Integer && v.n > INT32_MAX)) return false;
     Value& dest = vars_[index];
@@ -324,7 +380,7 @@ bool Program::step(Id instruction, bool& stop) {
     return true;
 }
 
-Program::Effect Program::dispatch(Id handler, const Completion* reply) {
+Program::Effect Program::dispatch(Id handler, Completion* reply) {
     if (!handler || !active()) return Effect::kNone;
     event_ = handler - 1;
     reply_ = reply;
@@ -349,8 +405,9 @@ Program::Effect Program::dispatch(Id handler, const Completion* reply) {
 Program::Effect Program::handle(core::Action action) {
     if (!active()) return Effect::kNone;
     if (action == core::Action::kBack) { close(); return Effect::kExit; }
-    const char* key = action == core::Action::kPrev ? "prev" : action == core::Action::kNext ? "next" :
-                      action == core::Action::kConfirm ? "ok" : nullptr;
+    const char* key = action == core::Action::kPrev ? INKSLIP_PSTR("prev") :
+                      action == core::Action::kNext ? INKSLIP_PSTR("next") :
+                      action == core::Action::kConfirm ? INKSLIP_PSTR("ok") : nullptr;
     return key ? dispatch(find(handlers_, key)) : Effect::kNone;
 }
 

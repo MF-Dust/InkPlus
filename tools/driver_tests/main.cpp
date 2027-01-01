@@ -417,6 +417,72 @@ void testStorage() {
     files.erase("/book.1.old");
     files.erase("/book.2.part");
 
+    // Keep one write borrow in this generation; readers must never see a prefix.
+    const uint32_t streamGen = vfs.generation();
+    const uint8_t chunks[] = {0x11, 0x00, 'a', 'b', 'c', 0xff, 0x22, 0x33, 0x44};
+    const std::string streamed(reinterpret_cast<const char*>(chunks), sizeof(chunks));
+    auto expectPublished = [&](const std::string& want) {
+        uint8_t out[64]{};
+        assert(vfs.readAt(vpath, 0, out, sizeof(out)) == want.size());
+        assert(std::memcmp(out, want.data(), want.size()) == 0);
+        sd.finishReads();
+        assert(vfs.generation() == streamGen && bus.mode() == drivers::BusMode::kIdle);
+    };
+    auto firstChunk = [&]() {
+        auto* stream = vfs.openWriteStream(vpath);
+        assert(stream && stream->write(chunks, 4));
+        assert(!vfs.openWriteStream("/mnt/mmcblk0p1/other"));
+        expectPublished("orig");
+        assert(FatFile::handles == 1);
+        return stream;
+    };
+    auto secondChunk = [&](core::IStreamWriter* stream) {
+        return stream->write(chunks + 4, sizeof(chunks) - 4);
+    };
+    auto expectUnchanged = [&]() {
+        assert(files.size() == 1 && files.count(rel) && !FatFile::handles);
+        expectPublished("orig");
+    };
+    for (bool full : {true, false}) {
+        auto* stream = firstChunk();
+        FatFile::full = full;
+        FatFile::maxWrite = full ? SIZE_MAX : 2;
+        assert(!secondChunk(stream));
+        FatFile::full = false;
+        FatFile::maxWrite = SIZE_MAX;
+        stream->abort();
+        expectUnchanged();
+    }
+    // Cancellation and all pre-publication failures must leave the old file in place.
+    for (bool* fault : {static_cast<bool*>(nullptr), &FatFile::failSync, &FatFile::failClose, &SDFS.failPublish}) {
+        auto* stream = firstChunk();
+        assert(secondChunk(stream));
+        expectPublished("orig");
+        if (fault) {
+            *fault = true;
+            assert(!stream->commit());
+            *fault = false;
+        } else {
+            stream->abort();
+        }
+        expectUnchanged();
+    }
+    auto* stream = firstChunk();
+    assert(secondChunk(stream) && stream->commit());
+    assert(files.size() == 1 && !FatFile::handles);
+    expectPublished(streamed);
+
+    // Cleanup can fail AFTER the rename. The outcome is uncertain, not cancelled:
+    // read back before retrying and preserve the recovery copy.
+    stream = vfs.openWriteStream(vpath);
+    assert(stream && stream->write(buf, 2) && stream->write(buf + 2, 2));
+    SDFS.failRemove = true;
+    assert(!stream->commit());
+    SDFS.failRemove = false;
+    assert(!FatFile::handles && files.size() == 2 && files.at("/book.old") == streamed);
+    expectPublished("orig");
+    files.erase("/book.old");
+
     // The second entry is an OEM 8.3 name without an LFN. It cannot be
     // reopened as a UTF-8 string. Neither delete nor overwrite may touch /book.
     const char* rawName = "/\xb2\xe2\xca\xd4.txt";

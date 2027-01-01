@@ -141,7 +141,21 @@ struct TimerAfter {
     uint32_t delayMs{};
 };
 
+struct FsWritePart {
+    Text path{};
+    Bytes data{};
+    uint32_t offset{};
+    bool final{};
+    bool replace{};
+};
+
 inline constexpr char kFormat[] INKSLIP_INLINE_PROGMEM = "INKAPP 2.0";
+inline constexpr char kFormat21[] INKSLIP_INLINE_PROGMEM = "INKAPP 2.1";
+inline constexpr char kFormat22[] INKSLIP_INLINE_PROGMEM = "INKAPP 2.2";
+inline constexpr uint8_t kJsonPathSegments = 10;
+inline constexpr uint8_t kForegroundPartBytes = 96;
+inline constexpr uint8_t kForegroundDataBytes = 192;
+inline constexpr uint8_t kForegroundNameBytes = 30;
 enum class Op : uint8_t {
     kSet,
     kAdd,
@@ -158,6 +172,8 @@ enum class Op : uint8_t {
     kFsRemove,
     kHttpRequest,
     kTimerAfter,
+    kJsonGet,
+    kFsWritePart,
 };
 
 enum class ReplyField : uint8_t {
@@ -175,7 +191,11 @@ enum class ReplyField : uint8_t {
 inline constexpr char kCapabilityNames[] INKSLIP_INLINE_PROGMEM = "pkg.read\0data.read\0data.write\0user.read\0user.write\0net.https\0net.http\0timer\0";
 inline constexpr char kMethodNames[] INKSLIP_INLINE_PROGMEM = "GET\0HEAD\0POST\0PUT\0PATCH\0DELETE\0";
 inline constexpr char kCodeNames[] INKSLIP_INLINE_PROGMEM = "ok\0invalid\0unsupported\0denied\0busy\0quota\0not_found\0exists\0read_only\0removed\0offline\0tls\0io\0timeout\0cancelled\0stale\0uncertain\0";
-inline constexpr char kOpNames[] INKSLIP_INLINE_PROGMEM = "set\0add\0utf8\0goto\0exit\0cancel\0fs.stat\0fs.list\0fs.read\0fs.write\0fs.mkdir\0fs.move\0fs.remove\0http.request\0timer.after\0";
+inline constexpr char kOpNames[] INKSLIP_INLINE_PROGMEM = "set\0add\0utf8\0goto\0exit\0cancel\0fs.stat\0fs.list\0fs.read\0fs.write\0fs.mkdir\0fs.move\0fs.remove\0http.request\0timer.after\0"
+#if defined(INKSLIP_INKAPP_JSON)
+    "json.get\0fs.writePart\0"
+#endif
+    ;
 inline constexpr char kLimitNames[] INKSLIP_INLINE_PROGMEM = "sourceBytes\0stateBytes\0pages\0lines\0stepsPerEvent\0pending\0pathBytes\0requestBytes\0responseBytes\0dataBytes\0timeoutMs\0";
 inline constexpr char kReplyNames[] INKSLIP_INLINE_PROGMEM = "ticket\0code\0status\0headers\0data\0name\0directory\0size\0next\0";
 
@@ -213,6 +233,9 @@ public:
     virtual Reply poll() = 0;  // Zero ticket when empty.
     virtual Code cancel(Ticket ticket) = 0;
     virtual void close() = 0;
+#if defined(INKSLIP_INKAPP_JSON)
+    virtual Code fsWritePart(Ticket, const FsWritePart&) { return Code::kUnsupported; }
+#endif
 };
 
 }  // namespace runtime::inkapp

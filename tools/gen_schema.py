@@ -1041,8 +1041,16 @@ def inkapp_name(name: str) -> str:
 
 def validate_inkapp(data: dict[str, Any]) -> list[str]:
     errors = []
-    if not re.fullmatch(r"INKAPP [0-9]+\.[0-9]+", data.get("format", "")):
+    v21 = data["v21"]
+    if data["format"] != "INKAPP 2.0" or v21["format"] != "INKAPP 2.1" or data["v22"]["format"] != "INKAPP 2.2":
         errors.append("inkapp.json: invalid format")
+    if type(v21["jsonPathSegments"]) is not int or not 1 <= v21["jsonPathSegments"] <= 255:
+        errors.append("inkapp.json: invalid JSON path limit")
+    profile = data["v22"]["foreground"]
+    if (profile.keys() != {"partBytes", "dataBytes", "nameBytes"} or
+            not all(type(n) is int and 0 < n <= 255 for n in profile.values()) or
+            profile["partBytes"] >= profile["dataBytes"]):
+        errors.append("inkapp.json: invalid foreground part limits")
     types = {"Text", "Bytes", "Headers", "u16", "u32", "bool"}
     for name, values in data["enums"].items():
         if (not IDENT_RE.fullmatch(name) or not 0 < len(values) <= (32 if name == "Capability" else 256)
@@ -1050,17 +1058,20 @@ def validate_inkapp(data: dict[str, Any]) -> list[str]:
                 or len(set(map(inkapp_name, values))) != len(values)):
             errors.append(f"inkapp.json: invalid or duplicate {name} values")
         types.add(name)
-    for group in ("records", "operations", "instructions"):
+    groups = {"records": data["records"], "operations": data["operations"], "v22": data["v22"]["operations"],
+              "instructions": data["instructions"], "v21": v21["instructions"]}
+    for group, entries in groups.items():
         if group == "instructions":
             types.update(("Variable", "Value", "Page", "Label", "i32"))
-        for name, fields in data[group].items():
+        if group == "v21":
+            types.add("JsonPath")
+        for name, fields in entries.items():
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9.]*", name) or inkapp_name(name) in types:
                 errors.append(f"inkapp.json: invalid or duplicate type name {name}")
             for key, typ in fields.items():
                 if not IDENT_RE.fullmatch(key) or typ not in types:
                     errors.append(f"inkapp.json: invalid {name}.{key}: {typ}")
-            if group != "instructions":
-                types.add(inkapp_name(name))
+            types.add(inkapp_name(name))
     return errors
 
 
@@ -1070,7 +1081,12 @@ def generate_inkapp(data: dict[str, Any]) -> tuple[str, str]:
            "// Borrowed views. See docs/inkapp-v2.md for lifetimes and byte limits.",
            "struct Text { const char* data{}; uint32_t size{}; };",
            "struct Bytes { const uint8_t* data{}; uint32_t size{}; };", ""]
+    v21, v22 = data["v21"], data["v22"]
     ts = [banner, f'export const format = {ts_escape(data["format"])} as const;',
+          f'export const format21 = {ts_escape(v21["format"])} as const;',
+          f'export const format22 = {ts_escape(v22["format"])} as const;',
+          f'export const foreground22 = {json.dumps(v22["foreground"])} as const;',
+          f'export const jsonPathSegments = {v21["jsonPathSegments"]} as const;',
           "export type Text = string;", "export type Bytes = Uint8Array;", ""]
     for name, values in data["enums"].items():
         cpp.append(f"enum class {name} : uint8_t {{")
@@ -1085,7 +1101,7 @@ def generate_inkapp(data: dict[str, Any]) -> tuple[str, str]:
     ts.extend(["};", ""])
     cpp_types = {"u16": "uint16_t", "u32": "uint32_t"}
     ts_types = {"u16": "number", "u32": "number", "bool": "boolean"}
-    for key, fields in {**data["records"], **data["operations"]}.items():
+    for key, fields in {**data["records"], **data["operations"], **v22["operations"]}.items():
         name = inkapp_name(key)
         cpp.append(f"struct {name} {{")
         ts.append(f"export interface {name} {{")
@@ -1100,14 +1116,25 @@ def generate_inkapp(data: dict[str, Any]) -> tuple[str, str]:
     # The interpreter reads these dictionaries from Flash; their positions match the typed ABI.
     ops = [*data['instructions'], *data['operations']]
     cpp.append(f'inline constexpr char kFormat[] INKSLIP_INLINE_PROGMEM = "{data["format"]}";')
-    for name, entries in {"Op": ops, "ReplyField": data["records"]["Reply"]}.items():
+    cpp.append(f'inline constexpr char kFormat21[] INKSLIP_INLINE_PROGMEM = "{v21["format"]}";')
+    cpp.append(f'inline constexpr char kFormat22[] INKSLIP_INLINE_PROGMEM = "{v22["format"]}";')
+    cpp.append(f'inline constexpr uint8_t kJsonPathSegments = {v21["jsonPathSegments"]};')
+    for key, n in v22["foreground"].items():
+        cpp.append(f"inline constexpr uint8_t kForeground{inkapp_name(key)} = {n};")
+    extensions = [*v21['instructions'], *v22['operations']]
+    for name, entries in {"Op": [*ops, *extensions], "ReplyField": data["records"]["Reply"]}.items():
         cpp.append(f"enum class {name} : uint8_t {{")
         cpp.extend(f"    k{inkapp_name(key)}," for key in entries)
         cpp.extend(["};", ""])
     for name, entries in {**data['enums'], 'Op': ops, 'Limit': data['records']['Limits'],
                           'Reply': data['records']['Reply']}.items():
         words = ''.join(f'{entry}\\0' for entry in entries)
-        cpp.append(f'inline constexpr char k{name}Names[] INKSLIP_INLINE_PROGMEM = "{words}";')
+        declaration = f'inline constexpr char k{name}Names[] INKSLIP_INLINE_PROGMEM = "{words}"'
+        if name == 'Op':
+            extra = ''.join(f'{entry}\\0' for entry in extensions)
+            cpp.extend([declaration, '#if defined(INKSLIP_INKAPP_JSON)', f'    "{extra}"', '#endif', '    ;'])
+        else:
+            cpp.append(declaration + ';')
     cpp.extend(['', 'inline uint32_t limitAt(const Limits& limits, unsigned index) {', '    switch (index) {'])
     for index, field in enumerate(data['records']['Limits']):
         cpp.append(f'        case {index}: return limits.{field};')
@@ -1121,10 +1148,16 @@ def generate_inkapp(data: dict[str, Any]) -> tuple[str, str]:
         cpp.append(f"    virtual Code {method}(Ticket ticket, const {name}& args) = 0;")
         ts.append(f"  {method}(ticket: Ticket, args: {name}): Code;")
     cpp.extend(["    virtual Reply poll() = 0;  // Zero ticket when empty.",
-                "    virtual Code cancel(Ticket ticket) = 0;", "    virtual void close() = 0;",
-                "};", "", "}  // namespace runtime::inkapp", ""])
-    ts.extend(["  poll(): Reply; // Zero ticket when empty.", "  cancel(ticket: Ticket): Code;",
-               "  close(): void;", "}", ""])
+                "    virtual Code cancel(Ticket ticket) = 0;", "    virtual void close() = 0;"])
+    ts.extend(["  poll(): Reply; // Zero ticket when empty.", "  cancel(ticket: Ticket): Code;", "  close(): void;"])
+    cpp.append("#if defined(INKSLIP_INKAPP_JSON)")
+    for key in v22["operations"]:
+        name = inkapp_name(key)
+        method = name[0].lower() + name[1:]
+        cpp.append(f"    virtual Code {method}(Ticket, const {name}&) {{ return Code::kUnsupported; }}")
+        ts.append(f"  {method}?(ticket: Ticket, args: {name}): Code;")
+    cpp.extend(["#endif", "};", "", "}  // namespace runtime::inkapp", ""])
+    ts.extend(["}", ""])
     return "\n".join(cpp), "\n".join(ts)
 
 

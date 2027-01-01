@@ -68,7 +68,13 @@ def validate(source):
             require('\0' not in value, 'JSON', 'NUL in string')
             value.encode('utf-8')
     check_text(doc)
-    require(doc['format'] == SCHEMA['format'], 'format', 'unsupported version')
+    v21, v22 = SCHEMA['v21'], SCHEMA['v22']
+    require(doc['format'] in (SCHEMA['format'], v21['format'], v22['format']), 'format', 'unsupported version')
+    instructions, operations = SCHEMA['instructions'], SCHEMA['operations']
+    if doc['format'] != SCHEMA['format']:
+        instructions = {**instructions, **v21['instructions']}
+    if doc['format'] == v22['format']:
+        operations = {**operations, **v22['operations']}
     for field, pattern in [('id', r'[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+'),
                            ('name', r'[^\x00-\x1f\x7f]+'), ('version', r'[0-9]+\.[0-9]+\.[0-9]+')]:
         require(isinstance(doc[field], str) and re.fullmatch(pattern, doc[field]), field)
@@ -121,6 +127,10 @@ def validate(source):
             extra = ['when'] if 'when' in step else []
 
             def value(x, typ):
+                if typ == 'JsonPath':
+                    require(isinstance(x, list) and 1 <= len(x) <= v21['jsonPathSegments'] and
+                            all(isinstance(part, str) for part in x), at + '.path', 'expected literal JSON path')
+                    return
                 if typ in ('Variable', 'Page', 'Label'):
                     require(isinstance(x, str) and IDENT.fullmatch(x), at)
                     if typ == 'Label':
@@ -157,13 +167,15 @@ def validate(source):
                 require(isinstance(cond, list) and len(cond) == 3 and cond[1] in ('eq', 'ne', 'lt', 'le', 'gt', 'ge'), at)
                 value(cond[0], 'Value')
                 value(cond[2], 'Value')
-            if op in SCHEMA['instructions']:
-                spec = SCHEMA['instructions'][op]
+            if op in instructions:
+                if op == 'json.get':
+                    require(event.startswith('done:'), at, 'json.get needs a successful reply')
+                spec = instructions[op]
                 fields(step, ['op', *spec, *extra], at)
                 for key, typ in spec.items():
                     value(step[key], typ)
                 continue
-            require(op in SCHEMA['operations'], at, 'unknown operation')
+            require(op in operations, at, 'unknown operation')
             fields(step, ['op', 'as', 'args', *extra], at)
             tag, args = step['as'], step['args']
             require(isinstance(tag, str) and IDENT.fullmatch(tag), at, 'bad label')
@@ -173,7 +185,7 @@ def validate(source):
             else:
                 require(tag not in labels, at, 'duplicate label')
                 labels[tag] = op
-            spec = SCHEMA['operations'][op]
+            spec = operations[op]
             fields(args, spec, at + '.args')
             for key, typ in spec.items():
                 value(args[key], typ)
@@ -193,6 +205,16 @@ def validate(source):
                 read = op in ('fs.stat', 'fs.read', 'fs.list')
                 permission = '.read' if read else '.write'
                 roots = {root for root in ('data', 'pkg', 'user') if root + permission in declared}
+                if op == 'fs.writePart':
+                    roots &= {'data'}
+                    data, offset, last = args['data'], args['offset'], args['final']
+                    cap = v22['foreground']
+                    if not data.startswith('$') or data.startswith('$$'):
+                        size = len(data.removeprefix('$').encode('utf-8'))
+                        require(0 < size <= cap['partBytes'], at + '.args.data', 'bad part length')
+                        if type(offset) is int:
+                            require(offset + size <= cap['dataBytes'] - (last is False),
+                                    at + '.args.offset', 'part exceeds foreground capacity')
                 require(roots, at, 'undeclared file capability')
                 for key in ('from', 'to') if op == 'fs.move' else ('path',):
                     path = args[key]
@@ -201,12 +223,17 @@ def validate(source):
                     root, sep, tail = path.partition(':/')
                     require(root in roots and sep and (tail or read) and not re.search(r'[:\\\x00-\x1f\x7f]', tail)
                             and (not tail or not {'', '.', '..'}.intersection(tail.split('/'))), at, 'invalid or undeclared path')
+                    if op == 'fs.writePart':
+                        require('/' not in tail and not tail.startswith(' ') and not tail.endswith((' ', '.'))
+                                and len(tail.encode('utf-8')) <= cap['nameBytes'],
+                                at + '.args.path', 'expected single data file')
                     roots = {root}  # A move must stay within the same grant.
     require(needed <= labels.keys(), 'on', 'unknown request label: ' + ', '.join(sorted(needed - labels.keys())))
     for tag in renewals:
         require(labels[tag] == 'timer.after', 'on', 'only a timer can re-arm itself')
     for tag in labels:
         require('done:' + tag in doc['on'] and 'fail:' + tag in doc['on'], 'on', f'missing completion handler: {tag}')
+    return doc['format']
 
 
 def main():
@@ -214,11 +241,11 @@ def main():
     parser.add_argument('files', type=pathlib.Path, nargs='+')
     for path in parser.parse_args().files:
         try:
-            validate(path.read_text('utf-8'))
+            version = validate(path.read_text('utf-8'))
         except (OSError, ValueError, RecursionError) as error:
             print(f'{path}: {error}', file=sys.stderr)
             return 1
-        print(f'{path}: {SCHEMA["format"]} OK (static checks only)')
+        print(f'{path}: {version} OK (static checks only)')
     return 0
 
 

@@ -3947,7 +3947,7 @@ public:
     Code result = Code::kOk;
     bool ready = false;
     uint8_t* dst = nullptr;
-    std::string url;
+    std::string url, body = "NEWS";
     Code begin(runtime::inkapp::Text address, uint32_t, uint8_t* out, uint32_t cap) override {
         if (dst || cap != 96) return Code::kBusy;
         ++calls;
@@ -3959,8 +3959,8 @@ public:
         if (!ready) return false;
         code = result;
         http = status;
-        std::memcpy(dst, "NEWS", 4);
-        size = 4;
+        if (body.size() <= 96) std::memcpy(dst, body.data(), body.size());
+        size = body.size();
         return true;
     }
     void stop() override { ++stops; dst = nullptr; }
@@ -4608,6 +4608,49 @@ void checkSdProgram(services::FileManagerMode mode) {
     rt.arena().files()->run.app.formatLine(1, line, sizeof(line));
     TEST_ASSERT_EQUAL_STRING("Status: Offline", line);
     TEST_ASSERT_EQUAL_UINT(3, get.calls);
+    act(Action::kBack);
+
+    // Same UI, real two-slot cache and JSON parsing, no real service.
+    std::ifstream weather("../examples/inkapp-v2/online-weather.inkapp", std::ios::binary);
+    const std::string online{std::istreambuf_iterator<char>(weather), {}};
+    TEST_ASSERT_FALSE(online.empty());
+    install(online.c_str());
+    launchBrief(true);
+    settle("-");
+    get.ready = true;
+    get.body = R"({"city":"Old","days":[{"temp":18,"cond":"Sun"}]})";
+    act(Action::kConfirm);
+    settle("Old");
+    TEST_ASSERT_EQUAL_STRING("https://example.org/weather", get.url.c_str());
+    TEST_ASSERT_EQUAL_UINT(2, card.saveWrites);
+    get.body = R"({"city":"New","days":[{"temp":-3,"cond":"Snow"}]})";
+    for (const auto failure : {FakeGet::Code::kTls, FakeGet::Code::kOffline, FakeGet::Code::kTimeout}) {
+        get.result = failure;
+        act(Action::kConfirm);
+        settle("Old");
+        TEST_ASSERT_EQUAL_UINT(2, card.saveWrites);
+    }
+    get.result = FakeGet::Code::kOk;
+    get.status = 503;
+    act(Action::kConfirm);
+    settle("Old");
+    act(Action::kBack);
+    const auto beforeDeny = get.calls;
+    launchBrief(false);
+    settle("Old");
+    act(Action::kConfirm);
+    settle("Old");
+    TEST_ASSERT_EQUAL_UINT(beforeDeny, get.calls);
+    act(Action::kBack);
+    launchBrief(true);
+    settle("Old");
+    get.status = 200;
+    act(Action::kConfirm);
+    settle("New");
+    TEST_ASSERT_EQUAL_UINT(3, card.saveWrites);
+    act(Action::kBack);
+    launchBrief(false);
+    settle("New");
     act(Action::kBack);
 
     // Restore the v1 removal case after the network example creates /InkSlip.

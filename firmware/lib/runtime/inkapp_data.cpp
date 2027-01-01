@@ -41,7 +41,8 @@ Code ForegroundHost::stepData(uint32_t budget) {
 }
 
 Code ForegroundHost::readSlot(const char* path, uint32_t budget) {
-    const uint32_t total = ownerLen_ + kRecord;
+    const uint32_t recordSize = recordBytes();
+    const uint32_t total = ownerLen_ + recordSize;
     if (phase_ == Phase::kSlot) {
         const auto st = fs_->stat(path);
         if (st.exists && (st.isDir || st.size != total)) {
@@ -52,8 +53,8 @@ Code ForegroundHost::readSlot(const char* path, uint32_t budget) {
             phase_ = Phase::kLoad;
             return Code::kOk;
         }
-    } else if (phase_ == Phase::kLoad || phase_ == Phase::kVerify) {
-        const bool verify = phase_ == Phase::kVerify;
+    } else if (phase_ == Phase::kLoad || verifying()) {
+        const bool verify = verifying();
         const uint32_t end = verify || size_ >= ownerLen_ ? total : ownerLen_;
         uint32_t n = end - size_;
         if (n > budget) n = budget;
@@ -67,19 +68,21 @@ Code ForegroundHost::readSlot(const char* path, uint32_t budget) {
                 return nextSlot();
             }
         } else {
-            std::memcpy(owner_ + size_ + slot_ * kRecord, data_, n);
+            std::memcpy(owner_ + size_ + slot_ * recordSize, data_, n);
         }
         size_ += n;
         if (size_ < total) return Code::kOk;
         if (verify) {
+            // A matching file cannot prove that the final sync/cleanup succeeded.
+            if (phase_ == Phase::kVerifyFailed) return Code::kUncertain;
             size_ = length_;
             phase_ = Phase::kDone;
             return Code::kOk;
         }
         present_ |= 1u << slot_;
-        auto* record = owner_ + ownerLen_ + slot_ * kRecord;
-        if (!word(record) || word(record + kRecord - 4) != core::checksum32(record, kRecord - 4)) {
-            std::memset(record, 0, kRecord);
+        auto* record = owner_ + ownerLen_ + slot_ * recordSize;
+        if (!word(record) || word(record + recordSize - 4) != core::checksum32(record, recordSize - 4)) {
+            std::memset(record, 0, recordSize);
             corrupt_ = true;
         }
     }
@@ -95,12 +98,14 @@ Code ForegroundHost::nextSlot() {
 
 Code ForegroundHost::publishData(char* path, size_t prefix) {
     if (phase_ == Phase::kPublish) {
-        const size_t total = ownerLen_ + kRecord;
+        const size_t total = ownerLen_ + recordBytes();
         const bool ok = (present_ & (1u << slot_)) ? fs_->writeAll(path, owner_, total)
                                                    : fs_->writeNew(path, owner_, total);
-        if (!ok) return Code::kUncertain;
+        // Preserve the old single-write failure timing. A failed part publication
+        // can already be visible (FAT backup cleanup); inspect it, never replay it.
+        if (!ok && recordBytes() == kRecord) return Code::kUncertain;
         size_ = 0;
-        phase_ = Phase::kVerify;
+        phase_ = ok ? Phase::kVerify : Phase::kVerifyFailed;
     } else {
         if (phase_ == Phase::kRoot) path[prefix + sizeof("/InkSlip") - 1] = 0;
         if (phase_ == Phase::kDataDir) path[prefix + sizeof("/InkSlip/data") - 1] = 0;
@@ -114,11 +119,13 @@ Code ForegroundHost::publishData(char* path, size_t prefix) {
 
 Code ForegroundHost::applyData() {
     auto* record = owner_ + ownerLen_;
-    const auto* request = record + 2 * kRecord;
-    const uint32_t a = word(record), b = word(record + kRecord);
+    const uint32_t recordSize = recordBytes();
+    const uint32_t quota = dataQuota();
+    const auto* request = record + 2 * recordSize;
+    const uint32_t a = word(record), b = word(record + recordSize);
     if (!a && !b && corrupt_) return Code::kIo;
     if (b && (!a || static_cast<int32_t>(b - a) > 0)) {
-        std::memcpy(record, record + kRecord, kRecord);
+        std::memcpy(record, record + recordSize, recordSize);
         slot_ = 0;
     } else {
         slot_ = a ? 1 : 0;
@@ -131,12 +138,12 @@ Code ForegroundHost::applyData() {
     }
 
     // [sequence | (name length, content length, name, content)* | zero padding | checksum]
-    auto* const end = record + kRecord - 4;
+    auto* const end = record + recordSize - 4;
     auto* p = record + 4;
     uint8_t* found = nullptr;
     unsigned bytes = 0;
     while (p < end && *p) {
-        if (end - p < 2 || p[0] > kName || p[1] > kReadBytes || end - p < 2 + p[0] + p[1]) return Code::kIo;
+        if (end - p < 2 || p[0] > kName || p[1] > quota || end - p < 2 + p[0] + p[1]) return Code::kIo;
         if (*p == *request && !std::memcmp(p + 2, request + 2, *p)) {
             if (found) return Code::kIo;
             found = p;
@@ -144,7 +151,7 @@ Code ForegroundHost::applyData() {
         bytes += p[1];
         p += 2 + p[0] + p[1];
     }
-    if (bytes > kReadBytes) return Code::kIo;
+    if (bytes > quota) return Code::kIo;
     if (!writing_) {
         if (!found) return Code::kNotFound;
         size_ = found[1];
@@ -165,12 +172,12 @@ Code ForegroundHost::applyData() {
         p -= old;
         std::memmove(found, found + old, p - found);
     }
-    if (bytes + length_ > kReadBytes || static_cast<unsigned>(end - p) < next) return Code::kQuota;
+    if (bytes + length_ > quota || static_cast<unsigned>(end - p) < next) return Code::kQuota;
     std::memcpy(p, request, next);
     std::memset(p + next, 0, end - p - next);
     uint32_t sequence = word(record) + 1;
     put(record, sequence ? sequence : 1);
-    put(end, core::checksum32(record, kRecord - 4));
+    put(end, core::checksum32(record, recordSize - 4));
     phase_ = Phase::kRoot;
     return Code::kOk;
 }

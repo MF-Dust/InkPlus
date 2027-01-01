@@ -27,6 +27,20 @@
     "exit": {},
     "cancel": {"as": "Label"}
   },
+  "v21": {
+    "format": "INKAPP 2.1",
+    "jsonPathSegments": 10,
+    "instructions": {
+      "json.get": {"var": "Variable", "path": "JsonPath"}
+    }
+  },
+  "v22": {
+    "format": "INKAPP 2.2",
+    "foreground": {"partBytes": 96, "dataBytes": 192, "nameBytes": 30},
+    "operations": {
+      "fs.writePart": {"path": "Text", "data": "Bytes", "offset": "u32", "final": "bool", "replace": "bool"}
+    }
+  },
   "operations": {
     "fs.stat": {"path": "Text"},
     "fs.list": {"path": "Text", "cursor": "u32"},

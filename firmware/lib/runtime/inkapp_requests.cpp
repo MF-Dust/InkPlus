@@ -20,8 +20,10 @@ bool Program::checkLabels() const {
         bool timer = false;
         for (Id j = handlers_ + 1; j < next(handlers_); j = next(j + 1)) {
             for (Id k = j + 2; k < next(j + 1); k = next(k)) {
-                if (!find(k, "args") || std::strcmp(text(find(k, "as")), text(i) + 5)) continue;
-                const bool after = lookup(kOpNames, text(find(k, "op"))) == static_cast<int>(Op::kTimerAfter);
+                if (!find(k, INKSLIP_PSTR("args")) ||
+                    std::strcmp(text(find(k, INKSLIP_PSTR("as"))), text(i) + 5)) continue;
+                const bool after = lookup(kOpNames, text(find(k, INKSLIP_PSTR("op")))) ==
+                                   static_cast<int>(Op::kTimerAfter);
                 if (after && !std::strncmp(text(j), "done:", 5) && !std::strcmp(text(j) + 5, text(i) + 5)) {
                     ++renewals;
                 } else {
@@ -106,6 +108,9 @@ bool Program::copyReply(const Reply& r, Completion& result) {
     if (name) std::memcpy(pool + dst, r.name.data, name);
     result.name = {dst, static_cast<Id>(name), Str};
     pool[dst + name] = 0;
+#if defined(INKSLIP_INKAPP_JSON)
+    result.end = dst + name + 1;
+#endif
     if (ok) {
         result.status = r.status;
         result.size = r.size;

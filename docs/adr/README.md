@@ -58,3 +58,5 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0050 | 运行时 | [INKAPP 2 只读包资源](0050-inkapp-package-reads.md) | 逐项授权、复用加载路径与换卡撤销 |
 | 0051 | 运行时 | [INKAPP 2 集中存档](0051-inkapp-sd-data.md) | 首个 FAT 分区、安装身份核对与双副本发布 |
 | 0052 | 运行时 | [INKAPP 2 单来源 GET](0052-inkapp-get.md) | 显式启用联网模拟器、按次授权与传输取消 |
+| 0053 | 运行时 | [INKAPP 2.1 回复 JSON](0053-inkapp-json-get.md) | 格式隔离、字面路径及解析池内的标量文本 |
+| 0054 | 运行时 | [INKAPP 2.2 分片存档与设备 GET](0054-inkapp-parts-device-get.md) | 按版本暂存、双槽发布、无线电及 TLS 边界 |

@@ -22,6 +22,10 @@ public:
     struct Installation {
         const char* path;
         uint16_t scratch;
+#if defined(INKSLIP_INKAPP_JSON)
+        uint16_t partScratch = 0;
+        uint8_t partQuota = 0;
+#endif
         uint8_t* bytes = nullptr; // path including NUL, raw program, then scratch; valid until close()
         uint16_t size = 0;        // excludes scratch
     };
@@ -29,7 +33,7 @@ public:
                          Installation* install = nullptr);
     core::Status start();
     bool prepared() const { return page_ && checking_; }
-    const char* name() const { return text(find(1, "name")); }
+    const char* name() const { return text(find(1, INKSLIP_PSTR("name"))); }
     uint32_t requested() const { return declared_; }
 #if defined(INKSLIP_INKAPP_GET)
     // Only the single-origin, GET-only profile may be offered by Files.
@@ -66,6 +70,9 @@ private:
         uint32_t size, next;
         uint16_t status;
         bool directory;
+#if defined(INKSLIP_INKAPP_JSON)
+        Id end; // First free byte after this reply and its extracted values.
+#endif
     };
 
     bool validate();
@@ -79,15 +86,17 @@ private:
     bool condition(Id when, bool& match) const;
     bool line(Id token, char* out, size_t cap, uint16_t* visible = nullptr) const;
     bool step(Id instruction, bool& stop);
+    bool jsonGet(Id instruction);
     bool request(Op op, Id label, Id args);
     bool submit(Op op, Id args, Ticket ticket, Code& code);
     bool http(Id args, Ticket ticket, Code& code);
+    bool writePart(Id args, Ticket ticket, Code& code);
     bool copyReply(const Reply& reply, Completion& copy);
-    Effect dispatch(Id handler, const Completion* reply = nullptr);
+    Effect dispatch(Id handler, Completion* reply = nullptr);
     Effect fail(core::ErrorCode error);
 
     IHost* host_ = nullptr;
-    const Completion* reply_ = nullptr;
+    Completion* reply_ = nullptr;
     Session session_{};
     Value vars_[kVars];
     Request pending_[kPending + 1]; // One extra slot for a deferred rejection.

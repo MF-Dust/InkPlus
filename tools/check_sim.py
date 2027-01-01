@@ -207,6 +207,19 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert greeting != program_frame(read, "changed", alternate), "Same-size file content did not reach the page"
     assert program_frame(read + ",back", "back", asset) == program_frame(selected, "returned", asset)
 
+    program = examples / "inkapp-v2" / "weather.inkapp"
+    asset = program.with_suffix(".assets") / "weather.json"
+    assert program_frame(prompt + ",confirm", "deny", asset) == program_frame(selected, "list", asset)
+    weather = program_frame(read, "read", asset)
+    alternate = out_dir / asset.name
+    for index in (0, 1):
+        data = json.loads(asset.read_bytes())
+        data['days'][index]['temp'] += 1
+        alternate.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
+        changed = program_frame(read, f"day{index}", alternate) != weather
+        assert changed == (index == 0), "json.get must display only days[0].temp"
+    assert program_frame(read + ",back", "back", asset) == program_frame(selected, "returned", asset)
+
     program = examples / "inkapp-v2" / "save.inkapp"
     grant = ",next,confirm"
     assert program_frame(launch + ",confirm", "deny-read") == listing
@@ -219,6 +232,21 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert program_frame(reopen, "reauthorize") == program_frame(launch, "prompt")
     restored = program_frame(reopen + grant * 2 + ",wait" * 40, "restored")
     assert result != empty and restored == result, "Private save did not survive closing the app"
+
+    program = examples / "inkapp-v2" / "notes.inkapp"
+    assert program_frame(launch + grant + ",confirm", "deny-write") == listing
+    blank = program_frame(loaded, "blank")
+    written = program_frame(saved, "written")
+    assert program_frame(reopen, "reauthorize") == program_frame(launch, "prompt")
+    reread = reopen + grant * 2 + ",wait" * 90
+    restored = program_frame(reread, "reread")
+    assert len({blank, written, restored, listing}) == 4, "2.2 save/reopen did not progress"
+    assert program_frame(reread + ",wait", "stable") == restored
+
+    program = examples / "inkapp-v2" / "online-weather.inkapp"
+    offline = program_frame(loaded, "offline")
+    assert program_frame(loaded + ",confirm", "no-network") != offline
+    assert program_frame(loaded + ",back", "exit") == listing
 
     # 3c. Load a 200x100 bottom-up 24-bit BMP through Files. Check the
     # actual centered pixels so a blank frame or a loading screen cannot pass.
@@ -350,7 +378,7 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
         assert st["frameHash"] != settings_root["frameHash"], f"{page_cmd} did not render a subpage"
         seen_hashes.add(st["frameHash"])
 
-    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard, Pomodoro, package reads and private saves + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
+    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard, Pomodoro, package reads, JSON weather, offline GET fallback and multipart saves + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
 
 
 def main() -> int:
