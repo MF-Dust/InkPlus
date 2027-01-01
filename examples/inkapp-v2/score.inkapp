@@ -1,0 +1,36 @@
+{
+  "format": "INKAPP 2.0",
+  "id": "org.example.score",
+  "name": "Scoreboard",
+  "version": "1.0.0",
+  "requires": [],
+  "optional": [],
+  "origins": [],
+  "minimum": {"lines": 3, "pages": 2, "stepsPerEvent": 4},
+  "vars": {"a": 0, "b": 0, "winner": "", "target": 0},
+  "start": "game",
+  "pages": {
+    "game": ["First to {target}", "A {a} : {b} B", "Prev: A / Next: B"],
+    "result": ["{winner} wins!", "A {a} : {b} B", "OK: reset"]
+  },
+  "on": {
+    "start": [{"op": "set", "var": "target", "value": 3}],
+    "prev": [
+      {"op": "goto", "page": "result", "when": ["$page", "eq", "result"]},
+      {"op": "add", "var": "a", "value": 1},
+      {"op": "set", "var": "winner", "value": "A"},
+      {"op": "goto", "page": "result", "when": ["$a", "ge", "$target"]}
+    ],
+    "next": [
+      {"op": "goto", "page": "result", "when": ["$page", "eq", "result"]},
+      {"op": "add", "var": "b", "value": 1},
+      {"op": "set", "var": "winner", "value": "B"},
+      {"op": "goto", "page": "result", "when": ["$b", "ge", "$target"]}
+    ],
+    "ok": [
+      {"op": "set", "var": "a", "value": 0},
+      {"op": "set", "var": "b", "value": 0},
+      {"op": "goto", "page": "game"}
+    ]
+  }
+}

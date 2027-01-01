@@ -1,0 +1,48 @@
+{
+  "format":"INKAPP 2.0", "id":"org.inkslip.pomodoro", "name":"Pomodoro", "version":"1.0.0",
+  "requires":["timer"], "optional":[], "origins":[], "minimum":{"pending":1,"timeoutMs":5000},
+  "vars":{"mode":"Focus","min":25,"beat":12},
+  "start":"ready",
+  "pages":{
+    "ready":["Pomodoro","{mode} - {min} min","Next: start"],
+    "running":["{mode}","{min} min left","Prev: pause  OK: reset"],
+    "paused":["{mode} - paused","{min} min left","Next: resume  OK: reset"],
+    "error":["Timer unavailable","OK: reset"]
+  },
+  "on":{
+    "next":[
+      {"op":"goto","page":"error","when":["$page","eq","error"]},
+      {"op":"timer.after","as":"pulse","args":{"delayMs":5000}},
+      {"op":"goto","page":"running"}
+    ],
+    "prev":[
+      {"op":"cancel","as":"pulse"},
+      {"op":"goto","page":"paused","when":["$page","eq","running"]}
+    ],
+    "ok":[
+      {"op":"cancel","as":"pulse"},
+      {"op":"set","var":"mode","value":"Focus"},
+      {"op":"set","var":"min","value":25},
+      {"op":"set","var":"beat","value":12},
+      {"op":"goto","page":"ready"}
+    ],
+    "done:pulse":[
+      {"op":"goto","page":"ready","when":["$page","eq","ready"]},
+      {"op":"goto","page":"paused","when":["$page","eq","paused"]},
+      {"op":"add","var":"beat","value":-1},
+      {"op":"add","var":"min","value":-1,"when":["$beat","eq",0]},
+      {"op":"set","var":"beat","value":12,"when":["$beat","eq",0]},
+      {"op":"timer.after","as":"pulse","args":{"delayMs":5000},"when":["$min","gt",0]},
+      {"op":"goto","page":"running","when":["$min","gt",0]},
+      {"op":"set","var":"min","value":5,"when":["$mode","eq","Focus"]},
+      {"op":"set","var":"min","value":25,"when":["$mode","eq","Break"]},
+      {"op":"set","var":"mode","value":"Break","when":["$min","eq",5]},
+      {"op":"set","var":"mode","value":"Focus","when":["$min","eq",25]},
+      {"op":"goto","page":"ready"}
+    ],
+    "fail:pulse":[
+      {"op":"goto","page":"error","when":["$reply.code","ne","cancelled"]},
+      {"op":"goto","page":"paused","when":["$page","eq","running"]}
+    ]
+  }
+}

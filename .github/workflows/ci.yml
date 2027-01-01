@@ -30,7 +30,11 @@ jobs:
       - name: Install PlatformIO and Pillow
         run: pip install -U platformio pillow
       - name: Validate single-source schema and generated bindings
-        run: python tools/gen_schema.py --check
+        run: |
+          python tools/gen_schema.py --check
+          python tools/test_inkapp.py
+          python tools/check_inkapp.py examples/inkapp-v2/*.inkapp
+          web/node_modules/.bin/tsc --noEmit --strict --target es2020 sdk/inkapp/host.generated.ts
       - name: Validate localization catalogs and generated bindings
         run: python tools/gen_i18n.py --check
       - name: Verify Emergency Font and standalone 12px RFNT generation

@@ -1,0 +1,63 @@
+{
+  "format": "INKAPP 2.0",
+  "id": "org.example.notice",
+  "name": "离线公告",
+  "version": "1.0.0",
+  "requires": ["data.read", "data.write"],
+  "optional": ["net.https"],
+  "origins": [{"origin": "https://example.org", "methods": ["GET"]}],
+  "minimum": {"lines": 3, "pending": 1, "responseBytes": 512, "dataBytes": 256, "timeoutMs": 8000},
+  "vars": {"msg": "暂无缓存", "status": "加载中", "bytes": "", "locked": true},
+  "start": "notice",
+  "pages": {"notice": ["{msg}", "{status}", "OK: refresh / Prev: cancel"]},
+  "on": {
+    "start": [
+      {"op": "fs.read", "as": "load", "args": {"path": "data:/notice.txt", "offset": 0, "length": 256}}
+    ],
+    "done:load": [
+      {"op": "utf8", "var": "msg", "value": "$reply.data"},
+      {"op": "set", "var": "status", "value": "本地缓存"},
+      {"op": "set", "var": "locked", "value": false}
+    ],
+    "fail:load": [
+      {"op": "set", "var": "status", "value": "$reply.code"},
+      {"op": "set", "var": "locked", "value": false}
+    ],
+    "ok": [
+      {"op": "goto", "page": "notice", "when": ["$locked", "eq", true]},
+      {"op": "set", "var": "status", "value": "离线模式", "when": ["$has.net.https", "eq", false]},
+      {"op": "goto", "page": "notice", "when": ["$has.net.https", "eq", false]},
+      {"op": "set", "var": "locked", "value": true},
+      {"op": "set", "var": "status", "value": "刷新中"},
+      {"op": "http.request", "as": "fetch", "args": {
+        "method": "GET", "url": "https://example.org/notice.txt", "timeoutMs": 8000,
+        "headers": [{"name": "Accept", "value": "text/plain"}], "body": ""
+      }}
+    ],
+    "prev": [{"op": "cancel", "as": "fetch"}],
+    "done:fetch": [
+      {"op": "set", "var": "locked", "value": false},
+      {"op": "set", "var": "status", "value": "$reply.status"},
+      {"op": "goto", "page": "notice", "when": ["$reply.status", "ne", 200]},
+      {"op": "set", "var": "status", "value": "公告过长"},
+      {"op": "goto", "page": "notice", "when": ["$reply.size", "gt", 256]},
+      {"op": "utf8", "var": "msg", "value": "$reply.data"},
+      {"op": "set", "var": "bytes", "value": "$reply.data"},
+      {"op": "set", "var": "locked", "value": true},
+      {"op": "set", "var": "status", "value": "保存中"},
+      {"op": "fs.write", "as": "save", "args": {"path": "data:/notice.txt", "data": "$bytes", "replace": true}}
+    ],
+    "fail:fetch": [
+      {"op": "set", "var": "status", "value": "$reply.code"},
+      {"op": "set", "var": "locked", "value": false}
+    ],
+    "done:save": [
+      {"op": "set", "var": "status", "value": "已更新"},
+      {"op": "set", "var": "locked", "value": false}
+    ],
+    "fail:save": [
+      {"op": "set", "var": "status", "value": "$reply.code"},
+      {"op": "set", "var": "locked", "value": false}
+    ]
+  }
+}

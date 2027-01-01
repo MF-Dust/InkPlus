@@ -10,6 +10,7 @@
 #include "emergency_font.h"
 #include "font_renderer.h"
 #include "reader_screen.h"
+#include "inkapp_host_generated.h"
 
 namespace {
 
@@ -1375,6 +1376,21 @@ static void verify_portrait_return_with_fresh_canvas() {
     }
 }
 
+void test_inkapp_host_contract() {
+    using namespace runtime::inkapp;
+    static_assert(std::is_abstract<IHost>::value);
+    static_assert(std::is_same<decltype(&IHost::fsWrite), Code (IHost::*)(Ticket, const FsWrite&)>::value);
+    static_assert(std::is_same<decltype(&IHost::httpRequest), Code (IHost::*)(Ticket, const HttpRequest&)>::value);
+    static_assert(std::is_same<decltype(&IHost::poll), Reply (IHost::*)()>::value);
+    static_assert(sizeof(Reply) <= 256);
+    constexpr Session session{42, capabilityBit(Capability::kDataRead) | capabilityBit(Capability::kNetHttps), {}};
+    TEST_ASSERT_EQUAL_UINT32(0x22, session.grants);
+    const Reply empty{};
+    TEST_ASSERT_EQUAL_UINT32(0, empty.ticket.session);
+    TEST_ASSERT_EQUAL_UINT32(0, empty.ticket.sequence);
+    TEST_ASSERT_NULL(empty.data.data);
+}
+
 void test_portrait_return_with_fresh_canvas() {
     verify_portrait_return_with_fresh_canvas<296, 128>();
     verify_portrait_return_with_fresh_canvas<400, 300>();
@@ -1382,6 +1398,7 @@ void test_portrait_return_with_fresh_canvas() {
 
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_inkapp_host_contract);
     RUN_TEST(test_portrait_return_with_fresh_canvas);
     RUN_TEST(test_last_app_debounce_sleep_retry_and_cold_boot);
     RUN_TEST(test_network_badges_and_polarity_redraw);

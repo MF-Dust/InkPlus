@@ -1,0 +1,41 @@
+{
+  "format": "INKAPP 2.0",
+  "enums": {
+    "Capability": ["pkg.read", "data.read", "data.write", "user.read", "user.write", "net.https", "net.http", "timer"],
+    "Method": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    "Code": ["ok", "invalid", "unsupported", "denied", "busy", "quota", "not_found", "exists", "read_only", "removed", "offline", "tls", "io", "timeout", "cancelled", "stale", "uncertain"]
+  },
+  "records": {
+    "Header": {"name": "Text", "value": "Text"},
+    "Limits": {
+      "sourceBytes": "u32", "stateBytes": "u32", "pages": "u16", "lines": "u16",
+      "stepsPerEvent": "u16", "pending": "u16", "pathBytes": "u16", "requestBytes": "u32",
+      "responseBytes": "u32", "dataBytes": "u32", "timeoutMs": "u32"
+    },
+    "Session": {"id": "u32", "grants": "u32", "limits": "Limits"},
+    "Ticket": {"session": "u32", "sequence": "u32"},
+    "Reply": {
+      "ticket": "Ticket", "code": "Code", "status": "u16", "headers": "Headers", "data": "Bytes",
+      "name": "Text", "directory": "bool", "size": "u32", "next": "u32"
+    }
+  },
+  "instructions": {
+    "set": {"var": "Variable", "value": "Value"},
+    "add": {"var": "Variable", "value": "i32"},
+    "utf8": {"var": "Variable", "value": "Bytes"},
+    "goto": {"page": "Page"},
+    "exit": {},
+    "cancel": {"as": "Label"}
+  },
+  "operations": {
+    "fs.stat": {"path": "Text"},
+    "fs.list": {"path": "Text", "cursor": "u32"},
+    "fs.read": {"path": "Text", "offset": "u32", "length": "u32"},
+    "fs.write": {"path": "Text", "data": "Bytes", "replace": "bool"},
+    "fs.mkdir": {"path": "Text"},
+    "fs.move": {"from": "Text", "to": "Text"},
+    "fs.remove": {"path": "Text"},
+    "http.request": {"method": "Method", "url": "Text", "headers": "Headers", "body": "Bytes", "timeoutMs": "u32"},
+    "timer.after": {"delayMs": "u32"}
+  }
+}
