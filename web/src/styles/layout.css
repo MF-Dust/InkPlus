@@ -1,6 +1,6 @@
 /* The same navigation becomes the bottom tab bar on small screens. */
 .app {
-  max-width: 1080px;
+  max-width: 1240px;
   padding: 0 28px 64px;
   margin: auto;
 }
@@ -70,10 +70,36 @@
 }
 
 .app-main,
-.panel-stack {
+.panel-stack,
+.workspace-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
+}
+
+.workspace-grid {
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 276px;
+}
+
+.console-aside {
+  position: sticky;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  top: 90px;
+  min-width: 0;
+}
+
+.console-aside > .status-card,
+.console-aside > .aside-card {
+  box-shadow: var(--shadow-sm);
+}
+
+@media (min-width: 1101px) {
+  .quick-actions-button {
+    display: none;
+  }
 }
 
 .auth-page {
@@ -114,6 +140,16 @@
 
 .memo-preview strong {
   font: bold 22px var(--serif);
+}
+
+@media (max-width: 1100px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-aside {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {

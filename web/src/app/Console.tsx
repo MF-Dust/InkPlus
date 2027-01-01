@@ -269,45 +269,51 @@ export function Console({
           </Banner>
         )}
 
-        <div class="panel-stack">
-          {tab === 'files' && (
-            <FilesPanel
-              t={t}
-              partitions={system?.partitions ?? []}
-              onToast={notify}
-              onConfirm={ask}
-            />
-          )}
-          {tab === 'fonts' && <FontsPanel t={t} onToast={notify} onConfirm={ask} />}
-          {tab === 'standby' && (
-            <StandbyPanel
-              t={t}
-              caps={system?.caps ?? 0}
-              utcOffsetMinutes={utcOffset}
-              timeRegion={timeRegion}
-              onToast={notify}
-              onConfirm={ask}
-            />
-          )}
-          {tab === 'device' && (
-            <DevicePanel
-              t={t}
-              system={system}
-              utcOffsetMinutes={utcOffset}
-              timeRegion={timeRegion}
-              onToast={notify}
-              onConfirm={ask}
-            />
-          )}
-          {tab === 'settings' && (
-            <SettingsPanel
-              t={t}
-              onConfigLoaded={handleConfigLoaded}
-              onDirtyChange={setSettingsDirty}
-              onToast={notify}
-              onConfirm={ask}
-            />
-          )}
+        <div class="workspace-grid">
+          <div class="panel-stack">
+            {tab === 'files' && (
+              <FilesPanel
+                t={t}
+                partitions={system?.partitions ?? []}
+                onToast={notify}
+                onConfirm={ask}
+              />
+            )}
+            {tab === 'fonts' && <FontsPanel t={t} onToast={notify} onConfirm={ask} />}
+            {tab === 'standby' && (
+              <StandbyPanel
+                t={t}
+                caps={system?.caps ?? 0}
+                utcOffsetMinutes={utcOffset}
+                timeRegion={timeRegion}
+                onToast={notify}
+                onConfirm={ask}
+              />
+            )}
+            {tab === 'device' && (
+              <DevicePanel
+                t={t}
+                system={system}
+                utcOffsetMinutes={utcOffset}
+                timeRegion={timeRegion}
+                onToast={notify}
+                onConfirm={ask}
+              />
+            )}
+            {tab === 'settings' && (
+              <SettingsPanel
+                t={t}
+                onConfigLoaded={handleConfigLoaded}
+                onDirtyChange={setSettingsDirty}
+                onToast={notify}
+                onConfirm={ask}
+              />
+            )}
+          </div>
+
+          <aside class="console-aside" aria-label={t.overview.statusTitle}>
+            <DeviceAsideContent {...asideProps} />
+          </aside>
         </div>
       </main>
 

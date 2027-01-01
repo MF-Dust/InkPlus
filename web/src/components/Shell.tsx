@@ -79,7 +79,11 @@ export function ConsoleHeader({
         ))}
       </nav>
       <div class="head-tools">
-        <IconButton label={t.overview.quickActions} onClick={onOpenQuick}>
+        <IconButton
+          class="quick-actions-button"
+          label={t.overview.quickActions}
+          onClick={onOpenQuick}
+        >
           <SlidersHorizontal size={ICON_SIZE.md} />
         </IconButton>
         <IconButton label={theme === 'dark' ? t.common.switchToLight : t.common.switchToDark} onClick={onToggleTheme}>
