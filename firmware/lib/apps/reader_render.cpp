@@ -25,7 +25,10 @@ void ReaderScreen::syncSubList(core::Rect viewport) {
     uint16_t count = 0u;
     if (subView_ == SubView::kToc) {
         if (const auto* ws = workspace()) {
-            count = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_).totalRows();
+            const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
+            lastTocComplete_ = ws->chapters.isComplete();
+            lastTocHeaders_ = rows.headerRows();
+            count = rows.totalRows();
         }
     } else if (subView_ == SubView::kBookmarks) {
         if (const auto* ws = workspace()) {
@@ -40,12 +43,11 @@ void ReaderScreen::syncSubList(core::Rect viewport) {
 void ReaderScreen::enterSubView(SubView view, runtime::ScreenContext& ctx) {
     subView_ = view;
     tocPageMode_ = false;
+    tocFollow_ = view == SubView::kToc;
     syncSubList(ctx.compositor.viewport());
     const auto* ws = workspace();
     uint16_t initialSel = 0u;
     if (view == SubView::kToc && ws) {
-        lastTocChapters_ = ws->chapters.count();
-        lastTocComplete_ = ws->chapters.isComplete();
         const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
         const auto idx = chapterAt(ws->chapters, currentOffset_);
         if (idx >= 0) {
@@ -105,6 +107,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
         if (d.changed) {
             ctx.compositor.invalidate(d.damage);
             if (subView_ == SubView::kToc) {
+                tocFollow_ = false;
                 ctx.compositor.invalidate({vp.x, vp.y, vp.w, headerH});
             }
         }
@@ -141,6 +144,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
         }
         case core::Action::kQuickHold: {
             if (subView_ == SubView::kToc && subList_.count() > subList_.visibleRows()) {
+                tocFollow_ = false;
                 tocPageMode_ = !tocPageMode_;
                 if (tocPageMode_) {
                     char msg[24]{};
@@ -163,32 +167,22 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
             const uint16_t sel = subList_.selected();
             if (subView_ == SubView::kToc) {
                 const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
-                if (rows.isScanHereRow(sel)) {
-                    const uint32_t target = currentOffset_ > ws->doc.bomBytes() ? currentOffset_ : 0u;
-                    if (ws->chapters.jumpWindowTo(ws->doc.encoding(), target)) {
-                        restartChapterScan(ctx, *ws);
-                        syncSubList(vp);
-                        subList_.setSelected(0u);
-                        ctx.compositor.invalidateFull(false);
-                    }
+                auto& chapters = ws->chapters;
+                if (tocFollow_ && !rows.isScanHereRow(sel) &&
+                    (chapterAt(chapters, currentOffset_) == kScanning || (!rows.totalRows() && !chapters.isComplete()))) {
+                    ctx.commands.pushToast(tr(lang, StrId::kReaderScanning));
                     break;
                 }
-                if (rows.isPrevRow(sel)) {
-                    if (ws->chapters.loadPrevWindow(ws->doc.encoding())) {
-                        restartChapterScan(ctx, *ws);
-                        syncSubList(vp);
-                        subList_.setSelected(0u);
-                        ctx.compositor.invalidateFull(false);
-                    }
-                    break;
-                }
-                if (rows.isNextRow(sel)) {
-                    if (ws->chapters.loadNextWindow(ws->doc.encoding(), ws->doc.size())) {
-                        restartChapterScan(ctx, *ws);
-                        syncSubList(vp);
-                        subList_.setSelected(0u);
-                        ctx.compositor.invalidateFull(false);
-                    }
+                const auto encoding = ws->doc.encoding();
+                const uint32_t target = currentOffset_ > ws->doc.bomBytes() ? currentOffset_ : 0u;
+                if ((rows.isScanHereRow(sel) && chapters.jumpWindowTo(encoding, target)) ||
+                    (rows.isPrevRow(sel) && chapters.loadPrevWindow(encoding)) ||
+                    (rows.isNextRow(sel) && chapters.loadNextWindow(encoding, ws->doc.size()))) {
+                    tocFollow_ = false;
+                    restartChapterScan();
+                    syncSubList(vp);
+                    subList_.setSelected(0u);
+                    ctx.compositor.invalidateFull(false);
                     break;
                 }
                 const int32_t chIdx = rows.chapterIndexForRow(sel);
@@ -205,6 +199,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                 subView_ = SubView::kBody;
                 ctx.compositor.invalidateFull(false);
             } else if (subView_ == SubView::kLayout) {
+                if (sel <= 3u) cancelFullIndex();
                 // Flat in-place cycling/toggling: zero 3rd-level nested dialogs (ADR-0022).
                 switch (sel) {
                     case 0: {  // Font Size
@@ -314,10 +309,6 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                         countTag, sizeof(countTag), "%u%s",
                         static_cast<unsigned>(ws->chapters.count()), limited ? "+" : ""));
                 }
-            } else if (!ws->chapters.isComplete() && ws->doc.size() > 0u) {
-                const unsigned pct = static_cast<unsigned>(
-                    (static_cast<uint64_t>(ws->chapters.cursor()) * 100u) / ws->doc.size());
-                pos = static_cast<size_t>(std::snprintf(countTag, sizeof(countTag), "%u%%", pct));
             }
             if (tocPageMode_ && pos + 4u < sizeof(countTag)) {
                 std::snprintf(countTag + pos, sizeof(countTag) - pos, " x%u",
@@ -325,6 +316,14 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
             }
         }
         uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderChaptersTitle), countTag);
+        if (ws && !rows.totalRows()) {
+            const int16_t top = compositor::SystemBar::heightFor(viewport);
+            const core::Rect area{viewport.x, static_cast<int16_t>(viewport.y + top), viewport.w,
+                                  static_cast<int16_t>(viewport.h - top)};
+            uikit::drawEmptyState(canvas, font, area, nullptr,
+                                  tr(lang, ws->chapters.isComplete() ? StrId::kReaderNoChapters
+                                                                    : StrId::kReaderScanning), nullptr);
+        }
         if (ws && rows.totalRows() > 0u) {
             const gfx::IFontSource* fallback = readerFallbackSource(font);
             const gfx::FontRenderer tocFont(
@@ -554,12 +553,16 @@ void ReaderScreen::reflowCurrentPage(const gfx::FontRenderer& font, core::Rect v
     paginator.setEncoding(ws->doc.encoding());
 
     const uint32_t idxHash = paginator.indexHash();
-    if (ws->pageIndex.fileSize() != ws->doc.size() ||
-        ws->pageIndex.layoutHash() != idxHash ||
-        lastViewport_ != viewport) {
+    const bool indexChanged = ws->pageIndex.fileSize() != ws->doc.size() ||
+                              ws->pageIndex.layoutHash() != idxHash ||
+                              lastViewport_ != viewport;
+    if (indexChanged) {
+        cancelFullIndex();
+        // The new layout may reach EOF on its very first frame as well.
+        pageKnown_ = indexComplete_ = false;
+        ws->history.clear();
         openPageIndexForLayout(*ws, idxHash);
     }
-    if (ws->pageIndex.beforeWindow(currentOffset_)) ws->pageIndex.rewind(ws->doc.bomBytes());
     if (ws->doc.stream()) {
         currentOffset_ = reader::alignOffsetToCharBoundary(*ws->doc.stream(), ws->doc.encoding(),
                                                            currentOffset_, ws->doc.bomBytes());
@@ -567,12 +570,28 @@ void ReaderScreen::reflowCurrentPage(const gfx::FontRenderer& font, core::Rect v
     reader::StreamWindow window(*ws->doc.stream());
     paginator.layoutInto(window, currentOffset_, page_);
     ws->pageIndex.appendPage(page_);
-    if (!page_.readError && ws->pageIndex.indexedPages() &&
-        (ws->pageIndex.nextOffset() > currentOffset_ || ws->pageIndex.isComplete())) {
-        currentPage_ = ws->pageIndex.locatePageByOffset(*ws->doc.stream(), paginator, currentOffset_);
-    }
     lastViewport_ = viewport;
     layoutDirty_ = false;
+    if (page_.readError) {
+        cancelFullIndex();
+        return;
+    }
+    if (!chapterTask_.bound()) restartChapterScan();
+    // A forward turn while a restored position is being located must not
+    // restart the cursor at the beginning on every frame.
+    if (pageKnown_ || currentOffset_ == ws->doc.bomBytes() ||
+        fullIndexTask_.seekOffset > currentOffset_ || !ws->pageIndex.beforeWindow(currentOffset_)) {
+        fullIndexTask_.seeking = fullIndexTask_.found = false;
+    }
+    if (ws->pageIndex.isComplete() && !indexComplete_) indexSavePending_ = true;
+    indexComplete_ = ws->pageIndex.isComplete();
+    if (currentOffset_ == ws->doc.bomBytes()) {
+        currentPage_ = 0;
+        pageKnown_ = true;
+    } else {
+        locateCurrentPage(ws->pageIndex);
+    }
+    scheduleFullIndex();
 }
 
 

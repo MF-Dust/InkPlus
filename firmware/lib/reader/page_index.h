@@ -13,14 +13,20 @@ namespace reader {
 // without affecting durable BookState.
 class PageIndex {
 public:
-    static constexpr uint16_t kFormatVersion = 4u;
+    static constexpr uint16_t kOffsetVersion = 4u;
+    static constexpr uint16_t kFormatVersion = 5u;
     static constexpr uint32_t kFlagComplete = 1u;
-    static constexpr uint32_t kCacheCap = 128u;  // 512 B in-memory page offset window
+    static constexpr uint32_t kCacheCap = 128u;
+    static constexpr uint32_t kCheckpoints = 64u;
+    struct Cursor {
+        uint32_t page;
+        uint32_t offset;
+    };
 
 #pragma pack(push, 1)
     struct Header {
         char magic[4];        // "RIDX"
-        uint16_t version;     // kFormatVersion (4)
+        uint16_t version;     // v4 offsets or v5 checkpoints and lengths
         uint16_t flags;       // kFlagComplete
         uint32_t fileSize;
         uint32_t headHash;
@@ -46,14 +52,22 @@ public:
     uint16_t stepIndex(const core::IReadStream& stream, const TextPaginator& paginator,
                        uint16_t maxPages = 8u);
     void appendPage(const PageLayout& layout);
+    // A legacy long book may already have a total but lack the v5 checkpoints.
+    bool needsBackfill() const { return backfill_.page != UINT32_MAX; }
+    void recordReplay(uint32_t page, const PageLayout& layout);
     uint32_t nextOffset() const { return header_.nextOffset; }
     bool ensureIndexedThrough(const core::IReadStream& stream, const TextPaginator& paginator,
                               uint32_t targetPageIndex);
     uint32_t locatePageByOffset(const core::IReadStream& stream, const TextPaginator& paginator,
                                 uint32_t byteOffset);
 
+    // Binary search only. Caller checks beforeWindow() and nextOffset() first.
+    uint32_t cachedPageByOffset(uint32_t byteOffset) const;
     bool getPageOffset(uint32_t pageIndex, uint32_t& outOffset) const;
 
+    // Pick a safe starting point for replay outside the exact window.
+    Cursor checkpointForPage(uint32_t page, uint32_t startOffset) const;
+    Cursor checkpointForOffset(uint32_t offset, uint32_t startOffset) const;
     uint32_t indexedPages() const { return header_.indexedPages; }
     bool isComplete() const { return (header_.flags & kFlagComplete) != 0u; }
     uint32_t fileSize() const { return header_.fileSize; }
@@ -65,13 +79,20 @@ private:
     uint32_t firstCachedPage() const {
         return header_.indexedPages > kCacheCap ? header_.indexedPages - kCacheCap : 0u;
     }
+    uint32_t checkpointPages() const { return needsBackfill() ? backfill_.page : indexedPages(); }
     static uint32_t computeHeaderCrc(const Header& h);
     bool tryLoadFromVfs();
+    bool loadCheckpoints(const Header& disk);
+    bool writeSnapshot(const char* temp);
+    void addCheckpoint(uint32_t page, uint32_t offset);
 
     vfs::MountTable* vfs_ = nullptr;
     char cachePath_[64]{};
     Header header_{};
     uint32_t offsets_[kCacheCap]{};  // Logical page p lives at p % kCacheCap.
+    uint32_t checkpoints_[kCheckpoints]{};
+    uint32_t stride_ = 0;  // Zero until the first wrap.
+    Cursor backfill_{UINT32_MAX, 0};
     bool dirty_ = false;
     bool loadedFromCache_ = false;
 };

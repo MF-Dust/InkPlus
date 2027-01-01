@@ -120,7 +120,7 @@ const uint16_t kStrings[kStrCount][kLangCount] I18N_PROGMEM = {
     {1434u, 1456u},
     {1470u, 1508u},
     {1538u, 1551u},
-    {1559u, 1596u},
+    {1559u, 1592u},
     {1615u, 1634u},
     {1654u, 1683u},
     {1711u, 1739u},
@@ -639,8 +639,8 @@ const char kTextPool[] I18N_PROGMEM =
     "Auto turn paused after 30 min" "\0"
     "本次阅读" "\0"
     "Session" "\0"
-    "超出当前目录，进目录切换" "\0"
-    "Outside TOC window" "\0"
+    "正在查找章节  返回取消" "\0"
+    "Scanning  Back cancels" "\0"
     "已到章节边界" "\0"
     "At chapter boundary" "\0"
     "索引 %u / %u  返回取消" "\0"

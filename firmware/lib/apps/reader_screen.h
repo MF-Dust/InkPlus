@@ -96,10 +96,17 @@ private:
     void openPageIndexForLayout(runtime::ReaderWorkspace& ws, uint32_t idxHash);
     void reflowCurrentPage(const gfx::FontRenderer& font, core::Rect viewport);
     bool persistProgress(runtime::ScreenContext& ctx);
+    void positionChanged(runtime::ScreenContext& ctx);
+    void autoSave(runtime::ScreenContext& ctx);
+    void previousPage(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws);
     void advancePageJump(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws, bool started);
     void turnTo(runtime::ScreenContext& ctx, uint32_t offset, uint32_t page);
     void jumpToOffset(runtime::ScreenContext& ctx, uint32_t targetOffset, bool recordReturn = true);
-    void restartChapterScan(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws);
+    void followChapters(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws);
+    void restartChapterScan();
+    void scheduleFullIndex();
+    void cancelFullIndex();
+    void locateCurrentPage(const reader::PageIndex& index);
     void applyEncodingPreference(runtime::ScreenContext& ctx, runtime::ReaderWorkspace& ws,
                                  reader::EncodingPreference pref);
 
@@ -108,27 +115,55 @@ private:
         void bind(runtime::WorkArena* arena, runtime::ArenaHandle<runtime::ReaderWorkspace> handle) {
             arena_ = arena;
             handle_ = handle;
-            cancelled_ = false;
+            failed = false;
         }
+        bool bound() const { return arena_ != nullptr; }
         const char* name() const override { return "chapter_scan"; }
         core::Status step(const core::TaskBudget& budget, core::TaskProgress& outProgress) override;
         bool isDone() const override;
         void cancel() override {
-            cancelled_ = true;
             arena_ = nullptr;
             handle_.reset();
         }
+        bool failed = false;
 
     private:
         runtime::WorkArena* arena_ = nullptr;
         runtime::ArenaHandle<runtime::ReaderWorkspace> handle_{};
-        bool cancelled_ = false;
+    };
+
+    // A lookup before the ring replays pagination with a single cursor.
+    // It shares the full scan's task slot and never rewinds the saved window.
+    struct FullIndexTask final : core::ICooperativeTask {
+        const char* name() const override { return "book_index"; }
+        core::Status step(const core::TaskBudget& budget, core::TaskProgress& outProgress) override;
+        bool isDone() const override;
+        void cancel() override { owner = nullptr; seeking = found = false; }
+        void seek(reader::PageIndex::Cursor cursor) {
+            seekOffset = cursor.offset;
+            seekPage = cursor.page;
+            seeking = true;
+            found = false;
+        }
+
+        ReaderScreen* owner = nullptr;  // Resolve the Screen's generation-checked workspace per slice.
+        uint32_t seekOffset = 0;
+        uint32_t seekPage = 0;
+        bool seeking = false;
+        bool found = false;
+        bool failed = false;
     };
 
     runtime::WorkArena* arenaRef_ = nullptr;
     vfs::MountTable* vfsRef_ = nullptr;
+    core::TaskRunner* tasksRef_ = nullptr;
     runtime::ArenaHandle<runtime::ReaderWorkspace> wsHandle_{};
     ChapterScanTask chapterTask_{};
+    FullIndexTask fullIndexTask_{};
+    uint32_t screenGeneration_ = 0u;
+    bool indexPending_ = false;
+    bool pageKnown_ = false;
+    bool indexComplete_ = false;
     ReaderMenuOverlay menuOverlay_{};
     uikit::ListView subList_{};
     SubView subView_ = SubView::kBody;
@@ -144,17 +179,21 @@ private:
     bool portrait_ = false;
     bool layoutDirty_ = true;
     bool progressDirty_ = false;
+    bool saveAfterLayout_ = false;
     bool notifiedAutoTurnCap_ = false;
     bool tocPageMode_ = false;
+    bool tocFollow_ = false;
     bool lastTocComplete_ = false;
-    uint16_t lastTocChapters_ = 0u;
+    uint8_t lastTocHeaders_ = 0;
     uint32_t currentOffset_ = 0u;
     uint32_t currentPage_ = 0u;
     uint32_t returnOffset_ = kNoReturnOffset;
     int16_t lastChapter_ = -1;
-    uint16_t jumpPage_ = 0; // one-based; zero cancels
+    int8_t chapterDirection_ = 0;
+    bool previousPending_ = false;
+    bool indexSavePending_ = false;
+    uint32_t jumpPage_ = 0; // one-based; zero cancels
     uint32_t jumpHintMs_ = 0;
-    uint32_t lastTurnMs_ = 0;
     uint8_t unsavedTurns_ = 0u;
     core::Rect lastViewport_{};
     reader::PageLayout page_{};

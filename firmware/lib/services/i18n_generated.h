@@ -92,7 +92,7 @@ enum class StrId : uint16_t {
     kReaderAutoTurnStopped,
     kReaderAutoTurnCapReached,
     kReaderReadingTimeLabel,
-    kReaderLimit,
+    kReaderChapterWait,
     kReaderNoAdjacent,
     kReaderJumpWaitFmt,
     kReaderJumpPastEnd,

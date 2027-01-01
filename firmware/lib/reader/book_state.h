@@ -4,6 +4,8 @@
 #include "interfaces.h"
 #include "text_encoding.h"
 
+namespace vfs { class VfsRecordStore; }
+
 namespace reader {
 
 // Bounded sampling (ADR-0021). Changes outside the samples can go undetected.
@@ -37,16 +39,18 @@ uint32_t alignOffsetToCharBoundary(const core::IReadStream& stream, TextEncoding
 class BookState {
 public:
     static constexpr uint8_t kMaxBookmarks = 16;
-    static constexpr uint8_t kFormatVersion = 4;
+    static constexpr uint8_t kFormatVersion = 5;
 
     bool load(const core::IRecordStore& store, const BookIdentity& identity);
-    bool save(core::IRecordStore& store, const BookIdentity& identity) const;
+    bool save(vfs::VfsRecordStore& store, const BookIdentity& identity);
 
     void clear() {
         count_ = 0;
         resume_ = 0;
         hasResume_ = false;
         preference_ = EncodingPreference::kAuto;
+        sequence_ = 0;
+        writeBackup_ = false;
     }
 
     EncodingPreference preference() const { return preference_; }
@@ -80,15 +84,18 @@ private:
     };
     struct Record {
         Header header;
-        uint32_t offsets[kMaxBookmarks];
-        uint32_t resume;
-        uint32_t checksum;
+        // v4: 16 bookmark slots, resume, checksum.
+        // v5: count bookmarks, resume, sequence, checksum (ADR-0045).
+        uint32_t words[kMaxBookmarks + 3];
     };
 #pragma pack(pop)
+    static_assert(sizeof(Header) == 24 && sizeof(Record) == 100);
 
-    bool decode(const Record& record, size_t got, const BookIdentity& identity);
+    void consider(const Record& record, size_t got, const BookIdentity& identity, bool backup);
 
+    uint32_t sequence_ = 0;
     uint32_t resume_ = 0;
+    bool writeBackup_ = false;
     bool hasResume_ = false;
     EncodingPreference preference_ = EncodingPreference::kAuto;
     uint32_t offsets_[kMaxBookmarks]{};

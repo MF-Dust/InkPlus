@@ -24,6 +24,14 @@ public:
     bool loadPrevWindow(TextEncoding encoding);
     bool jumpWindowTo(TextEncoding encoding, uint32_t targetOffset);
 
+    // Automatic navigation keeps the current and preceding headings across a
+    // window boundary. Manual next/previous groups retain their original size.
+    bool follow(uint32_t offset, uint32_t fileSize, int direction);
+    bool startNear(uint32_t offset);
+    uint32_t scannedThrough() const {
+        return !complete_ && lineLen_ && !lineTruncated_ ? lineStart_ : cursor_;
+    }
+
     // Scan a byte budget, finishing the final scalar or CRLF (up to 3 extra bytes).
     // Preserves partial lines across calls so chunk boundaries never split or fabricate headings.
     // Returns true when scan has reached EOF or kMaxChapters.

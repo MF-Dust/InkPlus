@@ -1342,6 +1342,10 @@ void loop() {
     }
 #endif
     gTelemetry.report(gRuntime, gPanel, gSd, nowMs, changed);
-    platform::delayMs(stillBusy ? 10u : plan.pollDelayMs);
+    // Yield to the SDK between bounded Reader slices without spending the
+    // full key-poll interval asleep. Preserve panel, radio and idle timing.
+    const bool indexing = !stillBusy && !keyDown && gRuntime.arena().reader() &&
+                          gRuntime.tasks().hasPendingWork();
+    platform::delayMs(indexing ? 1u : stillBusy ? 10u : plan.pollDelayMs);
 }
 #endif

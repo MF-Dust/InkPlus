@@ -18,6 +18,7 @@
 #include "font_renderer.h"
 #include "i18n_generated.h"
 #include "icons.h"
+#include "launcher_screen.h"
 #include "memo_slip.h"
 #include "reader_screen.h"
 #include "record_store.h"
@@ -51,6 +52,10 @@ public:
     }
     bool writeAll(const char* p, const uint8_t* d, size_t n) override {
         if (n > kMaxBytes) return false;
+        if (std::strstr(p, ".state")) {
+            ++bookWrites;
+            if (failBookWrite) return false;
+        }
         int i = find(p);
         if (i < 0) {
             i = alloc();
@@ -64,6 +69,11 @@ public:
         return true;
     }
     core::IStreamWriter* openWriteStream(const char* p) override {
+        if (std::strstr(p, ".ridx")) ++indexWrites;
+        if (failIndexWrite && std::strstr(p, ".ridx")) {
+            ++failedIndexWrites;
+            return nullptr;
+        }
         w_.begin(this, p);
         return &w_;
     }
@@ -83,6 +93,11 @@ public:
         return true;
     }
     mutable unsigned readCalls = 0;
+    unsigned bookWrites = 0;
+    bool failBookWrite = false;
+    bool failIndexWrite = false;
+    unsigned failedIndexWrites = 0;
+    unsigned indexWrites = 0;
     bool failRename = false;
     bool rename(const char* a, const char* b) override {
         if (failRename) return false;
@@ -1579,6 +1594,211 @@ void test_open_book_path_is_scoped_to_reader_entry() {
     run(core::Command::simple(core::CommandType::kGoHome));
 }
 
+void test_reader_cold_reset_without_leaving_reader() {
+    SimBackend flash;
+    constexpr auto path = "/books/reset.txt";
+    std::string book = "Chapter 1 One\n";
+    for (unsigned i = 0; i < 150; ++i) {
+        if (i == 60) book += "Chapter 2 Two\n";
+        book += "Line " + std::to_string(i) + " 正文\n";
+    }
+    TEST_ASSERT_TRUE(flash.writeAll(path, reinterpret_cast<const uint8_t*>(book.data()), book.size()));
+    using A = core::Action;
+    uint32_t expected = 0;
+    uint32_t expectedPage = 0;
+    gfx::StaticFramebuffer<296, 128> before{};
+    for (unsigned boot = 0; boot < 8; ++boot) {
+        // Only flash survives. Drop even the Screen singletons and mount table.
+        vfs::MountTable fs;
+        TEST_ASSERT_TRUE(fs.mount("/", &flash));
+        apps::LauncherScreen launcher;
+        apps::ReaderScreen screen;
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapNone);
+        TEST_ASSERT_TRUE(rt.registerApp({core::AppId::kLauncher, "Home", nullptr, 0, false, &launcher}));
+        TEST_ASSERT_TRUE(rt.registerApp({core::AppId::kReader, "Reader", nullptr, 0, false, &screen}));
+        gfx::StaticFramebuffer<296, 128> fb{};
+        auto canvas = fb.makeCanvas();
+        gfx::EmergencyFont fallback;
+        gfx::FontRenderer font(&fallback);
+        NullPanel panel;
+        uint32_t now = 1000;
+        rt.start(canvas.bounds(), now);
+        TEST_ASSERT_EQUAL_PTR(&launcher, rt.topScreen());
+        TEST_ASSERT_EQUAL_UINT32(expected, rt.config().lastBookOffset);
+        auto act = [&](A a) { rt.dispatchEvent(core::Event::makeAction(a, ++now)); };
+        if (!boot) {
+            TEST_ASSERT_TRUE(rt.commands().push(core::Command::openBook(path)));
+            rt.processCommands();
+        } else {
+            act(A::kPrev);
+            act(A::kConfirm);
+        }
+        TEST_ASSERT_EQUAL_PTR(&screen, rt.topScreen());
+        auto render = [&] { rt.render(canvas, font, panel); };
+        auto finish = [&] {
+            render();
+            for (int i = 0; i < 200 && rt.tasks().hasPendingWork(); ++i) rt.tick(++now);
+            TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+            rt.tick(++now);
+            rt.compositor().dismissToast();
+            render();
+        };
+        render();
+        TEST_ASSERT_EQUAL_UINT32(expected, screen.currentOffset());
+        finish();
+        if (boot) {
+            TEST_ASSERT_EQUAL_UINT32(expectedPage, screen.currentPage());
+            TEST_ASSERT_EQUAL_MEMORY(before.bytes, fb.bytes, sizeof(fb.bytes));
+            TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.loadedFromCache());
+        }
+        auto move = [&](A action) {
+            act(action);
+            rt.tick(++now);
+            render();
+            rt.tick(++now);
+        };
+        auto jump = [&](uint16_t dialog, int16_t value) {
+            rt.dispatchEvent(core::Event::makeDialogResult(dialog, true, value, rt.activeScreenGeneration()));
+        };
+        const unsigned writes = flash.bookWrites;
+        switch (boot) {
+            case 0: move(A::kNext); break;
+            case 1: move(A::kPrev); break;
+            case 2: for (int i = 0; i < 4; ++i) move(A::kPageNext); break;
+            case 3: jump(304, 4); break;  // Next chapter
+            case 4: jump(305, 65); break;
+            case 5: jump(306, 3); break;
+            case 6: jump(306, 3); jump(306, 30000); break;  // Same page, past end
+            case 7: break;
+        }
+        finish();
+        TEST_ASSERT_FALSE(screen.hasPendingUnsavedProgress());
+        TEST_ASSERT_EQUAL_UINT(writes + (boot == 2 ? 4 : boot < 6 ? 1 : 0), flash.bookWrites);
+        if (boot < 6) TEST_ASSERT_NOT_EQUAL_UINT32(expected, screen.currentOffset());
+        expected = screen.currentOffset();
+        expectedPage = screen.currentPage();
+        if (boot == 0) TEST_ASSERT_EQUAL_UINT32(1, expectedPage);
+        if (boot == 1) TEST_ASSERT_EQUAL_UINT32(0, expected);
+        if (boot == 2) TEST_ASSERT_EQUAL_UINT32(4, expectedPage);
+        if (boot == 3) TEST_ASSERT_EQUAL_UINT32(book.find("Chapter 2"), expected);
+        if (boot == 4) TEST_ASSERT_UINT32_WITHIN(3, book.size() * 65 / 100, expected);
+        if (boot >= 5) TEST_ASSERT_EQUAL_UINT32(2, expectedPage);
+        before = fb;
+        // No Back, Home, onExit, onSuspend or prepareForSleep.
+    }
+}
+
+void test_reader_reset_during_index_and_cancelled_page_jump_on_read_only_sd() {
+    SimBackend flash, card;
+    constexpr auto path = "/mnt/mmcblk0p1/partial.txt";
+    uint8_t book[4002]{0xfe, 0xff};  // UTF-16BE
+    for (unsigned i = 2; i < sizeof(book); i += 4) {
+        book[i + 1] = 'a' + i % 26;
+        book[i + 3] = '\n';
+    }
+    TEST_ASSERT_TRUE(card.writeAll("/partial.txt", book, sizeof(book)));
+    uint32_t expected = 2;
+    for (unsigned boot = 0; boot < 4; ++boot) {
+        vfs::MountTable fs;
+        TEST_ASSERT_TRUE(fs.mount("/", &flash));
+        TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p1", &card, true));
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapSd);
+        apps::registerAllApps(rt);
+        rt.config().readingFontSizePx = 24;
+        gfx::StaticFramebuffer<296, 128> fb{};
+        auto canvas = fb.makeCanvas();
+        gfx::EmergencyFont fallback;
+        gfx::FontRenderer font(&fallback);
+        NullPanel panel;
+        uint32_t now = 1000;
+        rt.start(canvas.bounds(), now);
+        rt.commands().push(core::Command::openBook(path));
+        rt.processCommands();
+        auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+        auto step = [&] { rt.tick(++now); rt.render(canvas, font, panel); };
+        step();
+        TEST_ASSERT_EQUAL_UINT32(expected, screen->currentOffset());
+        const unsigned writes = flash.bookWrites;
+        if (boot == 0) {
+            rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, ++now));
+            step();
+            rt.tick(++now); // First tick after layout, well before the scan finishes.
+            expected = 14;
+        } else if (boot < 3) {
+            rt.dispatchEvent(core::Event::makeDialogResult(306, true, 35, rt.activeScreenGeneration()));
+            step();
+            TEST_ASSERT_EQUAL_UINT32(expected, screen->currentOffset());
+            if (boot == 1) {
+                rt.dispatchEvent(core::Event::makeAction(core::Action::kBack, ++now));
+                for (int i = 0; i < 22; ++i) step();
+            } else {
+                for (int i = 0; i < 24 && screen->currentOffset() == expected; ++i) step();
+                rt.tick(++now);
+                expected = 2 + 34 * 12;
+            }
+        }
+        TEST_ASSERT_EQUAL_PTR(screen, rt.topScreen());
+        TEST_ASSERT_EQUAL_UINT32(expected, screen->currentOffset());
+        TEST_ASSERT_EQUAL_UINT(writes + (boot % 2 == 0), flash.bookWrites);
+        TEST_ASSERT_EQUAL_UINT(0, card.bookWrites);
+        TEST_ASSERT_EQUAL_UINT(0, flash.indexWrites);
+        TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
+    }
+}
+
+void test_reader_checkpoint_coalesces_busy_turns_and_retries_failed_write() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/reset-retry.txt";
+    const std::string book(3500, 'x');
+    TEST_ASSERT_TRUE(fs.writeAll(path, reinterpret_cast<const uint8_t*>(book.data()), book.size()));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    gfx::StaticFramebuffer<296, 128> fb{};
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    auto frame = [&] { rt.tick(++now); rt.render(canvas, font, panel); };
+    auto turn = [&] { rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, ++now)); frame(); };
+    frame();
+    panel.busy = true;
+    turn(); turn(); turn();
+    TEST_ASSERT_EQUAL_UINT(0, flash.bookWrites);
+    panel.busy = false;
+    frame();
+    TEST_ASSERT_EQUAL_UINT(0, flash.bookWrites); // No I/O during rendering.
+    rt.tick(++now);
+    const auto saved = screen->currentOffset();
+    TEST_ASSERT_GREATER_THAN_UINT32(0, saved);
+    TEST_ASSERT_EQUAL_UINT(1, flash.bookWrites);
+    TEST_ASSERT_EQUAL_UINT32(saved, reader::BookRepository(fs).resumeOffset(path));
+    flash.failBookWrite = true;
+    turn();
+    for (int i = 0; i < 10; ++i) frame();
+    TEST_ASSERT_EQUAL_UINT(2, flash.bookWrites);
+    TEST_ASSERT_TRUE(screen->hasPendingUnsavedProgress());
+    TEST_ASSERT_EQUAL_UINT32(saved, reader::BookRepository(fs).resumeOffset(path));
+    TEST_ASSERT_FALSE(rt.prepareForSleep(core::SleepReason::kManual));
+    TEST_ASSERT_EQUAL_PTR(screen, rt.topScreen());
+    const auto latest = screen->currentOffset();
+    TEST_ASSERT_GREATER_THAN_UINT32(saved, latest);
+    flash.failBookWrite = false;
+    rt.commands().pushSimple(core::CommandType::kEnterTransfer);
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.state().transferActive);
+    TEST_ASSERT_EQUAL_UINT32(latest, reader::BookRepository(fs).resumeOffset(path));
+}
+
 void test_reader_turns_during_panel_busy_match_individual_turns() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -1738,6 +1958,25 @@ static void verify_reader_menu(bool portrait) {
             compare();
         }
     }
+    // Open and dismiss the still-empty TOC before the first scan slice.
+    act(core::Action::kConfirm);
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+    compare();
+    act(core::Action::kBack);
+    compare();
+    act(core::Action::kConfirm);
+    TEST_ASSERT_NOT_NULL(rt.compositor().activeOverlay());
+    compare();
+    // Completing the index changes the menu summary even on the first page.
+    for (unsigned i = 0; i < 16 && rt.tasks().hasPendingWork(); ++i) {
+        const bool complete = rt.arena().reader()->pageIndex.isComplete();
+        rt.tick(++now);
+        if (!complete && rt.arena().reader()->pageIndex.isComplete()) {
+            TEST_ASSERT_TRUE(rt.compositor().hasDamage());
+        }
+        compare();
+    }
+    TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.isComplete());
     auto& state = rt.mutableState();
     state.timeValid = state.batteryValid = true;
     state.utcSeconds = 3600;
@@ -1759,6 +1998,14 @@ static void verify_reader_menu(bool portrait) {
     act(core::Action::kBack);
     compare();
     const auto body = fb;
+    act(core::Action::kConfirm);
+    act(core::Action::kConfirm);
+    compare();
+    act(core::Action::kNext);
+    compare();
+    act(core::Action::kBack);
+    compare();
+    TEST_ASSERT_EQUAL_MEMORY(body.bytes, fb.bytes, sizeof(fb.bytes));
     act(core::Action::kConfirm);
     act(core::Action::kPrev);
     act(core::Action::kPrev);
@@ -2519,6 +2766,421 @@ void test_weather_layout_and_partial_redraw_consistency() {
     checkWeatherLayout<400, 300>(core::kCapNone);
 }
 
+void test_reader_full_index_preserves_total_and_early_position_across_reopens() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/start.txt";
+    uint8_t book[3072];
+    for (unsigned i = 0; i < sizeof(book); ++i) book[i] = i % 2 ? '\n' : 'x';
+    TEST_ASSERT_TRUE(fs.writeAll(path, book, sizeof(book)));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    rt.config().readingFontSizePx = 24;
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    auto command = [&](core::Command cmd) {
+        TEST_ASSERT_TRUE(rt.commands().push(cmd));
+        rt.processCommands();
+    };
+    auto render = [&] { rt.render(canvas, font, panel); };
+    auto act = [&](core::Action a) { rt.dispatchEvent(core::Event::makeAction(a, ++now)); render(); };
+    auto finish = [&] {
+        for (int i = 0; i < 300 && rt.tasks().hasPendingWork(); ++i) {
+            const auto before = rt.arena().reader()->pageIndex.indexedPages();
+            rt.tick(++now);
+            TEST_ASSERT_LESS_OR_EQUAL_UINT32(before + 4, rt.arena().reader()->pageIndex.indexedPages());
+        }
+        TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+        TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.isComplete());
+        render();
+    };
+    command(core::Command::openBook(path));
+    auto* rdr = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    TEST_ASSERT_EQUAL_UINT(1, rt.tasks().activeCount());  // Chapters only until first layout.
+    gfx::BmpPreview occupied;
+    TEST_ASSERT_TRUE(rt.tasks().schedule(&occupied));
+    render();
+    TEST_ASSERT_EQUAL_UINT(1, rt.arena().reader()->pageIndex.indexedPages());
+    rt.tasks().cancelTask(&occupied);
+    rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT(2, rt.tasks().activeCount());  // Retried the occupied slot.
+    finish();
+    const auto total = rt.arena().reader()->pageIndex.indexedPages();
+    TEST_ASSERT_GREATER_THAN_UINT32(reader::PageIndex::kCacheCap, total);
+    TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
+    TEST_ASSERT_FALSE(rdr->hasPendingUnsavedProgress());
+    TEST_ASSERT_EQUAL_UINT32(0, rt.readingRun().pagesTurned());
+    // Reload independently while still sitting on page one, before any mode change.
+    reader::PageIndex savedIndex;
+    auto& active = *rt.arena().reader();
+    TEST_ASSERT_TRUE(reader::BookRepository(fs).openPageIndex(path, savedIndex, active.doc.identity(),
+                                                              active.pageIndex.layoutHash()));
+    TEST_ASSERT_TRUE(savedIndex.loadedFromCache() && savedIndex.isComplete());
+    TEST_ASSERT_EQUAL_UINT32(total, savedIndex.indexedPages());
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+    act(core::Action::kHome);
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    command(core::Command::openBook(path));
+    render();
+    auto checkTotal = [&] {
+        const auto& idx = rt.arena().reader()->pageIndex;
+        TEST_ASSERT_TRUE(idx.loadedFromCache());
+        TEST_ASSERT_TRUE(idx.isComplete());
+        TEST_ASSERT_EQUAL_UINT32(total, idx.indexedPages());
+        TEST_ASSERT_TRUE(idx.beforeWindow(0));
+    };
+    checkTotal();
+    for (unsigned i = 0; i < 42; ++i) act(core::Action::kNext);
+    for (unsigned i = 42; i > 10; --i) {
+        // All 32 turns must work without a single tick or any index replay.
+        act(core::Action::kPrev);
+        TEST_ASSERT_EQUAL_UINT32(i - 1, rdr->currentPage());
+        TEST_ASSERT_EQUAL_UINT32(6u * (i - 1), rdr->currentOffset());
+    }
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+    checkTotal();
+    const auto saved = rdr->currentOffset();
+    TEST_ASSERT_EQUAL_UINT32(10, rdr->currentPage());
+    command(core::Command::pushApp(core::AppId::kFiles));
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    command(core::Command::simple(core::CommandType::kPopScreen));
+    render();
+    checkTotal();
+    TEST_ASSERT_EQUAL_UINT32(saved, rdr->currentOffset());
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(10, rdr->currentPage());
+    act(core::Action::kPrev);
+    TEST_ASSERT_EQUAL_UINT32(9, rdr->currentPage());  // Offset replay also seeds history.
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(9, rdr->currentPage());
+    TEST_ASSERT_LESS_THAN_UINT32(saved, rdr->currentOffset());
+    checkTotal();
+    act(core::Action::kHome);
+}
+
+static void check_reader_v4_upgrade(uint32_t indexed) {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/v4.txt";
+    constexpr uint32_t pages = 512, pageBytes = 6, resume = 166;
+    uint8_t book[pages * pageBytes];
+    for (unsigned i = 0; i < sizeof(book); ++i) book[i] = i % 2 ? '\n' : 'a';
+    TEST_ASSERT_TRUE(fs.writeAll(path, book, sizeof(book)));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().readingFontSizePx = 24;
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 0;
+    rt.start(canvas.bounds(), now);
+    auto open = [&] {
+        rt.commands().push(core::Command::openBook(path));
+        rt.processCommands();
+        rt.render(canvas, font, panel);
+    };
+    auto act = [&](core::Action a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        rt.render(canvas, font, panel);
+    };
+    open();
+    auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    auto& ws = *rt.arena().reader();
+    const auto id = ws.doc.identity();
+    const auto hash = ws.pageIndex.layoutHash();
+    ws.state.setResume(resume * pageBytes);
+    TEST_ASSERT_TRUE(reader::BookRepository(fs).saveBookState(path, ws.state, id));
+    act(core::Action::kHome);
+
+    using Index = reader::PageIndex;
+    Index::Header h{{'R','I','D','X'}, 4, 0, id.fileSize, id.headHash, id.tailHash,
+                    id.middleHash, 0, hash, indexed, indexed * pageBytes, 0};
+    if (indexed == pages) h.flags = Index::kFlagComplete;
+    uint32_t offsets[Index::kCacheCap];
+    for (unsigned i = 0; i < Index::kCacheCap; ++i) offsets[i] = (indexed - Index::kCacheCap + i) * pageBytes;
+    h.offsetsCrc = core::checksum32(reinterpret_cast<uint8_t*>(offsets), sizeof(offsets));
+    h.headerCrc = core::checksum32(reinterpret_cast<uint8_t*>(&h), offsetof(Index::Header, headerCrc));
+    char cache[64];
+    TEST_ASSERT_TRUE(vfs::pageIndexPathByIdentity(id.contentKey(), id.fileSize, cache, sizeof(cache)));
+    uint8_t file[sizeof(h) + sizeof(offsets)];
+    std::memcpy(file, &h, sizeof(h));
+    std::memcpy(file + sizeof(h), offsets, sizeof(offsets));
+    TEST_ASSERT_TRUE(fs.writeAll(cache, file, sizeof(file)));
+    flash.indexWrites = 0;
+    open();
+    auto& legacy = rt.arena().reader()->pageIndex;
+    TEST_ASSERT_TRUE(legacy.loadedFromCache() && legacy.needsBackfill());
+    TEST_ASSERT_EQUAL(indexed == pages, legacy.isComplete());
+    TEST_ASSERT_EQUAL_UINT32(indexed, legacy.indexedPages());
+    TEST_ASSERT_EQUAL_UINT32(resume * pageBytes, screen->currentOffset());
+    // 384 missing pages (prefix + suffix) / four per slice, plus six chapter slices and one
+    // short slice at the resume point. A second scan from zero exceeds this.
+    for (unsigned i = 0; i < 103 && rt.tasks().hasPendingWork(); ++i) rt.tick(++now);
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_FALSE(legacy.needsBackfill());
+    TEST_ASSERT_EQUAL_UINT32(pages, legacy.indexedPages());
+    TEST_ASSERT_EQUAL_UINT32(resume, screen->currentPage());
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+    act(core::Action::kHome);
+    open();
+    const auto& upgraded = rt.arena().reader()->pageIndex;
+    TEST_ASSERT_TRUE(upgraded.isComplete() && upgraded.loadedFromCache() && !upgraded.needsBackfill());
+    for (unsigned i = 0; i < 4; ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(resume, screen->currentPage());
+    for (unsigned i = 1; i <= 6; ++i) {
+        act(core::Action::kPrev);
+        TEST_ASSERT_EQUAL_UINT32((resume - i) * pageBytes, screen->currentOffset());
+    }
+    act(core::Action::kHome);
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+}
+
+void test_reader_upgrades_a_wrapped_v4_index_and_reuses_the_nearest_checkpoint() {
+    check_reader_v4_upgrade(512);  // Already at EOF, resume is outside the window.
+    check_reader_v4_upgrade(256);  // Continue a partial index across a stride change.
+}
+
+void test_reader_index_history_during_scan_and_failed_eof_retry() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/history.txt";
+    uint8_t book[3072];
+    for (unsigned i = 0; i < sizeof(book); ++i) book[i] = i % 2 ? '\n' : 'a';
+    TEST_ASSERT_TRUE(fs.writeAll(path, book, sizeof(book)));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().readingFontSizePx = 24;
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 0;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    auto& index = rt.arena().reader()->pageIndex;
+    auto render = [&] { rt.render(canvas, font, panel); };
+    auto act = [&](core::Action a) { rt.dispatchEvent(core::Event::makeAction(a, ++now)); render(); };
+    render();
+    for (int i = 0; i < 5; ++i) act(core::Action::kNext);
+    TEST_ASSERT_FALSE(screen->hasPendingUnsavedProgress());
+    TEST_ASSERT_EQUAL_UINT(0, flash.indexWrites);
+    for (int i = 0; i < 50; ++i) rt.tick(++now);
+    TEST_ASSERT_TRUE(index.beforeWindow(screen->currentOffset()));
+    TEST_ASSERT_FALSE(index.isComplete());
+    for (int i = 4; i >= 0; --i) {
+        act(core::Action::kPrev);
+        TEST_ASSERT_EQUAL_UINT32(i, screen->currentPage());
+        TEST_ASSERT_EQUAL_UINT32(6 * i, screen->currentOffset());
+    }
+    flash.failIndexWrite = true;
+    for (int i = 0; i < 160; ++i) rt.tick(++now);
+    TEST_ASSERT_TRUE(index.isComplete());
+    TEST_ASSERT_EQUAL_UINT(1, flash.failedIndexWrites);
+    flash.failIndexWrite = false;
+    act(core::Action::kHome);
+    TEST_ASSERT_EQUAL_UINT(2, flash.indexWrites);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    render();
+    TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.loadedFromCache());
+    TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.isComplete());
+    act(core::Action::kHome);
+}
+
+void test_reader_sd_index_resumes_after_removal_and_cold_wake() {
+    SimBackend flash, card;
+    vfs::MountTable fs;
+    constexpr auto partition = "/mnt/mmcblk0p1";
+    constexpr auto path = "/mnt/mmcblk0p1/long.txt";
+    // UTF-16LE with BOM, 1020 one-character lines, three lines per page at 24 px.
+    uint8_t book[2 + 1020 * 4]{0xff, 0xfe};
+    for (size_t i = 2; i < sizeof(book); i += 4) {
+        book[i] = 'x';
+        book[i + 2] = '\n';
+    }
+    TEST_ASSERT_TRUE(card.writeAll("/long.txt", book, sizeof(book)));
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    TEST_ASSERT_TRUE(fs.mount(partition, &card, true));
+    services::Config config{};
+    services::configInitDefaults(config);
+    config.startupScreen = static_cast<uint8_t>(services::StartupScreen::kReader);
+    config.readingFontSizePx = 24;
+    std::strcpy(config.lastBookPath, path);
+    TEST_ASSERT_TRUE(services::ConfigStore::save(fs, config));
+
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t partial = 0;
+    for (unsigned boot = 0; boot < 3; ++boot) {
+        runtime::AppRuntime rt;
+        rt.init(&fs, core::kCapSd);
+        apps::registerAllApps(rt);
+        uint32_t now = 1000;
+        rt.start(canvas.bounds(), now);
+        TEST_ASSERT_NOT_NULL(rt.arena().reader());
+        rt.render(canvas, font, panel);
+        auto& index = rt.arena().reader()->pageIndex;
+        auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+        TEST_ASSERT_TRUE(fs.isReadOnly(partition));
+        if (boot == 0) {
+            for (unsigned i = 0; i < 50 && index.indexedPages() <= 140; ++i) rt.tick(++now);
+            partial = index.indexedPages();
+            TEST_ASSERT_GREATER_THAN_UINT32(reader::PageIndex::kCacheCap, partial);
+            TEST_ASSERT_TRUE(fs.unmount(partition));
+            rt.tick(++now);
+            TEST_ASSERT_TRUE(rt.lastError().code == core::ErrorCode::kIoError);
+            TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+            TEST_ASSERT_FALSE(index.isComplete());
+            TEST_ASSERT_EQUAL_UINT32(partial, index.indexedPages());
+            TEST_ASSERT_EQUAL_UINT32(2, screen->currentOffset());
+        } else {
+            TEST_ASSERT_TRUE(index.loadedFromCache());
+            if (boot == 1) {
+                TEST_ASSERT_EQUAL_UINT32(partial, index.indexedPages());
+                TEST_ASSERT_EQUAL_UINT32(2, screen->currentOffset());
+                rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, ++now));
+                rt.render(canvas, font, panel);
+            } else {
+                TEST_ASSERT_TRUE(index.isComplete());
+                TEST_ASSERT_EQUAL_UINT32(340, index.indexedPages());
+            }
+            for (unsigned i = 0; i < 100 && rt.tasks().hasPendingWork(); ++i) rt.tick(++now);
+            TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+            TEST_ASSERT_TRUE(index.isComplete());
+            TEST_ASSERT_EQUAL_UINT32(340, index.indexedPages());
+            TEST_ASSERT_EQUAL_UINT32(14, screen->currentOffset());
+            TEST_ASSERT_EQUAL_UINT32(1, screen->currentPage());
+        }
+        TEST_ASSERT_TRUE(rt.prepareForSleep(core::SleepReason::kManual));
+        TEST_ASSERT_FALSE(rt.arena().hasOwner());
+        if (boot == 0) TEST_ASSERT_TRUE(fs.mount(partition, &card, true));
+    }
+}
+
+void test_reader_publishes_single_page_index_after_layout_change() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/one.txt";
+    TEST_ASSERT_TRUE(fs.writeAll(path, reinterpret_cast<const uint8_t*>("One"), 3));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapNone);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 0;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT(0, flash.indexWrites);
+    rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+    auto& ws = *rt.arena().reader();
+    const auto hash = ws.pageIndex.layoutHash();
+    using A = core::Action;
+    auto act = [&](A a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        rt.render(canvas, font, panel);
+    };
+    act(A::kConfirm); act(A::kNext); act(A::kNext); act(A::kConfirm);
+    act(A::kConfirm); act(A::kBack);
+    TEST_ASSERT_NOT_EQUAL(hash, ws.pageIndex.layoutHash());
+    TEST_ASSERT_TRUE(ws.pageIndex.isComplete());
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+    rt.tick(++now);
+    rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT(2, flash.indexWrites);
+    act(A::kHome);
+    TEST_ASSERT_EQUAL_UINT(2, flash.indexWrites);
+}
+
+void test_reader_index_cancel_reflow_and_cache_failure_preserve_book_state() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/layout.txt";
+    uint8_t book[2500];
+    std::memset(book, 'x', sizeof(book));
+    TEST_ASSERT_TRUE(fs.writeAll(path, book, sizeof(book)));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<296, 128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 1000;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    auto* rdr = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    using A = core::Action;
+    auto act = [&](A a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        rt.render(canvas, font, panel);
+    };
+    rt.render(canvas, font, panel);
+    auto& index = rt.arena().reader()->pageIndex;
+    const auto initial = index.layoutHash();
+    act(A::kConfirm); act(A::kNext); act(A::kNext); act(A::kConfirm);
+    act(A::kConfirm);  // Font size changes while layout settings remain visible.
+    TEST_ASSERT_EQUAL_UINT(1, rt.tasks().activeCount());
+    rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(1, index.indexedPages());
+    act(A::kBack);
+    TEST_ASSERT_NOT_EQUAL(initial, index.layoutHash());
+    TEST_ASSERT_EQUAL_UINT(2, rt.tasks().activeCount());
+    act(A::kConfirm); act(A::kNext); act(A::kNext); act(A::kConfirm);
+    for (int i = 0; i < 5; ++i) act(A::kNext);
+    act(A::kConfirm);  // Changing the encoding restarts only the chapter scan.
+    TEST_ASSERT_EQUAL_UINT(1, rt.tasks().activeCount());
+    act(A::kBack);
+    TEST_ASSERT_EQUAL_UINT(2, rt.tasks().activeCount());
+    act(A::kNext);
+    const auto saved = rdr->currentOffset();
+    TEST_ASSERT_GREATER_THAN_UINT32(0, saved);
+    flash.failIndexWrite = true;
+    rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.state().transferActive);
+    TEST_ASSERT_GREATER_THAN_UINT(0, flash.failedIndexWrites);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    flash.failIndexWrite = false;
+    rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    TEST_ASSERT_EQUAL_UINT32(saved, rdr->currentOffset());
+    TEST_ASSERT_EQUAL_UINT32(saved, rt.arena().reader()->state.resumeOffset());
+    TEST_ASSERT_EQUAL_UINT(2, rt.tasks().activeCount());
+    act(A::kHome);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+}
+
 void test_jump_chapters_and_cancel_incremental_pagination() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -2565,17 +3227,18 @@ void test_jump_chapters_and_cancel_incremental_pagination() {
     TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
     page(); act(A::kQuickHold); act(A::kNext); act(A::kConfirm);
     TEST_ASSERT_FALSE(rt.sleepRequested());
+    TEST_ASSERT_EQUAL_UINT32(1, index.indexedPages());
     rt.tick(++t);
-    TEST_ASSERT_EQUAL_UINT32(2, index.indexedPages());
+    TEST_ASSERT_EQUAL_UINT32(5, index.indexedPages());
     act(A::kBack);
     rt.tick(++t);
-    TEST_ASSERT_EQUAL_UINT32(2, index.indexedPages());
+    TEST_ASSERT_EQUAL_UINT32(5, index.indexedPages());  // Chapter scan's turn.
     TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
     page(); act(A::kNext); act(A::kNext); act(A::kNext); act(A::kConfirm);
     for (int i = 0; i < 2; ++i) {
         const auto before = index.indexedPages();
         rt.tick(++t);
-        TEST_ASSERT_EQUAL_UINT32(before + 1, index.indexedPages());
+        TEST_ASSERT_EQUAL_UINT32(before + (i == 0 ? 4 : 0), index.indexedPages());
         render();
     }
     TEST_ASSERT_EQUAL_UINT32(3, rdr->currentPage());
@@ -2591,7 +3254,8 @@ void test_jump_rebuilds_old_window_and_preserves_position_on_read_failure() {
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
-    static char book[2048];
+    // Keep page 131 outside the most recent 128 even after the scan reaches EOF.
+    static char book[3072];
     size_t len = 0;
     for (int i = 1; i <= 66; ++i) {
         len += std::snprintf(book + len, sizeof(book) - len, "Chapter %d\n", i);
@@ -2628,10 +3292,26 @@ void test_jump_rebuilds_old_window_and_preserves_position_on_read_failure() {
     };
     rt.render(canvas, font, panel);
     jump(A::kNext);
-    for (int i = 0; i < 130; ++i) rt.tick(++t);
+    bool sawFirstGroup = false;
+    for (int i = 0; i < 256 && rt.tasks().hasPendingWork(); ++i) {
+        const auto before = ws.pageIndex.indexedPages();
+        rt.tick(++t);
+        TEST_ASSERT_LESS_OR_EQUAL_UINT32(before + 4, ws.pageIndex.indexedPages());
+        if (ws.chapters.count() == 64 && !ws.chapters.hasPrevWindow()) {
+            TEST_ASSERT_TRUE(ws.chapters.cursor() < ws.doc.size());
+            TEST_ASSERT_EQUAL_STRING("Chapter 64", ws.chapters.entry(63).title);
+            sawFirstGroup = true;
+        }
+    }
     rt.render(canvas, font, panel);
-    TEST_ASSERT_EQUAL_UINT16(64, ws.chapters.count());
-    TEST_ASSERT_TRUE(ws.chapters.cursor() < ws.doc.size());
+    TEST_ASSERT_TRUE(ws.pageIndex.isComplete());
+    const auto total = ws.pageIndex.indexedPages();
+    TEST_ASSERT_GREATER_THAN_UINT32(130 + reader::PageIndex::kCacheCap, total);
+    TEST_ASSERT_TRUE(sawFirstGroup);
+    TEST_ASSERT_EQUAL_UINT16(4, ws.chapters.count());  // Two retained headings plus chapters 65 and 66.
+    TEST_ASSERT_EQUAL_STRING("Chapter 63", ws.chapters.entry(0).title);
+    TEST_ASSERT_EQUAL_STRING("Chapter 66", ws.chapters.entry(3).title);
+    TEST_ASSERT_EQUAL_UINT32(ws.doc.size(), ws.chapters.cursor());
     TEST_ASSERT_EQUAL_UINT32(130, rdr->currentPage());
     TEST_ASSERT_TRUE(ws.pageIndex.beforeWindow(0));
     jump(A::kPrev);
@@ -2640,14 +3320,26 @@ void test_jump_rebuilds_old_window_and_preserves_position_on_read_failure() {
     TEST_ASSERT_EQUAL_UINT32(0, rdr->currentPage());
     TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
     jump(A::kNext);
+    TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
     TEST_ASSERT_TRUE(vfs.remove(path));
     rt.tick(++t);
+    TEST_ASSERT_TRUE(rt.lastError().code == core::ErrorCode::kIoError);
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
     TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
     TEST_ASSERT_TRUE(vfs.writeAll(path, reinterpret_cast<const uint8_t*>(book), len));
     rt.tick(++t);
-    TEST_ASSERT_EQUAL_UINT32(1, ws.pageIndex.indexedPages());
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_EQUAL_UINT32(total, ws.pageIndex.indexedPages());
+    TEST_ASSERT_TRUE(ws.pageIndex.isComplete());
     act(A::kNext);
     TEST_ASSERT_TRUE(rdr->currentOffset() > 0);
+    act(A::kPrev);
+    TEST_ASSERT_EQUAL_UINT32(0, rdr->currentOffset());
+    TEST_ASSERT_EQUAL_UINT32(total, ws.pageIndex.indexedPages());
+    for (int i = 0; i < 10; ++i) rt.tick(++t);  // First tick retires the old, complete group.
+    TEST_ASSERT_TRUE(ws.chapters.isComplete());
+    TEST_ASSERT_EQUAL_STRING("Chapter 1", ws.chapters.entry(0).title);
 }
 
 void test_sd_book_and_fonts_load_only_on_demand() {
@@ -4094,6 +4786,208 @@ void test_ux_bookmarks_clock_rss_portrait_and_single_image() {
     TEST_ASSERT_FALSE(rt.topScreen()->wantsPortrait());
 }
 
+void test_reader_follows_chapters_across_groups_and_cancels_pending_jump() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/groups.txt";
+    char book[4096];
+    uint32_t offsets[138]{};
+    size_t n = 0;
+    for (unsigned ch = 1; ch <= 137; ++ch) {
+        offsets[ch] = n;
+        n += std::snprintf(book + n, sizeof(book) - n, "Chapter %u\nline\nbody\n", ch);
+    }
+    TEST_ASSERT_TRUE(fs.writeAll(path, reinterpret_cast<uint8_t*>(book), n));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapNone);
+    apps::registerAllApps(rt);
+    rt.config().readingFontSizePx = 24;
+    static gfx::StaticFramebuffer<296,128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 1;
+    rt.start(canvas.bounds(), now);
+    auto open = [&] {
+        rt.commands().push(core::Command::openBook(path));
+        rt.processCommands();
+        rt.render(canvas, font, panel);
+    };
+    open();
+    auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    using A = core::Action;
+    auto act = [&](A a) {
+        rt.dispatchEvent(core::Event::makeAction(a, ++now));
+        rt.render(canvas, font, panel);
+    };
+    auto finish = [&] {
+        for (int i = 0; i < 100; ++i) rt.tick(++now);
+        rt.render(canvas, font, panel);
+        TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    };
+    auto adjacent = [&](bool next) {
+        act(A::kConfirm); act(A::kNext); act(A::kConfirm);
+        for (int i = 0; i < (next ? 4 : 3); ++i) act(A::kNext);
+        act(A::kConfirm);
+    };
+    finish();
+    for (int i = 1; i < 64; ++i) act(A::kNext);
+    TEST_ASSERT_EQUAL_UINT32(offsets[64], screen->currentOffset());
+    TEST_ASSERT_EQUAL_UINT16(64, rt.arena().reader()->chapters.count());
+    adjacent(true);
+    act(A::kBack);
+    TEST_ASSERT_TRUE(rt.arena().reader() != nullptr);
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(offsets[64], screen->currentOffset());
+    adjacent(true);
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(offsets[65], screen->currentOffset());
+    adjacent(false);
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(offsets[64], screen->currentOffset());
+    for (int i = 64; i < 132; ++i) act(A::kNext);
+    finish();
+    auto checkToc = [&] {
+        const auto& chapters = rt.arena().reader()->chapters;
+        TEST_ASSERT_TRUE(chapters.cursor() > offsets[132]);
+        TEST_ASSERT_TRUE(chapters.startOffset() > 0);
+        act(A::kConfirm); act(A::kConfirm); act(A::kConfirm);
+        TEST_ASSERT_EQUAL_UINT32(offsets[132], screen->currentOffset());
+        adjacent(false);
+        finish();
+        TEST_ASSERT_EQUAL_UINT32(offsets[131], screen->currentOffset());
+        adjacent(true);
+        finish();
+        TEST_ASSERT_EQUAL_UINT32(offsets[132], screen->currentOffset());
+    };
+    checkToc();
+    act(A::kHome);
+    open();
+    // Enter the TOC before the very first scan slice on resume.
+    act(A::kConfirm); act(A::kConfirm);
+    finish();
+    act(A::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(offsets[132], screen->currentOffset());
+    TEST_ASSERT_NULL(rt.compositor().activeOverlay());
+    checkToc();
+    act(A::kHome);
+    open();
+    rt.tick(++now);
+    // A partially populated first group must follow the saved position too.
+    TEST_ASSERT_TRUE(rt.arena().reader()->chapters.count() > 1);
+    act(A::kConfirm); act(A::kConfirm);
+    finish();
+    act(A::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(offsets[132], screen->currentOffset());
+    checkToc();
+    act(A::kHome);
+    open();
+    rt.tick(++now);
+    act(A::kConfirm); act(A::kConfirm);
+    act(A::kNext);  // Manually select chapter 2, even if a new header row appears.
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(0, rt.arena().reader()->chapters.startOffset());
+    act(A::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(offsets[2], screen->currentOffset());
+    act(A::kConfirm); act(A::kNext); act(A::kConfirm);
+    act(A::kPrev); act(A::kConfirm);  // Return to the saved position.
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(offsets[132], screen->currentOffset());
+    for (int i = 132; i > 60; --i) act(A::kPrev);
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(offsets[60], screen->currentOffset());
+    TEST_ASSERT_EQUAL_UINT32(0, rt.arena().reader()->chapters.startOffset());
+    adjacent(true);
+    finish();
+    TEST_ASSERT_EQUAL_UINT32(offsets[61], screen->currentOffset());
+    act(A::kHome);
+}
+
+void test_reader_pending_chapter_jump_releases_tasks_on_io_error_and_suspend() {
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/split.txt";
+    char book[1400];
+    std::memset(book, 'a', sizeof(book));
+    std::memcpy(book, "Chapter 1\n", 10);
+    std::memcpy(book + 506, "\nChapter 2\n", 11);
+    std::memcpy(book + 1200, "\nChapter 3\n", 11);
+    auto restore = [&] { TEST_ASSERT_TRUE(fs.writeAll(path, reinterpret_cast<uint8_t*>(book), sizeof(book))); };
+    restore();
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    static gfx::StaticFramebuffer<296,128> fb;
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 100;
+    rt.start(canvas.bounds(), now);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    using A = core::Action;
+    auto act = [&](A action) {
+        rt.dispatchEvent(core::Event::makeAction(action, ++now));
+        rt.render(canvas, font, panel);
+    };
+    auto nextChapter = [&] {
+        act(A::kConfirm); act(A::kNext); act(A::kConfirm);
+        for (int i = 0; i < 4; ++i) act(A::kNext);
+        act(A::kConfirm);
+    };
+    rt.render(canvas, font, panel);
+    nextChapter();
+    TEST_ASSERT_EQUAL_UINT(2, rt.tasks().activeCount());
+    TEST_ASSERT_TRUE(fs.remove(path));  // Chapter task gets the first failed read.
+    rt.tick(++now);
+    TEST_ASSERT_TRUE(rt.lastError().code == core::ErrorCode::kIoError);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    restore();
+    rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(0, screen->currentOffset());
+    nextChapter();
+    rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(0, screen->currentOffset());
+    for (int i = 0; i < 12; ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(507, screen->currentOffset());
+    rt.render(canvas, font, panel);
+    act(A::kHome);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    const auto& chapters = rt.arena().reader()->chapters;
+    for (int i = 0; i < 2 && !chapters.cursor(); ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(512, chapters.cursor());
+    TEST_ASSERT_EQUAL_UINT32(507, chapters.scannedThrough());
+    nextChapter();  // Chapter 2 is split across slices. Do not jump back to itself.
+    TEST_ASSERT_EQUAL_UINT32(507, screen->currentOffset());
+    rt.commands().push(core::Command::simple(core::CommandType::kEnterTransfer));
+    rt.processCommands();
+    TEST_ASSERT_TRUE(rt.state().transferActive);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    rt.commands().push(core::Command::simple(core::CommandType::kExitTransfer));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    for (int i = 0; i < 20; ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(507, screen->currentOffset());
+    // Reopen once more and let a jump started mid-heading actually finish.
+    act(A::kHome);
+    rt.commands().push(core::Command::openBook(path));
+    rt.processCommands();
+    rt.render(canvas, font, panel);
+    for (int i = 0; i < 2 && !rt.arena().reader()->chapters.cursor(); ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(507, rt.arena().reader()->chapters.scannedThrough());
+    nextChapter();
+    for (int i = 0; i < 8; ++i) rt.tick(++now);
+    TEST_ASSERT_EQUAL_UINT32(1201, screen->currentOffset());
+    act(A::kHome);
+}
+
 void test_toc_fast_paging_and_window_navigation() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -4176,6 +5070,8 @@ void test_toc_fast_paging_and_window_navigation() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_toc_fast_paging_and_window_navigation);
+    RUN_TEST(test_reader_follows_chapters_across_groups_and_cancels_pending_jump);
+    RUN_TEST(test_reader_pending_chapter_jump_releases_tasks_on_io_error_and_suspend);
     RUN_TEST(test_ux_bookmarks_clock_rss_portrait_and_single_image);
     RUN_TEST(test_rss_offline_reading_navigation_and_redraw);
     RUN_TEST(test_boot_rss_visits_each_feed_once_and_yields_to_foreground);
@@ -4196,8 +5092,17 @@ int main() {
     RUN_TEST(test_utility_screen_numeric_formatting);
     RUN_TEST(test_weather_layout_and_partial_redraw_consistency);
     RUN_TEST(test_jump_chapters_and_cancel_incremental_pagination);
+    RUN_TEST(test_reader_full_index_preserves_total_and_early_position_across_reopens);
+    RUN_TEST(test_reader_upgrades_a_wrapped_v4_index_and_reuses_the_nearest_checkpoint);
+    RUN_TEST(test_reader_index_history_during_scan_and_failed_eof_retry);
+    RUN_TEST(test_reader_sd_index_resumes_after_removal_and_cold_wake);
+    RUN_TEST(test_reader_publishes_single_page_index_after_layout_change);
+    RUN_TEST(test_reader_index_cancel_reflow_and_cache_failure_preserve_book_state);
     RUN_TEST(test_jump_rebuilds_old_window_and_preserves_position_on_read_failure);
     RUN_TEST(test_open_book_path_is_scoped_to_reader_entry);
+    RUN_TEST(test_reader_cold_reset_without_leaving_reader);
+    RUN_TEST(test_reader_reset_during_index_and_cancelled_page_jump_on_read_only_sd);
+    RUN_TEST(test_reader_checkpoint_coalesces_busy_turns_and_retries_failed_write);
     RUN_TEST(test_reader_turns_during_panel_busy_match_individual_turns);
     RUN_TEST(test_reader_menu_redraw_and_freeze);
     RUN_TEST(test_sleep_from_settings_and_battery_values);

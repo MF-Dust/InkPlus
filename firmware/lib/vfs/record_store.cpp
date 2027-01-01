@@ -50,6 +50,26 @@ bool VfsRecordStore::readBackup(uint8_t* dst, size_t cap, size_t& outLen) const 
     return readPath(path, dst, cap, outLen);
 }
 
+bool VfsRecordStore::writeSlot(bool backup, const uint8_t* data, size_t len) {
+    if (!vfs_ || !data || !len || len > UINT32_MAX) return false;
+    RecordPath path;
+    if (backup) makePath(path, ".bak");
+    const char* target = backup ? path : primary_;
+    if (!vfs_->writeAllNormalized(target, data, len)) return false;
+    // Arduino File::close has no result. Reopen and verify the complete file
+    // before the caller lets the next update reuse the other slot.
+    uint8_t check[65];
+    size_t off = 0;
+    while (off < len) {
+        const size_t n = len - off < sizeof(check) ? len - off : sizeof(check) - 1;
+        const size_t request = off + n == len ? n + 1 : n;
+        if (vfs_->readAtNormalized(target, off, check, request) != n ||
+            std::memcmp(data + off, check, n) != 0) return false;
+        off += n;
+    }
+    return true;
+}
+
 bool VfsRecordStore::replace(const uint8_t* data, size_t len) {
     if (!vfs_ || !primary_[0] || !data || len == 0u) return false;
     RecordPath path;

@@ -123,41 +123,53 @@ bool BookState::containsBookmark(uint32_t byteOffset) const {
     return false;
 }
 
-bool BookState::decode(const Record& record, size_t got, const BookIdentity& identity) {
-    if (got != sizeof(Record)) return false;
-    if (std::memcmp(record.header.magic, "BKST", 4) != 0) return false;
-    if (record.header.version != kFormatVersion || record.header.count > kMaxBookmarks) return false;
-    if (record.header.fileSize != identity.fileSize ||
-        record.header.headHash != identity.headHash ||
-        record.header.tailHash != identity.tailHash ||
-        record.header.middleHash != identity.middleHash) {
-        return false;
-    }
-    if (record.header.preference > static_cast<uint16_t>(EncodingPreference::kUtf16BE)) return false;
+void BookState::consider(const Record& rec, size_t got, const BookIdentity& id, bool backup) {
+    const Header& h = rec.header;
+    if (got < sizeof(Header) || std::memcmp(h.magic, "BKST", 4) != 0 ||
+        (h.version != 4 && h.version != kFormatVersion) || h.count > kMaxBookmarks ||
+        h.preference > static_cast<uint16_t>(EncodingPreference::kUtf16BE) ||
+        h.fileSize != id.fileSize || h.headHash != id.headHash ||
+        h.tailHash != id.tailHash || h.middleHash != id.middleHash) return;
 
-    const uint32_t expected = core::checksum32(
-        reinterpret_cast<const uint8_t*>(&record), sizeof(Record) - sizeof(record.checksum));
-    if (record.checksum != expected) return false;
-
-    count_ = record.header.count;
-    for (uint8_t i = 0; i < count_; ++i) {
-        if (record.offsets[i] > identity.fileSize) return false;
-        offsets_[i] = record.offsets[i];
+    const bool legacy = h.version == 4;
+    const size_t resume = legacy ? kMaxBookmarks : h.count;
+    const size_t checksum = resume + (legacy ? 1u : 2u);
+    if (got != sizeof(Header) + (checksum + 1) * sizeof(uint32_t) ||
+        rec.words[checksum] != core::checksum32(reinterpret_cast<const uint8_t*>(&rec),
+                                                got - sizeof(uint32_t))) return;
+    const uint32_t sequence = legacy ? 0u : rec.words[resume + 1];
+    if (!legacy && !sequence) return;
+    // Primary wins ties, including a pair of v4 records. Compare serials
+    // modulo 2^32, never compare offsets (a back turn is also an update).
+    if (hasResume_ && (legacy || sequence == sequence_ ||
+        (sequence_ && sequence - sequence_ >= 0x80000000u))) return;
+    if (rec.words[resume] >= id.fileSize && rec.words[resume] != 0u) return;
+    for (uint8_t i = 0; i < h.count; ++i) {
+        if (rec.words[i] >= id.fileSize || (i && rec.words[i] < rec.words[i - 1])) return;
     }
-    resume_ = record.resume <= identity.fileSize ? record.resume : 0u;
-    hasResume_ = true;
-    preference_ = static_cast<EncodingPreference>(record.header.preference);
-    return true;
+
+    sequence_ = sequence;
+    writeBackup_ = !backup;
+    preference_ = static_cast<EncodingPreference>(h.preference);
+    count_ = h.count;
+    std::memcpy(offsets_, rec.words, count_ * sizeof(uint32_t));
+    setResume(rec.words[resume]);
 }
 
 bool BookState::load(const core::IRecordStore& store, const BookIdentity& identity) {
     clear();
     Record rec{};
-    auto validator = [&](size_t got) { return decode(rec, got, identity); };
-    return vfs::loadWithBackup(store, reinterpret_cast<uint8_t*>(&rec), sizeof(rec), validator);
+    auto* bytes = reinterpret_cast<uint8_t*>(&rec);
+    size_t got = 0;
+    if (store.readPrimary(bytes, sizeof(rec), got)) consider(rec, got, identity, false);
+    if (store.readBackup(bytes, sizeof(rec), got)) consider(rec, got, identity, true);
+    return hasResume_;
 }
 
-bool BookState::save(core::IRecordStore& store, const BookIdentity& identity) const {
+bool BookState::save(vfs::VfsRecordStore& store, const BookIdentity& identity) {
+    if ((resume_ && resume_ >= identity.fileSize) ||
+        (count_ && offsets_[count_ - 1] >= identity.fileSize) ||
+        preference_ > EncodingPreference::kUtf16BE) return false;
     Record rec{};
     std::memcpy(rec.header.magic, "BKST", 4);
     rec.header.version = kFormatVersion;
@@ -167,13 +179,17 @@ bool BookState::save(core::IRecordStore& store, const BookIdentity& identity) co
     rec.header.headHash = identity.headHash;
     rec.header.tailHash = identity.tailHash;
     rec.header.middleHash = identity.middleHash;
-    for (uint8_t i = 0; i < count_; ++i) {
-        rec.offsets[i] = offsets_[i];
-    }
-    rec.resume = resume_;
-    rec.checksum = core::checksum32(
-        reinterpret_cast<const uint8_t*>(&rec), sizeof(Record) - sizeof(rec.checksum));
-    return store.replace(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
+    std::memcpy(rec.words, offsets_, count_ * sizeof(uint32_t));
+    rec.words[count_] = resume_;
+    const uint32_t next = sequence_ == UINT32_MAX ? 1u : sequence_ + 1u;
+    rec.words[count_ + 1] = next;
+    const size_t payload = sizeof(Header) + (count_ + 2u) * sizeof(uint32_t);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&rec);
+    rec.words[count_ + 2] = core::checksum32(bytes, payload);
+    if (!store.writeSlot(writeBackup_, bytes, payload + sizeof(uint32_t))) return false;
+    sequence_ = next;
+    writeBackup_ = !writeBackup_;
+    return true;
 }
 
 }  // namespace reader

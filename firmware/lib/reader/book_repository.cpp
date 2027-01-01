@@ -34,21 +34,25 @@ bool computeIdentityForPath(const vfs::MountTable& vfs, const char* normPath, Bo
 }
 }  // namespace
 
+bool BookRepository::loadBookState(const char* path, const BookIdentity& id, BookState& state) {
+    vfs::VfsRecordStore store;
+    if (bindBookStateStore(store, vfs_, id) && state.load(store, id)) return true;
+    // Legacy path-hash records still have to match all the content samples.
+    char legacyPath[64];
+    return vfs::bookStatePath(path, legacyPath, sizeof(legacyPath)) &&
+           store.bind(vfs_, legacyPath) && state.load(store, id);
+}
+
+uint32_t BookRepository::resumeOffset(const char* vfsPath) {
+    BookIdentity id{};
+    BookState state;
+    return computeIdentityForPath(vfs_, vfsPath, id) && loadBookState(vfsPath, id, state)
+               ? state.resumeOffset() : 0u;
+}
+
 bool BookRepository::openBook(const char* vfsPath, TxtDocument& outDoc, BookState& outState) {
     if (!outDoc.open(vfs_, vfsPath, EncodingPreference::kAuto)) return false;
-
-    const BookIdentity& id = outDoc.identity();
-    // 1. Primary lookup by lightweight content fingerprint (survives renames & moves).
-    vfs::VfsRecordStore store;
-    bool loaded = bindBookStateStore(store, vfs_, id) && outState.load(store, id);
-    // 2. Fallback lookup by legacy path-hash key (still verified against full content identity).
-    if (!loaded) {
-        char legacyPath[64];
-        loaded = vfs::bookStatePath(outDoc.vfsPath(), legacyPath, sizeof(legacyPath)) &&
-                 store.bind(vfs_, legacyPath) && outState.load(store, id);
-    }
-
-    if (loaded) {
+    if (loadBookState(outDoc.vfsPath(), outDoc.identity(), outState)) {
         outDoc.setEncodingPreference(outState.preference());
         if (outDoc.stream()) {
             outState.alignAllOffsets(*outDoc.stream(), outDoc.encoding(), outDoc.bomBytes());
@@ -60,7 +64,7 @@ bool BookRepository::openBook(const char* vfsPath, TxtDocument& outDoc, BookStat
     return true;
 }
 
-bool BookRepository::saveBookState(const char* vfsPath, const BookState& state,
+bool BookRepository::saveBookState(const char* vfsPath, BookState& state,
                                    const BookIdentity& identity) {
     if (!isValidBookPath(vfsPath)) return false;
     vfs::VfsRecordStore store;

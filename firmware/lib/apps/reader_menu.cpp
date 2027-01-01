@@ -42,7 +42,7 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
     formatPage(*ws, page, sizeof(page));
     const int16_t pageY = y + (narrow ? 2 : 1) * step;
     edge = right;
-    if (ws->pageIndex.isComplete() || ws->pageIndex.nextOffset() > currentOffset_) {
+    if (pageKnown_) {
         char pct[8];
         std::snprintf(pct, sizeof(pct), "%u%%", progressPercent(*ws));
         edge -= font.measureText(pct);
@@ -69,8 +69,7 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
     }
     const int16_t idx = chapterAt(ws->chapters, currentOffset_);
     const auto* chapter = idx >= 0 ? ws->chapters.entry(idx).title
-                                   : tr(lang, idx == kChapterLimit ? StrId::kReaderLimit :
-                                              idx == kScanning ? StrId::kReaderScanning : StrId::kReaderNoChapter);
+                                   : tr(lang, idx == kScanning ? StrId::kReaderScanning : StrId::kReaderNoChapter);
     const int16_t chapW = static_cast<int16_t>((narrow ? right : pageX - 8) - x);
     if (chapW > 0) {
         textFont.drawTextEllipsis(canvas, x, y + step, static_cast<uint16_t>(chapW), chapter, true);

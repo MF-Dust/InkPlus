@@ -1013,7 +1013,7 @@ void test_random_navigation_and_repeated_turns() {
     TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.loadedFromCache());
     TEST_ASSERT_GREATER_OR_EQUAL_UINT32(4u, rt.arena().reader()->pageIndex.indexedPages());
 
-    // Cold reopen after clearing /var/cache/idx/ rebuilds at most one page per tick.
+    // Cold reopen alternates bounded full-index slices and chapter scanning.
     rt.dispatchEvent(core::Event::makeAction(core::Action::kHome, ++now));
     TEST_ASSERT_GREATER_THAN_UINT(0u, vfs.clearDirectoryFiles(vfs::kPageIndexDir));
     rt.commands().push(core::Command::openBook("/books/load.txt"));
@@ -1027,8 +1027,9 @@ void test_random_navigation_and_repeated_turns() {
         const auto before = index.indexedPages();
         rt.tick(++now);
         rt.render(canvas, font, panel);
-        TEST_ASSERT_TRUE(index.indexedPages() <= before + 1);
+        TEST_ASSERT_TRUE(index.indexedPages() <= before + 4);
     }
+    TEST_ASSERT_EQUAL_UINT32(4, reader->currentPage());
     rt.dispatchEvent(core::Event::makeAction(core::Action::kPrev, ++now));
     rt.render(canvas, font, panel);
     TEST_ASSERT_LESS_THAN_UINT32(saved, reader->currentOffset());

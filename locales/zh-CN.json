@@ -97,7 +97,7 @@
         "autoTurnStopped": "自动翻页已关闭",
         "autoTurnCapReached": "自动翻页满 30 分钟，已暂停",
         "readingTimeLabel": "本次阅读",
-        "limit": "超出当前目录，进目录切换",
+        "chapterWait": "正在查找章节  返回取消",
         "noAdjacent": "已到章节边界",
         "jumpWaitFmt": "索引 %u / %u  返回取消",
         "jumpPastEnd": "目标页超出全书范围",

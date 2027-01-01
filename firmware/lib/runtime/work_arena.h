@@ -23,7 +23,33 @@ namespace runtime {
 
 // Mode-scoped mutually exclusive static workspaces (ADR-0012, ADR-0014).
 // High-RAM subsystems share one static .bss region instead of staying permanently resident.
+// A chain of actual page turns, independent of the full-book scan. The
+// newest entry is valid only at its matching destination byte offset.
+struct ReaderHistory {
+    static constexpr uint8_t kCapacity = 32;
+    uint32_t starts[kCapacity]{};
+    uint32_t end = 0;
+    uint8_t head = 0;
+    uint8_t count = 0;
+
+    void clear() { count = head = 0; }
+    bool available(uint32_t offset) const { return count && end == offset; }
+    void push(uint32_t start, uint32_t next) {
+        if (start != end) clear();
+        starts[head] = start;
+        head = (head + 1u) % kCapacity;
+        if (count < kCapacity) ++count;
+        end = next;
+    }
+    uint32_t pop() {
+        head = (head + kCapacity - 1u) % kCapacity;
+        --count;
+        return end = starts[head];
+    }
+};
+
 struct ReaderWorkspace {
+    ReaderHistory history;
     reader::TxtDocument doc;
     reader::BookState state;
     reader::PageIndex pageIndex;

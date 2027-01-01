@@ -26,7 +26,9 @@ public:
         const int i = find(p);
         return i < 0 ? core::VfsStat{} : core::VfsStat{nodes_[i].size, true, false, false};
     }
+    mutable unsigned reads = 0;
     size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
+        ++reads;
         const int i = find(p);
         if (i < 0 || off >= nodes_[i].size) return 0u;
         const size_t avail = nodes_[i].size - off;
@@ -36,6 +38,7 @@ public:
     }
     bool writeAll(const char* p, const uint8_t* data, size_t len) override {
         if (len > kMaxBytes) return false;
+        if (truncateWrite && len) --len;  // Simulate close losing the last byte.
         int i = find(p);
         if (i < 0) {
             i = alloc();
@@ -51,6 +54,9 @@ public:
         w_.begin(this, p);
         return &w_;
     }
+    bool failCommit = false;
+    bool truncateWrite = false;
+    bool failRename = false;
     bool mkdir(const char*) override { return true; }
     bool remove(const char* p) override {
         const int i = find(p);
@@ -59,6 +65,7 @@ public:
         return true;
     }
     bool rename(const char* a, const char* b) override {
+        if (failRename) return false;
         const int i = find(a);
         if (i < 0) return false;
         const int d = find(b);
@@ -92,6 +99,7 @@ private:
         }
         bool commit() override {
             if (!active_ || !owner_) return false;
+            if (owner_->failCommit) return false;
             active_ = false;
             return owner_->writeAll(path_, buf_, len_);
         }
@@ -247,6 +255,123 @@ void test_book_repository_state_index_and_chapters() {
     TEST_ASSERT_TRUE(repo.openBook("/books/guide.txt", doc2, state3));
     TEST_ASSERT_EQUAL_UINT32(0u, state3.resumeOffset());
     TEST_ASSERT_EQUAL_UINT8(0u, state3.bookmarkCount());
+}
+
+void test_book_state_migrates_v4_and_keeps_the_newest_valid_slot() {
+    MemBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/upgrade.txt";
+    const uint8_t bytes[] = {0xff,0xfe, 0x3d,0xd8, 0,0xde, 'X',0, 'Y',0, 'Z',0};
+    TEST_ASSERT_TRUE(fs.writeAll(path, bytes, sizeof(bytes)));
+    reader::BookRepository repo(fs);
+    reader::TxtDocument doc;
+    reader::BookState state;
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    const auto id = doc.identity();
+    char primary[64], backup[72];
+    TEST_ASSERT_TRUE(vfs::bookStatePathByIdentity(id.contentKey(), id.fileSize, primary, sizeof(primary)));
+    std::snprintf(backup, sizeof(backup), "%s.bak", primary);
+
+    // Exact v4 layout, including unused bookmark slots and a low surrogate resume.
+    uint32_t raw[25]{};
+    auto* data = reinterpret_cast<uint8_t*>(raw);
+    std::memcpy(data, "BKST", 4);
+    data[4] = 4;
+    data[5] = 1;
+    data[6] = static_cast<uint8_t>(reader::EncodingPreference::kUtf16LE);
+    raw[2] = id.fileSize;
+    raw[3] = id.headHash;
+    raw[4] = id.tailHash;
+    raw[5] = id.middleHash;
+    raw[6] = 6;
+    auto write = [&](const char* file, size_t words) {
+        raw[words - 1] = core::checksum32(data, (words - 1) * 4);
+        TEST_ASSERT_TRUE(fs.writeAll(file, data, words * 4));
+    };
+    raw[22] = 8;
+    write(backup, 24);
+    raw[22] = 4;
+    write(primary, 24);
+    auto check = [&](uint32_t offset) {
+        TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+        TEST_ASSERT_EQUAL_UINT32(offset, state.resumeOffset());
+        TEST_ASSERT_TRUE(state.containsBookmark(6));
+        TEST_ASSERT_TRUE(state.preference() == reader::EncodingPreference::kUtf16LE);
+    };
+    check(2);
+    state.setResume(10);
+    flash.truncateWrite = true;
+    TEST_ASSERT_FALSE(repo.saveBookState(path, state, id));
+    flash.truncateWrite = false;
+    check(2);
+    state.setResume(10);
+    TEST_ASSERT_TRUE(repo.saveBookState(path, state, id));
+    TEST_ASSERT_EQUAL_UINT32(96, fs.stat(primary).size);
+    TEST_ASSERT_EQUAL_UINT32(40, fs.stat(backup).size);
+    check(10);
+    state.setResume(6); // A newer, smaller offset wins.
+    TEST_ASSERT_TRUE(repo.saveBookState(path, state, id));
+    check(6);
+    TEST_ASSERT_EQUAL_UINT32(40, fs.readAt(primary, 0, data, sizeof(raw)));
+    data[39] ^= 1;
+    TEST_ASSERT_TRUE(fs.writeAll(primary, data, 40));
+    check(10);
+    data[6] = 99;
+    write(primary, 10);
+    check(10);
+    data[6] = static_cast<uint8_t>(reader::EncodingPreference::kUtf16LE);
+    raw[7] = id.fileSize;
+    write(primary, 10);
+    check(10);
+    raw[7] = 6;
+    raw[5] ^= 1;
+    write(primary, 10);
+    check(10);
+    raw[5] ^= 1;
+    raw[8] = UINT32_MAX;
+    write(primary, 10);
+    TEST_ASSERT_TRUE(fs.remove(backup));
+    check(6);
+    state.setResume(8);
+    TEST_ASSERT_TRUE(repo.saveBookState(path, state, id));
+    check(8); // Sequence 1 follows UINT32_MAX.
+    TEST_ASSERT_TRUE(repo.deleteBookState(path));
+    TEST_ASSERT_FALSE(fs.exists(primary) || fs.exists(backup));
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    TEST_ASSERT_EQUAL_UINT32(2, state.resumeOffset());
+    TEST_ASSERT_EQUAL_UINT8(0, state.bookmarkCount());
+}
+
+void test_book_state_maximum_bookmarks_and_torn_overwrite() {
+    MemBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    constexpr auto path = "/books/marks.txt";
+    const uint8_t text[] = "0123456789abcdefghijklmnop";
+    TEST_ASSERT_TRUE(fs.writeAll(path, text, sizeof(text) - 1));
+    reader::BookRepository repo(fs);
+    reader::TxtDocument doc;
+    reader::BookState state;
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    for (unsigned i = 0; i < reader::BookState::kMaxBookmarks; ++i) {
+        TEST_ASSERT_TRUE(state.toggleBookmark(i));
+    }
+    const auto id = doc.identity();
+    for (unsigned offset : {3u, 7u}) {
+        state.setResume(offset);
+        TEST_ASSERT_TRUE(repo.saveBookState(path, state, id));
+    }
+    state.setResume(11);
+    flash.truncateWrite = true;
+    TEST_ASSERT_FALSE(repo.saveBookState(path, state, id));
+    flash.truncateWrite = false;
+    TEST_ASSERT_EQUAL_UINT32(7, repo.resumeOffset(path));
+    TEST_ASSERT_TRUE(repo.saveBookState(path, state, id));
+    TEST_ASSERT_TRUE(repo.openBook(path, doc, state));
+    TEST_ASSERT_EQUAL_UINT32(11, state.resumeOffset());
+    TEST_ASSERT_EQUAL_UINT8(16, state.bookmarkCount());
+    for (unsigned i = 0; i < 16; ++i) TEST_ASSERT_EQUAL_UINT32(i, state.bookmarkAt(i));
 }
 
 void test_book_repository_rebinds_to_legacy_state_after_invalid_primary() {
@@ -443,7 +568,10 @@ void test_page_index_keeps_all_recent_offsets_across_wraps() {
         TEST_ASSERT_TRUE(index.open(&vfs, "/var/cache/lines.ridx", doc.identity(), paginator.indexHash()));
     };
     open();
-    TEST_ASSERT_EQUAL_UINT16(cap, index.stepIndex(*doc.stream(), paginator, cap));
+    flash.reads = 0;
+    TEST_ASSERT_EQUAL_UINT16(4, index.stepIndex(*doc.stream(), paginator, 4));
+    TEST_ASSERT_EQUAL_UINT(1, flash.reads);  // Four adjacent pages share a single window.
+    TEST_ASSERT_EQUAL_UINT16(cap - 4, index.stepIndex(*doc.stream(), paginator, cap - 4));
     TEST_ASSERT_TRUE(index.persist());
     open();
     TEST_ASSERT_TRUE(index.loadedFromCache());
@@ -461,10 +589,108 @@ void test_page_index_keeps_all_recent_offsets_across_wraps() {
         }
     }
     TEST_ASSERT_TRUE(index.isComplete());
+    flash.failCommit = true;
     TEST_ASSERT_FALSE(index.persist());
+    flash.failCommit = false;
+    for (uint32_t i = pages - cap; i < pages; ++i) {
+        uint32_t offset = 0;
+        TEST_ASSERT_TRUE(index.getPageOffset(i, offset));
+        TEST_ASSERT_EQUAL_UINT32(2u * i, offset);
+    }
+    TEST_ASSERT_TRUE(index.persist());
+    TEST_ASSERT_FALSE(index.persist());  // No unchanged rewrite.
+    constexpr auto headerSize = sizeof(reader::PageIndex::Header);
+    uint32_t payload[cap]{};
+    TEST_ASSERT_EQUAL_UINT32(headerSize + sizeof(payload), vfs.stat("/var/cache/lines.ridx").size);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(payload), vfs.readAt("/var/cache/lines.ridx", headerSize,
+                                                        reinterpret_cast<uint8_t*>(payload), sizeof(payload)));
+    // v5 uses the same 512 bytes for checkpoints and the complete recent window.
+    constexpr uint32_t points = reader::PageIndex::kCheckpoints;
+    constexpr uint32_t stride = 8;
+    for (uint32_t i = 0; i < points; ++i) {
+        TEST_ASSERT_EQUAL_UINT32((i * stride < pages) ? 2u * i * stride : 0u, payload[i]);
+    }
+    uint16_t spans[cap];
+    std::memcpy(spans, payload + points, sizeof(spans));
+    uint32_t start = sizeof(data);
+    for (uint32_t i = cap; i > 0; --i) {
+        TEST_ASSERT_EQUAL_UINT16(2, spans[i - 1]);
+        start -= spans[i - 1];
+        TEST_ASSERT_EQUAL_UINT32(2u * (pages - cap + i - 1u), start);
+    }
     open();
     TEST_ASSERT_TRUE(index.loadedFromCache());
-    TEST_ASSERT_EQUAL_UINT32(cap, index.indexedPages());
+    TEST_ASSERT_EQUAL_UINT32(pages, index.indexedPages());
+    TEST_ASSERT_TRUE(index.isComplete());
+    uint32_t recentOffset = 0;
+    TEST_ASSERT_FALSE(index.getPageOffset(0u, recentOffset));
+    for (uint32_t i = pages - cap; i < pages; ++i) {
+        TEST_ASSERT_TRUE(index.getPageOffset(i, recentOffset));
+        TEST_ASSERT_EQUAL_UINT32(2u * i, recentOffset);
+        TEST_ASSERT_EQUAL_UINT32(i, index.cachedPageByOffset(recentOffset + 1u));
+    }
+    for (uint32_t i = 0; i < pages - cap; ++i) {
+        auto point = index.checkpointForPage(i, 0);
+        TEST_ASSERT_EQUAL_UINT32(i / stride * stride, point.page);
+        TEST_ASSERT_EQUAL_UINT32(2u * point.page, point.offset);
+        auto byOffset = index.checkpointForOffset(2u * i + 1u, 0);
+        TEST_ASSERT_EQUAL_UINT32(point.offset, byOffset.offset);
+        TEST_ASSERT_EQUAL_UINT32(point.page, byOffset.page);
+    }
+
+    // A damaged v5 payload is rejected even when the header remains intact.
+    uint8_t file[headerSize + sizeof(payload)]{};
+    constexpr auto path = "/var/cache/lines.ridx";
+    TEST_ASSERT_EQUAL_UINT32(sizeof(file), vfs.readAt(path, 0, file, sizeof(file)));
+    file[headerSize + 4] ^= 1u;
+    TEST_ASSERT_TRUE(vfs.writeAll(path, file, sizeof(file)));
+    open();
+    TEST_ASSERT_FALSE(index.loadedFromCache());
+    TEST_ASSERT_FALSE(vfs.exists(path));
+
+    // A wrapped v4 file from the previous firmware still preserves the full total.
+    reader::PageIndex::Header legacy;
+    std::memcpy(&legacy, file, headerSize);
+    legacy.version = 4;
+    for (uint32_t i = 0; i < cap; ++i) payload[i] = 2u * (pages - cap + i);
+    std::memcpy(file + headerSize, payload, sizeof(payload));
+    legacy.offsetsCrc = core::checksum32(file + headerSize, sizeof(payload));
+    legacy.headerCrc = core::checksum32(reinterpret_cast<const uint8_t*>(&legacy),
+                                        offsetof(reader::PageIndex::Header, headerCrc));
+    std::memcpy(file, &legacy, headerSize);
+    TEST_ASSERT_TRUE(vfs.writeAll(path, file, sizeof(file)));
+    open();
+    TEST_ASSERT_TRUE(index.loadedFromCache() && index.isComplete());
+    TEST_ASSERT_EQUAL_UINT32(pages, index.indexedPages());
+    for (uint32_t i = pages - cap; i < pages; ++i) {
+        TEST_ASSERT_TRUE(index.getPageOffset(i, recentOffset));
+        TEST_ASSERT_EQUAL_UINT32(2u * i, recentOffset);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, index.checkpointForPage(200, 0).page);
+    // Build only the missing prefix, keeping the old total and the last 128
+    // offsets usable even if interrupted or the atomic replacement fails.
+    for (uint32_t p = 0; p < pages - cap; p += 4) {
+        const auto remaining = pages - cap - p;
+        TEST_ASSERT_EQUAL_UINT16(remaining < 4 ? remaining : 4, index.stepIndex(*doc.stream(), paginator, 4));
+        TEST_ASSERT_EQUAL_UINT32(pages, index.indexedPages());
+        TEST_ASSERT_TRUE(index.isComplete());
+        TEST_ASSERT_TRUE(index.getPageOffset(pages - 1, recentOffset));
+        TEST_ASSERT_EQUAL_UINT32(2u * (pages - 1), recentOffset);
+        if (remaining > 4) TEST_ASSERT_FALSE(index.persist());
+    }
+    TEST_ASSERT_EQUAL_UINT32(200, index.checkpointForPage(200, 0).page);
+    flash.failRename = true;
+    TEST_ASSERT_FALSE(index.persist());
+    flash.failRename = false;
+    TEST_ASSERT_FALSE(vfs.exists("/var/cache/lines.ridx.tmp"));
+    uint8_t previous[sizeof(file)];
+    TEST_ASSERT_EQUAL_UINT32(sizeof(previous), vfs.readAt(path, 0, previous, sizeof(previous)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(file, previous, sizeof(file));
+    TEST_ASSERT_TRUE(index.persist());
+    open();
+    TEST_ASSERT_TRUE(index.loadedFromCache() && index.isComplete());
+    TEST_ASSERT_EQUAL_UINT32(200, index.checkpointForPage(200, 0).page);
+    TEST_ASSERT_EQUAL_UINT16(0, index.stepIndex(*doc.stream(), paginator, 4));
     index.rewind(0);
     TEST_ASSERT_EQUAL_UINT16(1, index.stepIndex(*doc.stream(), paginator, 1));
     TEST_ASSERT_TRUE(index.persist());
@@ -666,10 +892,125 @@ void test_chapter_scanner_paged_windows_and_jump() {
     TEST_ASSERT_EQUAL_STRING("Chapter 101", sc.entry(0).title);
 }
 
+void test_chapter_follow_probes_long_lines_and_restores_only_real_headings() {
+    struct Book final : core::IReadStream {
+        uint8_t bytes[32768];
+        uint32_t size() const override { return sizeof(bytes); }
+        size_t readAt(uint32_t offset, uint8_t* dst, size_t n) const override {
+            if (offset >= size() || n > size() - offset) return 0;
+            std::memcpy(dst, bytes + offset, n);
+            return n;
+        }
+    };
+    static Book book;
+    reader::ChapterScanner sc;
+    constexpr uint32_t target = 24576;
+    auto settle = [&](uint32_t offset, int direction) {
+        for (unsigned tick = 0; tick < 200; ++tick) {
+            if (!sc.isComplete()) sc.scanStep(book, 512);
+            if (!sc.follow(offset, book.size(), direction) && sc.isComplete()) return;
+        }
+        TEST_FAIL_MESSAGE("Chapter follow did not converge");
+    };
+    std::memset(book.bytes, 'a', book.size());
+    sc.reset();
+    TEST_ASSERT_TRUE(sc.startNear(target));
+    settle(target, 1);
+    TEST_ASSERT_EQUAL_UINT16(0, sc.count());
+    TEST_ASSERT_FALSE(sc.hasPrevWindow());
+    TEST_ASSERT_EQUAL_UINT32(book.size(), sc.scannedThrough());
+
+    // The 8 KiB probe lands on a heading-like suffix in a continuous line.
+    std::memcpy(book.bytes, "Chapter 1\n", 10);
+    std::memcpy(book.bytes + target - 8193, "Chapter false\n", 14);
+    std::memcpy(book.bytes + 26000, "\nChapter 2\n", 11);
+    sc.reset();
+    TEST_ASSERT_TRUE(sc.startNear(target));
+    settle(target, 1);
+    TEST_ASSERT_EQUAL_UINT16(2, sc.count());
+    TEST_ASSERT_EQUAL_UINT32(0, sc.entry(0).byteOffset);
+    TEST_ASSERT_EQUAL_UINT32(26001, sc.entry(1).byteOffset);
+
+    // Revisit the probe through history. Its first line must still be skipped.
+    std::memcpy(book.bytes + 17500, "\nChapter one-A\n", 15);
+    sc.reset();
+    TEST_ASSERT_TRUE(sc.startNear(target));
+    settle(target, 0);
+    TEST_ASSERT_TRUE(sc.hasPrevWindow());
+    TEST_ASSERT_EQUAL_UINT32(17501, sc.entry(0).byteOffset);
+    TEST_ASSERT_TRUE(sc.jumpWindowTo(reader::TextEncoding::kUtf8, 26001));
+    TEST_ASSERT_TRUE(sc.loadPrevWindow(reader::TextEncoding::kUtf8));
+    settle(target, 0);
+    TEST_ASSERT_EQUAL_UINT32(17501, sc.entry(0).byteOffset);
+    settle(target, -1);
+    TEST_ASSERT_EQUAL_UINT32(0, sc.entry(0).byteOffset);
+    TEST_ASSERT_EQUAL_UINT32(17501, sc.entry(1).byteOffset);
+}
+
+void test_chapter_follow_utf16_rollover_history_exhaustion_and_backward_jump() {
+    struct Book final : core::IReadStream {
+        bool little = true;
+        // Each 40-byte record is one heading with CRLF and one line of text.
+        uint32_t size() const override { return 2 + 1200 * 40; }
+        size_t readAt(uint32_t off, uint8_t* dst, size_t n) const override {
+            if (off >= size() || n > size() - off) return 0;
+            constexpr char record[] = "Chapter A\r\ncontent\r\n";
+            static_assert(sizeof(record) == 21);
+            for (size_t i = 0; i < n; ++i) {
+                const auto pos = off + i;
+                const bool high = (pos % 2 == 1) == little;
+                dst[i] = pos < 2 ? (high ? 0xfe : 0xff) : high ? 0 : record[((pos - 2) / 2) % 20];
+            }
+            return n;
+        }
+    } book;
+    reader::ChapterScanner sc;
+    auto start = [](uint32_t chapter) { return 2u + (chapter - 1) * 40; };
+    auto follow = [&](uint32_t chapter, int direction) {
+        const uint32_t target = start(chapter);
+        for (unsigned tick = 0; tick < 300; ++tick) {
+            if (!sc.isComplete()) {
+                const auto before = sc.cursor();
+                sc.scanStep(book, 255);
+                TEST_ASSERT_LESS_OR_EQUAL_UINT32(258u, sc.cursor() - before);
+                TEST_ASSERT_EQUAL_UINT32(0, sc.cursor() % 2);
+            }
+            if (sc.follow(target, book.size(), direction) || target >= sc.scannedThrough()) continue;
+            for (unsigned i = 0; i < sc.count(); ++i) {
+                if (sc.entry(i).byteOffset != target) continue;
+                if (direction < 0 && !i) break;
+                if (direction > 0 && i + 1 == sc.count()) break;
+                TEST_ASSERT_EQUAL_UINT32(start(chapter + direction), sc.entry(i + direction).byteOffset);
+                TEST_ASSERT_EQUAL_STRING("Chapter A", sc.entry(i).title);
+                return;
+            }
+        }
+        TEST_FAIL_MESSAGE("Missing current or adjacent UTF-16 chapter");
+    };
+    for (bool little : {true, false}) {
+        book.little = little;
+        sc.reset(little ? reader::TextEncoding::kUtf16LE : reader::TextEncoding::kUtf16BE);
+        follow(64, 1);
+        follow(65, -1);
+        follow(63, -1);
+        follow(1170, 1);
+        follow(5, -1);  // More than six retained groups behind the cursor.
+        TEST_ASSERT_EQUAL_UINT32(0, sc.startOffset());
+        TEST_ASSERT_TRUE(sc.startNear(start(1170)));
+        follow(1170, -1);
+        TEST_ASSERT_TRUE(sc.startNear(start(450)));
+        follow(450, 1);
+        follow(1, 1);
+        TEST_ASSERT_FALSE(sc.hasPrevWindow());
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_txt_document_utf16le_detection_and_pagination);
     RUN_TEST(test_book_repository_state_index_and_chapters);
+    RUN_TEST(test_book_state_migrates_v4_and_keeps_the_newest_valid_slot);
+    RUN_TEST(test_book_state_maximum_bookmarks_and_torn_overwrite);
     RUN_TEST(test_book_repository_rebinds_to_legacy_state_after_invalid_primary);
     RUN_TEST(test_empty_legacy_and_split_multibyte_prefix);
     RUN_TEST(test_line_span_keeps_full_length_and_break_across_window);
@@ -679,5 +1020,7 @@ int main() {
     RUN_TEST(test_middle_replacement_and_sampling_limit);
     RUN_TEST(test_book_identity_move_replace_utf_boundaries_and_9_factor_index_invalidation);
     RUN_TEST(test_chapter_scanner_paged_windows_and_jump);
+    RUN_TEST(test_chapter_follow_probes_long_lines_and_restores_only_real_headings);
+    RUN_TEST(test_chapter_follow_utf16_rollover_history_exhaustion_and_backward_jump);
     return UNITY_END();
 }

@@ -99,7 +99,8 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     verify_focus(detail, "app:settings,confirm,next", False, "reading_options")
 
     # 3. Files (Simple root) -> Internal Storage -> /books -> ActionSheet on welcome.txt -> Open -> Reader
-    reader_p1 = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm", out_dir / f"reader_{viewport}.pbm")
+    open_reader = "confirm,confirm,confirm,confirm,confirm"
+    reader_p1 = run_sim(exe, viewport, open_reader, out_dir / f"reader_{viewport}.pbm")
     assert reader_p1["activeApp"] == 1, f"Expected Reader (1), got {reader_p1}"
     assert reader_p1["inkPixels"] > 150, f"Reader page appears blank: {reader_p1}"
 
@@ -124,7 +125,17 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert feeds == rss_frame("return_feeds", ",confirm,confirm,next,back,back")
 
     # 3b. Reader menu overlay (summary and six text actions) renders distinct pixels on top of Reader
-    reader_menu = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,confirm", out_dir / f"reader_menu_{viewport}.pbm")
+    # Compare the dismissal with the same completed index. The first frame
+    # may still show P.1 before the total becomes available.
+    indexed = run_sim(exe, viewport, open_reader + ",wait", out_dir / f"indexed_{viewport}.pbm")
+    assert indexed["activeApp"] == 1 and indexed["inkPixels"] > 150
+    if viewport == "296x128":
+        assert indexed["frameHash"] != reader_p1["frameHash"], "Page total never appeared"
+        body = (128 - 16) * 37
+        first_pixels = (out_dir / f"reader_{viewport}.pbm").read_bytes().split(b"\n", 2)[2]
+        indexed_pixels = (out_dir / f"indexed_{viewport}.pbm").read_bytes().split(b"\n", 2)[2]
+        assert first_pixels[:body] == indexed_pixels[:body], "Indexing changed the visible text"
+    reader_menu = run_sim(exe, viewport, open_reader + ",confirm", out_dir / f"reader_menu_{viewport}.pbm")
     assert reader_menu["activeApp"] == 1, f"Expected Reader (1) under menu overlay, got {reader_menu}"
     assert reader_menu["frameHash"] != reader_p1["frameHash"], "Reader menu overlay did not change frame!"
 
@@ -132,7 +143,8 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
                  "confirm,confirm,confirm,confirm,confirm,confirm,prev", True, "reader_menu")
     closed = run_sim(exe, viewport, "confirm,confirm,confirm,confirm,confirm,confirm,back",
                      out_dir / f"reader_closed_{viewport}.pbm")
-    assert closed["frameHash"] == reader_p1["frameHash"], "Menu dismissal left stale pixels"
+    assert closed["frameHash"] == indexed["frameHash"], "Menu dismissal left stale pixels"
+    assert (out_dir / f"reader_closed_{viewport}.pbm").read_bytes() == (out_dir / f"indexed_{viewport}.pbm").read_bytes()
 
     # 3c. Load a 200x100 bottom-up 24-bit BMP through Files. Check the
     # actual centered pixels so a blank frame or a loading screen cannot pass.

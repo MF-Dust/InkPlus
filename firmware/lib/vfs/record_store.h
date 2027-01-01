@@ -18,6 +18,8 @@ public:
     bool readPrimary(uint8_t* dst, size_t cap, size_t& outLen) const override;
     bool readBackup(uint8_t* dst, size_t cap, size_t& outLen) const override;
     bool replace(const uint8_t* data, size_t len) override;
+    // For sequenced records only. The caller must keep the selected copy intact.
+    bool writeSlot(bool backup, const uint8_t* data, size_t len);
     bool remove() override;
 
 private:

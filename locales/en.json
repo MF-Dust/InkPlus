@@ -97,7 +97,7 @@
         "autoTurnStopped": "Auto turn off",
         "autoTurnCapReached": "Auto turn paused after 30 min",
         "readingTimeLabel": "Session",
-        "limit": "Outside TOC window",
+        "chapterWait": "Scanning  Back cancels",
         "noAdjacent": "At chapter boundary",
         "jumpWaitFmt": "Index %u / %u  Back cancels",
         "jumpPastEnd": "Target page past end",

@@ -14,12 +14,15 @@ public:
     explicit BookRepository(vfs::MountTable& vfs) : vfs_(vfs) {}
 
     bool openBook(const char* vfsPath, TxtDocument& outDoc, BookState& outState);
-    bool saveBookState(const char* vfsPath, const BookState& state, const BookIdentity& identity);
+    // For the Launcher after it has checked that the book is accessible.
+    uint32_t resumeOffset(const char* vfsPath);
+    bool saveBookState(const char* vfsPath, BookState& state, const BookIdentity& identity);
     bool deleteBookState(const char* vfsPath);
     bool openPageIndex(const char* vfsPath, PageIndex& outIndex,
                        const BookIdentity& identity, uint32_t layoutHash, uint32_t startOffset = 0u);
 
 private:
+    bool loadBookState(const char* path, const BookIdentity& id, BookState& state);
     vfs::MountTable& vfs_;
 };
 

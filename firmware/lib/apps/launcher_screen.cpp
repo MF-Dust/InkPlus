@@ -1,4 +1,5 @@
 #include "launcher_screen.h"
+#include "book_repository.h"
 #include "fhs_paths.h"
 #include "i18n_generated.h"
 #include "icons.h"
@@ -49,7 +50,10 @@ void LauncherScreen::refreshLastBook(runtime::ScreenContext& ctx) {
     }
     progressKnown_ = true;
     if (st.size > 0u) {
-        const uint32_t off = ctx.config.lastBookOffset > st.size ? st.size : ctx.config.lastBookOffset;
+        // Config is not rewritten on every turn. Resolve the actual saved
+        // position only after the SD readiness check above.
+        const uint32_t off = reader::BookRepository(ctx.vfs).resumeOffset(ctx.config.lastBookPath);
+        ctx.config.lastBookOffset = off;
         lastBookPct_ = static_cast<uint8_t>((static_cast<uint64_t>(off) * 100u) / st.size);
     }
 }

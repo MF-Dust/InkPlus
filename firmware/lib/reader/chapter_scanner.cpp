@@ -302,9 +302,41 @@ bool ChapterScanner::jumpWindowTo(TextEncoding encoding, uint32_t targetOffset) 
         return true;
     }
     const uint32_t back = isUtf16(encoding) ? 2u : 1u;
-    const uint32_t probe = targetOffset >= back ? (targetOffset - back) : 0u;
-    pushPrevStart(startOffset_);
+    const uint32_t aligned = targetOffset - targetOffset % back;
+    const uint32_t probe = aligned >= back ? aligned - back : 0u;
+    // A backward jump may bypass several saved groups. Retain only earlier
+    // line boundaries, never an unfinished probe in the middle of a line.
+    if (probe > startOffset_ && !skipPartialLine_) pushPrevStart(startOffset_);
+    while (prevCount_ && prevStarts_[prevCount_ - 1] >= probe) --prevCount_;
     resetFrom(encoding, probe, probe > 0u);
+    return true;
+}
+
+bool ChapterScanner::startNear(uint32_t offset) {
+    constexpr uint32_t lookBack = 8192;
+    const bool ahead = offset > cursor_ && offset - cursor_ > 2 * lookBack;
+    const bool behind = offset < startOffset_ && startOffset_ - offset > 2 * lookBack;
+    if (!ahead && !behind) return false;
+    return jumpWindowTo(encoding_, offset > lookBack ? offset - lookBack : 0u);
+}
+
+bool ChapterScanner::follow(uint32_t offset, uint32_t fileSize, int direction) {
+    if (offset < startOffset_) return loadPrevWindow(encoding_);
+    if (!complete_ && offset >= scannedThrough()) return false;
+    // A probe in the middle of a long chapter can miss its heading. Restore
+    // the earlier group rather than treating the next heading as the current one.
+    if (hasPrevWindow() && (!count_ || entries_[0].byteOffset > offset ||
+        (direction < 0 && (count_ < 2 || entries_[1].byteOffset > offset)))) {
+        return loadPrevWindow(encoding_);
+    }
+    if (!hasMoreAfter(fileSize) ||
+        (offset < cursor_ && !(direction > 0 && offset >= entries_[count_ - 1].byteOffset))) return false;
+    pushPrevStart(startOffset_);
+    entries_[0] = entries_[count_ - 2];
+    entries_[1] = entries_[count_ - 1];
+    startOffset_ = entries_[0].byteOffset;
+    count_ = 2;
+    complete_ = false;
     return true;
 }
 
@@ -343,6 +375,8 @@ bool ChapterScanner::scanStep(const core::IReadStream& stream, uint32_t maxBytes
         cursor_ = ch.end;
         if (skipPartialLine_) {
             if (ch.codepoint == '\n') {
+                // Restoring this group must not turn a line suffix into a heading.
+                startOffset_ = cursor_;
                 skipPartialLine_ = false;
                 lineLen_ = 0;
                 lineTruncated_ = false;

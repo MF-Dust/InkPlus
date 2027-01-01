@@ -62,16 +62,10 @@ inline const char* layoutPresetLabel(uint8_t layoutVal, services::i18n::Lang lan
 
 constexpr int16_t kNoChapter = -1;
 constexpr int16_t kScanning = -2;
-constexpr int16_t kChapterLimit = -3;
 
 inline int16_t chapterAt(const reader::ChapterScanner& chapters, uint32_t offset) {
-    if (offset < chapters.startOffset()) {
-        return kChapterLimit;
-    }
-    if (chapters.cursor() <= offset) {
-        if (!chapters.isComplete()) return kScanning;
-        if (chapters.count() == reader::ChapterScanner::kMaxChapters) return kChapterLimit;
-    }
+    if (chapters.isComplete() && !chapters.count()) return kNoChapter;
+    if (offset < chapters.startOffset() || offset >= chapters.scannedThrough()) return kScanning;
     for (uint16_t i = chapters.count(); i > 0; --i) {
         if (chapters.entry(i - 1).byteOffset <= offset) return static_cast<int16_t>(i - 1);
     }
