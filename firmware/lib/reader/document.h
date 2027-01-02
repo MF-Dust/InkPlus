@@ -39,12 +39,12 @@ public:
         if (!stream_.open(vfs, path)) {
             return false;
         }
-        detection_ = detectTextEncoding(stream_);
-        encoding_ = resolveEncoding(pref, detection_.encoding);
-        if (detection_.readError || !computeBookIdentity(stream_, stream_.path(), identity_)) {
+        if (!computeBookIdentity(stream_, stream_.path(), identity_, detection_)) {
             close();
             return false;
         }
+
+        encoding_ = resolveEncoding(pref, detection_.encoding);
 
         // Derive clean display title from basename without trailing extension.
         const char* base = vfs::baseName(stream_.path());

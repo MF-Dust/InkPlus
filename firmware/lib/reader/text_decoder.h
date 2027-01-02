@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include "text_encoding.h"
 
 namespace reader {
@@ -9,13 +10,14 @@ class StreamWindow {
 public:
     static constexpr size_t kWindowBytes = 256;
 
-    explicit StreamWindow(const core::IReadStream& s) : stream_(s), total_(s.size()) {}
+    explicit StreamWindow(const core::IReadStream& s, uint32_t end = UINT32_MAX)
+        : stream_(s), total_(std::min(s.size(), end)) {}
 
     uint32_t totalSize() const { return total_; }
     bool readError() const { return readError_; }
 
     // Buffer one full scalar or CRLF (up to four bytes), limited by EOF.
-    size_t view(uint32_t offset, const char*& ptr);
+    size_t view(uint32_t offset, const char*& ptr, TextEncoding encoding = TextEncoding::kUnknown);
 
 private:
     const core::IReadStream& stream_;

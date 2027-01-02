@@ -33,7 +33,7 @@
 
 namespace {
 
-class SimBackend final : public core::IVfsBackend {
+class SimBackend : public core::IVfsBackend {
 public:
     static constexpr size_t kMaxNodes = 16;
     static constexpr size_t kMaxBytes = 4096;
@@ -6110,6 +6110,132 @@ void test_ux_bookmarks_clock_rss_portrait_and_single_image() {
     TEST_ASSERT_FALSE(rt.topScreen()->wantsPortrait());
 }
 
+void test_reader_long_book_io_budget() {
+    struct Cost {
+        unsigned calls = 0, bytes = 0, ticks = 0;
+    };
+    struct BookCard final : SimBackend {
+        std::string book;
+        mutable Cost cost;
+        core::VfsStat stat(const char* p) const override {
+            if (std::strcmp(p, "/long.txt")) return SimBackend::stat(p);
+            return {static_cast<uint32_t>(book.size()), true, false, true};
+        }
+        size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
+            if (std::strcmp(p, "/long.txt") || off >= book.size()) return 0;
+            const size_t n = book.copy(reinterpret_cast<char*>(dst), len, off);
+            ++cost.calls;
+            cost.bytes += n;
+            return n;
+        }
+    } card;
+    card.readOnly = true;
+    // Three 16-byte lines per page at 24 px. Fixed offsets are independent of PageIndex.
+    constexpr unsigned pages = 512 * 48, pageBytes = 48;
+    card.book.reserve(pages * pageBytes);
+    for (unsigned ch = 1; ch <= 512; ++ch) {
+        char heading[20];
+        std::snprintf(heading, sizeof(heading), "Chapter %03u abc\n", ch);
+        card.book += heading;
+        for (unsigned i = 1; i < 48 * 3; ++i) card.book += "一二三四五\n";
+    }
+    TEST_ASSERT_EQUAL_UINT32(pages * pageBytes, card.book.size());
+    SimBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    TEST_ASSERT_TRUE(fs.mount("/mnt/mmcblk0p1", &card, true));
+    runtime::AppRuntime rt;
+    rt.init(&fs, core::kCapSd);
+    apps::registerAllApps(rt);
+    rt.config().readingFontSizePx = 24;
+    gfx::StaticFramebuffer<296, 128> fb{};
+    auto canvas = fb.makeCanvas();
+    gfx::EmergencyFont fallback;
+    gfx::FontRenderer font(&fallback);
+    NullPanel panel;
+    uint32_t now = 1;
+    rt.start(canvas.bounds(), now);
+    auto render = [&] { rt.render(canvas, font, panel); };
+    auto tick = [&] { rt.tick(++now); ++card.cost.ticks; };
+    auto check = [](const char* phase, Cost c, Cost max) {
+        std::printf("long-book %s: %u reads, %u bytes, %u ticks\n", phase, c.calls, c.bytes, c.ticks);
+        TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(max.calls, c.calls, phase);
+        TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(max.bytes, c.bytes, phase);
+        TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(max.ticks, c.ticks, phase);
+    };
+    TEST_ASSERT_TRUE(rt.commands().push(core::Command::openBook("/mnt/mmcblk0p1/long.txt")));
+    rt.processCommands();
+    render();
+    TEST_ASSERT_NOT_NULL(rt.arena().reader());
+    auto& ws = *rt.arena().reader();
+    auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    TEST_ASSERT_EQUAL_UINT32(pageBytes, ws.pageIndex.nextOffset());
+    check("open", card.cost, {4, 1024, 0});
+    card.cost = {};
+    Cost scan;
+    // Only one task can advance per Tick. Separate chapter reads from pagination.
+    while (rt.tasks().hasPendingWork() && card.cost.ticks < pages) {
+        const uint32_t cursor = ws.chapters.cursor(), indexed = ws.pageIndex.indexedPages();
+        const Cost before = card.cost;
+        tick();
+        if (ws.chapters.cursor() != cursor) {
+            scan.calls += card.cost.calls - before.calls;
+            scan.bytes += card.cost.bytes - before.bytes;
+            ++scan.ticks;
+        }
+        TEST_ASSERT_LESS_OR_EQUAL_UINT32(indexed + 4, ws.pageIndex.indexedPages());
+        if (card.cost.ticks == 2) {
+            const Cost background = card.cost;
+            card.cost = {};
+            rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, ++now));
+            render();
+            TEST_ASSERT_EQUAL_UINT32(pageBytes, screen->currentOffset());
+            check("turn", card.cost, {2, 257, 0});
+            card.cost = background;
+        }
+    }
+    TEST_ASSERT_TRUE(ws.pageIndex.isComplete() && ws.chapters.isComplete());
+    TEST_ASSERT_EQUAL_UINT32(pages, ws.pageIndex.indexedPages());
+    TEST_ASSERT_EQUAL_UINT16(64, ws.chapters.count());
+    TEST_ASSERT_EQUAL_UINT32(63 * 48 * pageBytes + 16, ws.chapters.cursor());
+    check("group", scan, {568, 145408, 284});
+    check("background", card.cost, {6712, 1718160, 6428});
+
+    // Outside both the 128-page ring and the first chapter group.
+    constexpr unsigned target = 136 * 48; // Chapter 137, zero-based page.
+    auto jump = [&] {
+        card.cost = {};
+        rt.dispatchEvent(core::Event::makeDialogResult(306, true, target + 1, rt.activeScreenGeneration()));
+    };
+    jump();
+    tick(); tick();
+    TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
+    check("before-back", card.cost, {2, 512, 2});
+    card.cost = {};
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kBack, ++now));
+    render();
+    check("back", card.cost, {0, 0, 0});
+    tick();
+    TEST_ASSERT_EQUAL_UINT(0, card.cost.calls);
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    TEST_ASSERT_EQUAL_UINT32(pageBytes, screen->currentOffset());
+    jump();
+    while (screen->currentOffset() == pageBytes && card.cost.ticks < 200) tick();
+    render();
+    TEST_ASSERT_EQUAL_UINT32(target, screen->currentPage());
+    TEST_ASSERT_EQUAL_UINT32(target * pageBytes, screen->currentOffset());
+    check("jump", card.cost, {99, 25089, 97});
+    card.cost = {};
+    while (ws.chapters.cursor() < screen->currentOffset() + 16 && card.cost.ticks < 32) tick();
+    TEST_ASSERT_GREATER_THAN_UINT16(0, ws.chapters.count());
+    TEST_ASSERT_EQUAL_STRING("Chapter 137 abc", ws.chapters.entry(ws.chapters.count() - 1).title);
+    check("follow", card.cost, {34, 8704, 17});
+    TEST_ASSERT_EQUAL_UINT32(pages, ws.pageIndex.indexedPages());
+    TEST_ASSERT_EQUAL_UINT32(target * pageBytes, screen->currentOffset());
+    rt.dispatchEvent(core::Event::makeAction(core::Action::kHome, ++now));
+    TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+}
+
 void test_reader_follows_chapters_across_groups_and_cancels_pending_jump() {
     SimBackend flash;
     vfs::MountTable fs;
@@ -6706,6 +6832,7 @@ void test_files_open_long_utf8_book_path_and_config_roundtrip() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_toc_fast_paging_and_window_navigation);
+    RUN_TEST(test_reader_long_book_io_budget);
     RUN_TEST(test_reader_follows_chapters_across_groups_and_cancels_pending_jump);
     RUN_TEST(test_reader_pending_chapter_jump_releases_tasks_on_io_error_and_suspend);
     RUN_TEST(test_ux_bookmarks_clock_rss_portrait_and_single_image);

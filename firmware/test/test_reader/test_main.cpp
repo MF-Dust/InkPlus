@@ -527,10 +527,15 @@ void test_large_stream_short_read_and_long_line_progress() {
         }
     } stream;
     reader::BookIdentity id{};
+    reader::EncodingDetection detection;
+    reader::BookIdentity opened{};
     stream.failMiddle = true;
     TEST_ASSERT_FALSE(reader::computeBookIdentity(stream, "/books/long", id));
+    TEST_ASSERT_FALSE(reader::computeBookIdentity(stream, "/books/long", opened, detection));
     stream.failMiddle = false;
     TEST_ASSERT_TRUE(reader::computeBookIdentity(stream, "/books/long", id));
+    TEST_ASSERT_TRUE(reader::computeBookIdentity(stream, "/books/long", opened, detection));
+    TEST_ASSERT_TRUE(id.matchesContent(opened));
     gfx::EmergencyFont emergency;
     gfx::FontRenderer font(&emergency);
     reader::TextPaginator paginator(font);
@@ -892,6 +897,58 @@ void test_chapter_scanner_paged_windows_and_jump() {
     TEST_ASSERT_EQUAL_STRING("Chapter 101", sc.entry(0).title);
 }
 
+void test_chapter_scan_window_and_slice_boundaries() {
+    struct Book final : core::IReadStream {
+        uint8_t bytes[1024]{};
+        mutable unsigned readBytes = 0;
+        uint32_t size() const override { return sizeof(bytes); }
+        size_t readAt(uint32_t offset, uint8_t* dst, size_t n) const override {
+            if (offset >= size() || n > size() - offset) return 0;
+            readBytes += n;
+            std::memcpy(dst, bytes + offset, n);
+            return n;
+        }
+    } book;
+    using E = reader::TextEncoding;
+    reader::ChapterScanner sc;
+    // A split UTF-8 scalar at 256, then a CRLF across the 512-byte budget.
+    std::memset(book.bytes, 'x', sizeof(book.bytes));
+    std::memcpy(book.bytes + 244, "\nChapter 1 中\n", 15);
+    std::memcpy(book.bytes + 511, "\r\nChapter 2\n", 12);
+    sc.reset();
+    TEST_ASSERT_FALSE(sc.scanStep(book, 512));
+    TEST_ASSERT_EQUAL_UINT32(513, sc.cursor());
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(518, book.readBytes);
+    TEST_ASSERT_EQUAL_UINT16(1, sc.count());
+    TEST_ASSERT_EQUAL_STRING("Chapter 1 中", sc.entry(0).title);
+    TEST_ASSERT_TRUE(sc.scanStep(book, 512));
+    TEST_ASSERT_EQUAL_UINT16(2, sc.count());
+    TEST_ASSERT_EQUAL_UINT32(513, sc.entry(1).byteOffset);
+
+    // BOM is outside the budget. Complete a four-byte scalar starting at its last byte.
+    std::memcpy(book.bytes, "\xef\xbb\xbf", 3);
+    std::memcpy(book.bytes + 514, "\xf0\x9f\x98\x80", 4);
+    sc.reset();
+    TEST_ASSERT_FALSE(sc.scanStep(book, 512));
+    TEST_ASSERT_EQUAL_UINT32(518, sc.cursor());
+    for (auto encoding : {E::kUtf16LE, E::kUtf16BE}) {
+        auto unit = [&](unsigned off, uint16_t value) {
+            book.bytes[off + (encoding == E::kUtf16BE)] = value & 0xff;
+            book.bytes[off + (encoding == E::kUtf16LE)] = value >> 8;
+        };
+        std::memset(book.bytes, 0, sizeof(book.bytes));
+        unit(254, 0xd83d); unit(256, 0xde00);
+        unit(510, '\r'); unit(512, '\n');
+        sc.reset(encoding);
+        TEST_ASSERT_FALSE(sc.scanStep(book, 512));
+        TEST_ASSERT_EQUAL_UINT32(514, sc.cursor());
+        unit(510, 0xd83d); unit(512, 0xde00);
+        sc.reset(encoding);
+        TEST_ASSERT_FALSE(sc.scanStep(book, 512));
+        TEST_ASSERT_EQUAL_UINT32(514, sc.cursor());
+    }
+}
+
 void test_chapter_follow_probes_long_lines_and_restores_only_real_headings() {
     struct Book final : core::IReadStream {
         uint8_t bytes[32768];
@@ -1020,6 +1077,7 @@ int main() {
     RUN_TEST(test_middle_replacement_and_sampling_limit);
     RUN_TEST(test_book_identity_move_replace_utf_boundaries_and_9_factor_index_invalidation);
     RUN_TEST(test_chapter_scanner_paged_windows_and_jump);
+    RUN_TEST(test_chapter_scan_window_and_slice_boundaries);
     RUN_TEST(test_chapter_follow_probes_long_lines_and_restores_only_real_headings);
     RUN_TEST(test_chapter_follow_utf16_rollover_history_exhaustion_and_backward_jump);
     return UNITY_END();

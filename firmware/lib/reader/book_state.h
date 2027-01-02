@@ -27,8 +27,11 @@ struct BookIdentity {
     }
 };
 
-// Compute BookIdentity using at most three 256-byte reads (ESP8266 stack safe).
+// Metadata-only callers use smaller chunks. Opening a document also detects
+// the encoding from the same 256-byte head sample, without another read.
 bool computeBookIdentity(const core::IReadStream& stream, const char* path, BookIdentity& result);
+bool computeBookIdentity(const core::IReadStream& stream, const char* path, BookIdentity& result,
+                         EncodingDetection& detection);
 
 // Align a raw byte offset to a valid UTF-8 scalar or UTF-16 codepoint / surrogate-pair boundary.
 uint32_t alignOffsetToCharBoundary(const core::IReadStream& stream, TextEncoding encoding,

@@ -96,7 +96,8 @@ private:
     void drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas& canvas,
                              const gfx::FontRenderer& font, core::Rect viewport);
     void openPageIndexForLayout(runtime::ReaderWorkspace& ws, uint32_t idxHash);
-    void reflowCurrentPage(const gfx::FontRenderer& font, core::Rect viewport);
+    void reflowCurrentPage(reader::StreamWindow& window, const gfx::FontRenderer& font, core::Rect viewport);
+    void reflowBeforeTurn(runtime::ReaderWorkspace& ws, core::Rect viewport);
     bool persistProgress(runtime::ScreenContext& ctx);
     void positionChanged(runtime::ScreenContext& ctx);
     void autoSave(runtime::ScreenContext& ctx);

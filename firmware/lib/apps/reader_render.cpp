@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "reader_screen_internal.h"
 
@@ -555,7 +556,8 @@ void ReaderScreen::openPageIndexForLayout(runtime::ReaderWorkspace& ws, uint32_t
     ws.pageIndex.open(nullptr, nullptr, ws.doc.identity(), idxHash, ws.doc.bomBytes());
 }
 
-void ReaderScreen::reflowCurrentPage(const gfx::FontRenderer& font, core::Rect viewport) {
+void ReaderScreen::reflowCurrentPage(reader::StreamWindow& window, const gfx::FontRenderer& font,
+                                     core::Rect viewport) {
     runtime::ReaderWorkspace* ws = workspace();
     if (!ws || !ws->doc.isOpen() || !cfgRef_) return;
     const gfx::IFontSource* fallback = readerFallbackSource(font);
@@ -584,7 +586,6 @@ void ReaderScreen::reflowCurrentPage(const gfx::FontRenderer& font, core::Rect v
         currentOffset_ = reader::alignOffsetToCharBoundary(*ws->doc.stream(), ws->doc.encoding(),
                                                            currentOffset_, ws->doc.bomBytes());
     }
-    reader::StreamWindow window(*ws->doc.stream());
     paginator.layoutInto(window, currentOffset_, page_);
     ws->pageIndex.appendPage(page_);
     lastViewport_ = viewport;
@@ -630,19 +631,6 @@ void ReaderScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
 
     if (subView_ != SubView::kBody) {
         renderSubView(canvas, font, viewport, damage);
-        return;
-    }
-
-    if (layoutDirty_ || lastViewport_ != viewport) {
-        reflowCurrentPage(font, viewport);
-    }
-
-    if (page_.readError) {
-        if (viewport.intersects(damage)) {
-            uikit::drawEmptyState(canvas, font, viewport, nullptr,
-                                  tr(lang, StrId::kErrorReadError),
-                                  tr(lang, StrId::kErrorReadErrorHint));
-        }
         return;
     }
 
@@ -736,9 +724,37 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
     font.setTargetPixelSize(prevPx);
 }
 
+// Keep the read window off the stack for other events and subviews, even with LTO.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void ReaderScreen::reflowBeforeTurn(runtime::ReaderWorkspace& ws, core::Rect viewport) {
+    gfx::EmergencyFont fallback;
+    if ((viewport.h > viewport.w) != portrait_) std::swap(viewport.w, viewport.h);
+    reader::StreamWindow window(*ws.doc.stream());
+    reflowCurrentPage(window, gfx::FontRenderer(&fallback), viewport);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 void ReaderScreen::drawPage(runtime::ReaderWorkspace& workspace, gfx::Canvas& canvas,
                             const gfx::FontRenderer& font, core::Rect viewport, core::Rect damage) {
     auto* ws = &workspace;
+    // A page that fits in one window needs no second read to paint it.
+    reader::StreamWindow win(*ws->doc.stream());
+    if (layoutDirty_ || lastViewport_ != viewport) reflowCurrentPage(win, font, viewport);
+    if (page_.readError) {
+        if (viewport.intersects(damage)) {
+            const auto lang = activeLang(cfgRef_);
+            using services::i18n::StrId;
+            using services::i18n::tr;
+            uikit::drawEmptyState(canvas, font, viewport, nullptr,
+                                  tr(lang, StrId::kErrorReadError),
+                                  tr(lang, StrId::kErrorReadErrorHint));
+        }
+        return;
+    }
     const gfx::IFontSource* fallback = readerFallbackSource(font);
     const gfx::FontRenderer activeFont(
         ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
@@ -752,7 +768,6 @@ void ReaderScreen::drawPage(runtime::ReaderWorkspace& workspace, gfx::Canvas& ca
     const int16_t padX = static_cast<int16_t>(viewport.x + (viewport.w - static_cast<int16_t>(lc.maxWidthPx)) / 2);
     int16_t ly = static_cast<int16_t>(viewport.y + lc.marginTop);
 
-    reader::StreamWindow win(*ws->doc.stream());
     auto& lineUtf8 = ws->lineUtf8;
     for (uint8_t i = 0; i < page_.lineCount; ++i) {
         const auto& span = page_.lines[i];

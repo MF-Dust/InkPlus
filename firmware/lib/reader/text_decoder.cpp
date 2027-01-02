@@ -6,16 +6,35 @@
 
 namespace reader {
 
-size_t StreamWindow::view(uint32_t offset, const char*& ptr) {
+namespace {
+
+uint16_t readUnit(const uint8_t* p, TextEncoding encoding) {
+    return encoding == TextEncoding::kUtf16LE ? p[0] | (p[1] << 8) : (p[0] << 8) | p[1];
+}
+
+// Do not refill just because a complete scalar ends near the window edge.
+bool needsMore(const char* data, size_t n, TextEncoding encoding) {
+    if (encoding == TextEncoding::kUnknown) return true;
+    if (!isUtf16(encoding)) {
+        return data[0] == '\r' ? n < 2 : gfx::decodeUtf8(data, n).truncated;
+    }
+    if (n < 2) return true;
+    const auto unit = readUnit(reinterpret_cast<const uint8_t*>(data), encoding);
+    return unit == '\r' || (unit >= 0xD800u && unit <= 0xDBFFu);
+}
+
+}  // namespace
+
+size_t StreamWindow::view(uint32_t offset, const char*& ptr, TextEncoding encoding) {
     if (offset >= total_) {
         ptr = nullptr;
         return 0;
     }
     const uint32_t end = winStart_ + static_cast<uint32_t>(winLen_);
     const size_t remaining = offset >= winStart_ && offset < end ? end - offset : 0;
-    if (remaining >= 4 || (remaining && end == total_)) {
+    if (remaining) {
         ptr = reinterpret_cast<const char*>(buf_ + (offset - winStart_));
-        return remaining;
+        if (remaining >= 4 || end == total_ || !needsMore(ptr, remaining, encoding)) return remaining;
     }
 
     // Carry at most three bytes. The next SD read stays sequential, even
@@ -33,19 +52,11 @@ size_t StreamWindow::view(uint32_t offset, const char*& ptr) {
     return winLen_;
 }
 
-namespace {
-
-uint16_t readUnit(const uint8_t* p, TextEncoding encoding) {
-    return encoding == TextEncoding::kUtf16LE ? p[0] | (p[1] << 8) : (p[0] << 8) | p[1];
-}
-
-}  // namespace
-
 TextDecoder::TextDecoder(StreamWindow& window, TextEncoding encoding, uint32_t start)
     : window_(window), encoding_(encoding), offset_(start) {
     if (start || !window.totalSize()) return;
     const char* data;
-    const size_t n = window.view(0, data);
+    const size_t n = window.view(0, data, encoding);
     const auto* p = reinterpret_cast<const uint8_t*>(data);
     if (isUtf16(encoding)) {
         if (n >= 2 && readUnit(p, encoding) == 0xFEFFu) offset_ = 2;
@@ -56,7 +67,7 @@ TextDecoder::TextDecoder(StreamWindow& window, TextEncoding encoding, uint32_t s
 
 bool TextDecoder::next(DecodedChar& out) {
     const char* data;
-    const size_t n = window_.view(offset_, data);
+    const size_t n = window_.view(offset_, data, encoding_);
     if (!n) return false;
     // view() guarantees enough lookahead for a pair or CRLF unless at EOF.
     const auto* p = reinterpret_cast<const uint8_t*>(data);

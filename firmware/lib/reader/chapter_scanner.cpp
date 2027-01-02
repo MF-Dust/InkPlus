@@ -364,7 +364,11 @@ bool ChapterScanner::scanStep(const core::IReadStream& stream, uint32_t maxBytes
     if (complete_) return true;
     const uint32_t total = stream.size();
     if (!maxBytes && cursor_ < total) return false;
-    StreamWindow window(stream);
+    // Only the last scalar/CRLF (+3) and an initial BOM (+3) may cross the
+    // budget. Don't read another full window that the next slice will discard.
+    const uint32_t end = cursor_ + std::min(maxBytes, total - cursor_);
+    const uint32_t extra = cursor_ ? 3u : 6u;
+    StreamWindow window(stream, end + std::min(extra, total - end));
     TextDecoder decoder(window, encoding_, cursor_);
     if (decoder.readError()) return false;
     cursor_ = decoder.offset();

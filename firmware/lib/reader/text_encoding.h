@@ -35,5 +35,6 @@ struct EncodingDetection {
 };
 
 EncodingDetection detectTextEncoding(const core::IReadStream& stream);
+EncodingDetection detectTextEncoding(const uint8_t* sample, size_t available);
 
 }  // namespace reader

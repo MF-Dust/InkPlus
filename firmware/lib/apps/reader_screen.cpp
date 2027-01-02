@@ -851,11 +851,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
             notifiedAutoTurnCap_ = false;
             // A previous turn can still be waiting for the panel. Resolve that
             // single page before consuming another key, without touching the framebuffer.
-            if (layoutDirty_) {
-                gfx::EmergencyFont fallback;
-                const core::Rect area = (vp.h > vp.w) == portrait_ ? vp : core::Rect{vp.x, vp.y, vp.h, vp.w};
-                reflowCurrentPage(gfx::FontRenderer(&fallback), area);
-            }
+            if (layoutDirty_) reflowBeforeTurn(*ws, vp);
             if (page_.readError) break;
             if (ev.data.action == core::Action::kNext || ev.data.action == core::Action::kPageNext) {
                 if (!atEndOfBook()) {

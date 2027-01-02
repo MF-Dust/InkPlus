@@ -6,8 +6,7 @@
 namespace reader {
 
 EncodingDetection detectTextEncoding(const core::IReadStream& stream) {
-    constexpr size_t kSampleBytes = 253;
-    uint8_t sample[kSampleBytes + 3];
+    uint8_t sample[256];
     const uint32_t total = stream.size();
     const size_t available = std::min<size_t>(total, sizeof(sample));
     EncodingDetection result;
@@ -16,6 +15,14 @@ EncodingDetection detectTextEncoding(const core::IReadStream& stream) {
         result.readError = true;
         return result;
     }
+    return detectTextEncoding(sample, available);
+}
+
+EncodingDetection detectTextEncoding(const uint8_t* sample, size_t available) {
+    constexpr size_t kSampleBytes = 253;
+    EncodingDetection result;
+    if (!available) return result;
+    available = std::min(available, kSampleBytes + 3);
     // Include up to three continuation bytes across the sample boundary.
     // A new lead or true EOF leaves an unfinished character invalid.
     size_t n = std::min(available, kSampleBytes);

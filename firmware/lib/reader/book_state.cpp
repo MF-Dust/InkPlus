@@ -7,38 +7,50 @@
 namespace reader {
 
 namespace {
-bool checksumWindow(const core::IReadStream& stream, uint32_t offset, size_t len, uint32_t& outHash) {
-    uint32_t hash = 2166136261u;
-    uint8_t chunk[64];
-    size_t done = 0;
-    while (done < len) {
-        const size_t take = (len - done) < sizeof(chunk) ? (len - done) : sizeof(chunk);
-        if (!stream.readExact(offset + static_cast<uint32_t>(done), chunk, take)) return false;
-        hash = core::checksum32Update(hash, chunk, take);
-        done += take;
-    }
-    outHash = hash;
-    return true;
-}
-}  // namespace
+constexpr size_t kSampleBytes = 256u;
 
-bool computeBookIdentity(const core::IReadStream& stream, const char* path, BookIdentity& result) {
+bool sampleBook(const core::IReadStream& stream, const char* path, BookIdentity& result,
+                uint8_t* chunk, size_t capacity, EncodingDetection* detection) {
     BookIdentity id{};
     id.fileSize = stream.size();
     id.pathHash = path ? core::fnv1a32(path) : 0u;
-    constexpr size_t kSampleBytes = 256u;
     const size_t n = id.fileSize < kSampleBytes ? id.fileSize : kSampleBytes;
-    if (!checksumWindow(stream, 0u, n, id.headHash)) return false;
+    auto checksumWindow = [&](uint32_t offset, uint32_t& hash) {
+        hash = 2166136261u;
+        for (size_t done = 0; done < n;) {
+            const size_t take = n - done < capacity ? n - done : capacity;
+            if (!stream.readExact(offset + done, chunk, take)) return false;
+            hash = core::checksum32Update(hash, chunk, take);
+            done += take;
+        }
+        return true;
+    };
+    if (!checksumWindow(0u, id.headHash)) return false;
+    // The document overload supplies a full sample; metadata reads are chunked.
+    if (detection) *detection = detectTextEncoding(chunk, n);
     id.tailHash = id.headHash;
     if (id.fileSize > n) {
         const uint32_t tail = id.fileSize - static_cast<uint32_t>(n);
-        if (!checksumWindow(stream, tail, n, id.tailHash)) return false;
+        if (!checksumWindow(tail, id.tailHash)) return false;
         if (tail > n) {
-            if (!checksumWindow(stream, tail / 2u, n, id.middleHash)) return false;
+            if (!checksumWindow(tail / 2u, id.middleHash)) return false;
         }
     }
     result = id;
     return true;
+}
+
+}  // namespace
+
+bool computeBookIdentity(const core::IReadStream& stream, const char* path, BookIdentity& result) {
+    uint8_t chunk[64];
+    return sampleBook(stream, path, result, chunk, sizeof(chunk), nullptr);
+}
+
+bool computeBookIdentity(const core::IReadStream& stream, const char* path, BookIdentity& result,
+                         EncodingDetection& detection) {
+    uint8_t sample[kSampleBytes];
+    return sampleBook(stream, path, result, sample, sizeof(sample), &detection);
 }
 
 uint32_t alignOffsetToCharBoundary(const core::IReadStream& stream, TextEncoding encoding,
