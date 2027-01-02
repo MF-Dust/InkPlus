@@ -75,6 +75,103 @@ class DeviceTests(unittest.TestCase):
                     expected.append(call.reset(stub))
                 self.assertEqual(ops.mock_calls, expected)
 
+    def test_upgrade_sarasa_stages_writes_and_checks_mid_and_final_digests(self):
+        raw = bytes([0xAA]) * device.SIZE
+        app = bytes.fromhex("e902024f") + bytes(device.SECTOR)
+        fresh_addr = device.FS_START + 4 * device.BLOCK
+        fresh_data = bytes([0x11]) * device.SECTOR
+        meta_addr = device.FS_START + 2 * device.BLOCK
+        meta_block = bytes([0x22]) * 16 + b"\xff" * (device.BLOCK - 16)
+        active_addr = device.FS_START + 3 * device.BLOCK
+        mid = bytearray(raw)
+        mid[fresh_addr:fresh_addr + len(fresh_data)] = fresh_data
+        mid[meta_addr:meta_addr + device.BLOCK] = meta_block
+        mid_full = bytes(mid)
+        desired = bytearray(mid_full)
+        app_end = (len(app) + device.SECTOR - 1) // device.SECTOR * device.SECTOR
+        desired[:len(app)] = app
+        desired[len(app):app_end] = b"\xff" * (app_end - len(app))
+        desired = bytes(desired)
+        plan = dict(
+            fresh_runs=[(fresh_addr, fresh_data)],
+            meta_runs=[(meta_addr, meta_block)],
+            protected_addrs=[active_addr],
+            mid_full=mid_full,
+            desired=desired,
+            app_end=app_end,
+        )
+        old_md5 = hashlib.md5(raw).hexdigest()
+        mid_md5 = hashlib.md5(mid_full).hexdigest()
+        fin_md5 = hashlib.md5(desired).hexdigest()
+
+        def run_case(md5s, fail_regex=None):
+            tool = Mock()
+            chip = tool.detect_chip.return_value
+            chip.CHIP_NAME = "ESP8266"
+            chip.get_crystal_freq.return_value = 26
+            chip.read_mac.return_value = bytes(1)
+            stub = chip.run_stub.return_value
+            stub.flash_id.return_value = 0x16405E
+            stub.flash_md5sum.side_effect = md5s
+            stub.flash_begin.side_effect = lambda size, _addr: size // 1024
+            def fake_read(_esp, addr, size, no_progress=True):
+                if addr == meta_addr and size == device.BLOCK:
+                    return meta_block
+                if addr == active_addr and size == device.BLOCK:
+                    return raw[active_addr:active_addr + device.BLOCK]
+                if addr == device.FS_END and size == device.SIZE - device.FS_END:
+                    return raw[device.FS_END:]
+                raise AssertionError(f"unexpected read {hex(addr)} {size}")
+            tool.read_flash.side_effect = fake_read
+            ops = Mock()
+            ops.attach_mock(stub.flash_md5sum, "digest")
+            ops.attach_mock(stub.flash_begin, "begin")
+            ops.attach_mock(stub.flash_finish, "finish")
+            ops.attach_mock(tool.write_flash, "write")
+            ops.attach_mock(tool.verify_flash, "verify")
+            ops.attach_mock(tool.reset_chip, "reset")
+            fake_pack = Mock(BUILD=Path("build"))
+            fake_pack.build_standard_fusion12.return_value = b"ui"
+            fake_pack.stage_sarasa_upgrade.return_value = plan
+            args = ["device.py", "upgrade-sarasa", "--port", "test", "--mac", "00", "--backup", "test"]
+            with (
+                patch.dict(sys.modules, esptool=tool, pack_sarasa=fake_pack),
+                patch.object(sys, "argv", args),
+                patch.object(device, "firmware", return_value=app),
+                patch.object(device, "verified_backup", return_value=raw),
+                patch.object(Path, "read_bytes", return_value=b"sarasa"),
+                patch.object(device, "monitor"),
+                patch("builtins.print"),
+            ):
+                if fail_regex:
+                    with self.assertRaisesRegex(ValueError, fail_regex):
+                        device.main()
+                else:
+                    device.main()
+            return ops, tool
+
+        ops, tool = run_case([old_md5, mid_md5, fin_md5])
+        tool.erase_flash.assert_not_called()
+        self.assertEqual(ops.mock_calls, [
+            call.digest(0, device.SIZE),
+            call.begin(device.SECTOR, fresh_addr),
+            call.finish(reboot=False),
+            call.begin(1024, meta_addr),
+            call.finish(reboot=False),
+            call.begin(device.SECTOR, meta_addr + device.SECTOR),
+            call.finish(reboot=False),
+            call.digest(0, device.SIZE),
+            call.write(tool.detect_chip.return_value.run_stub.return_value, [(0, app)],
+                       flash_freq="keep", flash_mode="keep", flash_size="keep",
+                       no_progress=True, no_compress=True),
+            call.verify(tool.detect_chip.return_value.run_stub.return_value, [(0, app)]),
+            call.digest(0, device.SIZE),
+            call.reset(tool.detect_chip.return_value.run_stub.return_value),
+        ])
+        run_case(["bad"], "device changed since backup")
+        run_case([old_md5, "bad"], "intermediate full-chip digest mismatch")
+        run_case([old_md5, mid_md5, "bad"], "final full-chip digest mismatch")
+
     def test_ota_boundaries(self):
         self.assertEqual(device.ota_space(428720, device.APP_MAX), 1667072)
         self.assertGreaterEqual(device.ota_space(device.APP_MAX, device.APP_MAX), device.APP_MAX)

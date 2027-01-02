@@ -36,13 +36,15 @@ def ota_space(current, candidate):
     return free
 
 
-def firmware():
+def firmware(build=None):
+    if build is None:
+        build = BUILD
     nm = PACKAGES / "toolchain-xtensa/bin/xtensa-lx106-elf-nm"
-    symbols = subprocess.check_output([nm, BUILD / "firmware.elf"], text=True)
+    symbols = subprocess.check_output([nm, build / "firmware.elf"], text=True)
     for key, value in dict(start=0x40200000 + FS_START, end=0x40200000 + FS_END,
                            block=BLOCK, page=PAGE).items():
         require(f"{value:08x} A _FS_{key}" in symbols.splitlines(), "unexpected linked FS geometry")
-    data = (BUILD / "firmware.bin").read_bytes()
+    data = (build / "firmware.bin").read_bytes()
     require(data[:4] == bytes.fromhex("e902024f") and data[4096] == 0xe9,
             "expected 4M DIO 80MHz eboot + application")
     length, crc = struct.unpack_from("<II", data, 0x1010)
@@ -133,10 +135,61 @@ def monitor(port, seconds):
             print(line.decode("ascii", "replace").rstrip(), flush=True)
 
 
+def staged_upgrade_sarasa(esp, raw, app, plan):
+    """Apply a precomputed staged LittleFS + app upgrade with mid/final MD5 checks."""
+    import esptool
+    require(esp.flash_md5sum(0, SIZE) == hashlib.md5(raw).hexdigest(),
+            "device changed since backup, take a fresh backup")
+    esp.FLASH_WRITE_SIZE = 1024
+    # Stage 1: write new font/directory blocks strictly in unallocated space.
+    for addr, chunk in plan["fresh_runs"]:
+        require(addr % SECTOR == 0 and len(chunk) % 1024 == 0, "unaligned resource run")
+        blocks = esp.flash_begin(len(chunk), addr)
+        require(blocks == len(chunk) // 1024, "unexpected flash_begin block count")
+        for seq in range(blocks):
+            esp.flash_block(chunk[seq * 1024:(seq + 1) * 1024], seq)
+        esp.flash_finish(reboot=False)
+    # Stage 2: commit inactive partner metadata block(s) via normal non-zero erase sessions.
+    for addr, block_data in plan["meta_runs"]:
+        require(addr % BLOCK == 0 and len(block_data) == BLOCK, "unaligned metadata block")
+        last = max((i for i, v in enumerate(block_data) if v != 0xFF), default=-1)
+        write_len = 1024 if last < 0 else ((last + 1) + 1023) // 1024 * 1024
+        blocks = esp.flash_begin(write_len, addr)
+        require(blocks == write_len // 1024, "unexpected metadata block count")
+        for seq in range(blocks):
+            esp.flash_block(block_data[seq * 1024:(seq + 1) * 1024], seq)
+        esp.flash_finish(reboot=False)
+        if write_len <= SECTOR and any(v != 0xFF for v in raw[addr + SECTOR:addr + BLOCK]):
+            tail_blocks = esp.flash_begin(SECTOR, addr + SECTOR)
+            require(tail_blocks == SECTOR // 1024, "unexpected metadata tail block count")
+            for seq in range(tail_blocks):
+                esp.flash_block(b"\xff" * 1024, seq)
+            esp.flash_finish(reboot=False)
+    for addr, block_data in plan["meta_runs"]:
+        require(esptool.read_flash(esp, addr, BLOCK, no_progress=True) == block_data,
+                "partner metadata block mismatch")
+    for paddr in plan["protected_addrs"]:
+        require(esptool.read_flash(esp, paddr, BLOCK, no_progress=True) == raw[paddr:paddr + BLOCK],
+                "active metadata block changed")
+    require(esp.flash_md5sum(0, SIZE) == hashlib.md5(plan["mid_full"]).hexdigest(),
+            "intermediate full-chip digest mismatch")
+    print("PASS staged LittleFS committed; active metadata intact")
+    # Stage 3: write and verify the network application while preserving all other flash.
+    esptool.write_flash(esp, [(0, app)], flash_freq="keep", flash_mode="keep",
+                        flash_size="keep", no_progress=True, no_compress=True)
+    esptool.verify_flash(esp, [(0, app)])
+    require(esp.flash_md5sum(0, SIZE) == hashlib.md5(plan["desired"]).hexdigest(),
+            "final full-chip digest mismatch")
+    require(esptool.read_flash(esp, FS_END, SIZE - FS_END, no_progress=True) == raw[FS_END:],
+            "reserved flash region changed")
+    print("PASS verify-flash and full-chip digest; reserved area unchanged")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=["device-info", "monitor", "backup", "erase", "restore",
-                                      "flash", "factory-reset", "upload-filesystem", "deploy", "images"])
+                                      "flash", "factory-reset", "upload-filesystem", "deploy",
+                                      "upgrade-sarasa", "images"])
     p.add_argument("--port")
     p.add_argument("--mac", type=str.lower)
     p.add_argument("--backup", type=Path)
@@ -155,7 +208,7 @@ def main():
         return
     if op not in ("device-info", "images") and not args.mac:
         p.error("--mac required")
-    if op in ("erase", "restore", "deploy", "factory-reset", "upload-filesystem") and not args.backup:
+    if op in ("erase", "restore", "deploy", "factory-reset", "upload-filesystem", "upgrade-sarasa") and not args.backup:
         p.error("--backup directory required")
     images = []
     if op in ("images", "flash", "deploy"):
@@ -192,6 +245,20 @@ def main():
         raw = verified_backup(args.backup, mac, fid)
         if op == "restore":
             images = [(0, raw)]
+        elif op == "upgrade-sarasa":
+            import pack_sarasa
+            app = firmware(pack_sarasa.BUILD)
+            font = (ROOT / "tools/fonts/sarasa16.rfnt").read_bytes()
+            ui_font = pack_sarasa.build_standard_fusion12()
+            plan = pack_sarasa.stage_sarasa_upgrade(raw, app, font, ui_font=ui_font)
+            staged_upgrade_sarasa(esp, raw, app, plan)
+            port = esp._port
+            port.baudrate = 74880
+            port.timeout = 0.3
+            port.reset_input_buffer()
+            e.reset_chip(esp)
+            monitor(port, args.seconds)
+            return
         else:
             require(esp.flash_md5sum(0, SIZE) == hashlib.md5(raw).hexdigest(),
                     "device changed since backup, take a fresh backup")

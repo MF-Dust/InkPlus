@@ -27,7 +27,7 @@ PlatformIO 会把每个环境的 Emergency Font 写入自己的 `.pio/build/<env
 ## 选择和恢复
 
 1. 复制 `.rfnt` 到卡根目录的 `fonts/`，或经 [HTTP API](../../../docs/api.md) 上传到内部 `/fonts/`。
-2. 在文件浏览中可将 `.rfnt` 分别设为“阅读字库”或“界面字库”，也可在设置中选择。两者留空时均先尝试 `/usr/fonts/fusion12.rfnt`，无法打开、缺字或读取失败时回退 Emergency Font，确保菜单与恢复提示可用。
+2. 在文件浏览中可将 `.rfnt` 分别设为“阅读字库”或“界面字库”，也可在设置中选择。留空时，[更纱整合镜像](../../../docs/adr/0055-sarasa-firmware-image.md)的正文先尝试 `/usr/fonts/sarasa16.rfnt`，打开失败时与界面一样尝试 `/usr/fonts/fusion12.rfnt`。无法打开、缺字或读取失败时回退 Emergency Font，确保菜单与恢复提示可用。
 3. 如需脱离 SD 卡使用默认完整字库，可用资源镜像安装，或按[字库接口](../../../docs/api.md#文件书籍与字库)从现有文件恢复。写入整个文件系统会覆盖内部书籍和进度，务必先备份。
 4. 同路径替换字库后若分页异常，可在设置中清理分页缓存再重开书（字体标识取自路径）。
 
