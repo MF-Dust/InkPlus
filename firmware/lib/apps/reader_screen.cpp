@@ -354,7 +354,8 @@ void ReaderScreen::followChapters(runtime::ScreenContext& ctx, runtime::ReaderWo
     // After a read error wait for a fresh navigation request or a successful reflow.
     if (!chapterTask_.bound()) return;
     auto& chapters = ws.chapters;
-    const bool follow = subView_ == SubView::kBody || (subView_ == SubView::kToc && tocFollow_);
+    const bool follow = subView_ == SubView::kBody ||
+                        (subView_ == SubView::kToc && tocFocus_ == TocFocus::kFollowCurrent);
     if (follow && chapters.follow(currentOffset_, ws.doc.size(), chapterDirection_)) {
         restartChapterScan();
         return;
@@ -621,9 +622,12 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     const auto sel = subList_.selected();
                     const bool insertedHeader = rows.headerRows() > lastTocHeaders_;
                     syncSubList(vp);
-                    if (tocFollow_ && chapter >= 0) {
+                    if (tocFocus_ == TocFocus::kFollowCurrent && chapter >= 0) {
                         subList_.setSelected(rows.headerRows() + chapter);
-                    } else if (!tocFollow_ && insertedHeader) {
+                    } else if (tocFocus_ == TocFocus::kFirstInGroup && rows.chapterCount) {
+                        subList_.setSelected(rows.headerRows());
+                        tocFocus_ = TocFocus::kManual;
+                    } else if (tocFocus_ == TocFocus::kManual && insertedHeader) {
                         subList_.setSelected(sel + 1u);
                     }
                     ctx.compositor.invalidateFull(false);

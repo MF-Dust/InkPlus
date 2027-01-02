@@ -42,6 +42,8 @@ private:
         kBookmarks,
     };
 
+    enum class TocFocus : uint8_t { kManual, kFollowCurrent, kFirstInGroup };
+
     // The menu borrows its owning Screen, never a pointer into WorkArena.
     class ReaderMenuOverlay final : public compositor::IOverlay {
     public:
@@ -182,7 +184,7 @@ private:
     bool saveAfterLayout_ = false;
     bool notifiedAutoTurnCap_ = false;
     bool tocPageMode_ = false;
-    bool tocFollow_ = false;
+    TocFocus tocFocus_ = TocFocus::kManual;
     bool lastTocComplete_ = false;
     uint8_t lastTocHeaders_ = 0;
     uint32_t currentOffset_ = 0u;

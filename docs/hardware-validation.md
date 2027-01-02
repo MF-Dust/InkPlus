@@ -544,7 +544,13 @@
 
   `esp8266` BIN 余量升至 `3,464 B`，`esp8266_net` 静态 RAM 余量升至 `588 B`（OTA 预留空间升至 `1,323,008 B`）。十目标构建与 `tools/check_budget.py --check` 全部 PASS。
 - **永久模拟器门禁与验证**：`tools/check_sim.py` 新增第 15 项（180° 翻转全刷切换）与第 19 项（诊断页渲染、局部焦点滚动、重探、返回）双视口永久断言。全套离线回归（`gen_schema`、`gen_i18n`、`test_inkapp` 7/7、`check_inkapp`、`pack_inkapp`、TS SDK、`web` 18/18 + `check_web.mjs`、`test_drivers` 5/5、`test_inkapp_station` 1/1、`test_inkapp_http` 2/2、`test_device` 5/5、`pack_sarasa` + `test_pack_sarasa` 6/6、`native_test` 13 套、`native_sim`/`native_sim_net` `check_sim.py`）全部 PASS。
-- **A7 LX106 复测**：`a7_sim`（`heap=28192 stack=1280`，较前次 +104 B）与 `a7_sim_net`（`heap=28096 stack=1440`，较前次 +104 B）均 `rightPin=0: 0/22`、`raw=6040 rot=128 unflip=0`、`d_ink=2582 d_scroll=72`、`full=3 partial=19 failed=0 timeouts=0 overflow=0`。（另测 `--sd-dir` 目录模式时因模拟器自动建盘镜像未识别出分区报 `sd=0 parts=0`，但 `Files` 回退浏览内部存储、零掉锁零异常。）
+- **A7 LX106 复测**：`a7_sim`（`heap=28192 stack=1280`，较前次 +104 B）与 `a7_sim_net`（`heap=28096 stack=1440`，较前次 +104 B）均 `rightPin=0: 0/22`、`raw=6040 rot=128 unflip=0`、`d_ink=2582 d_scroll=72`、`full=3 partial=19 failed=0 timeouts=0 overflow=0`。（当时另测 `--sd-dir` 目录模式，启动报 `sd=0 parts=0`，零掉锁零异常；探卡时机见下方复核。）
+- **PASS A7 目录建卡复核（非实机）**：用日用包 `v1.17.1-rc1`、`a7_sim` 和独立空 Flash，经 `tools/run_a7.py --headless --sd-dir` 从 `books/reader.txt` 生成 36 MiB 镜像。启动打印 `sd=0 parts=0` 时尚未探卡，进入 Files 后可选 1 号分区，打开测试书，PBM 显示测试正文，`sdReadMaxUs=4604`、`failed=0 timeouts=0`。该启动行不能单独判定挂载失败。
+
+### A7 LX106 长书目录换组复测（非实机）
+
+- **PASS** 使用日用包 `v1.17.1-rc1`、`a7_sim`（816,128 B）、独立模拟 Flash 与目录生成的测试卡。按[长书目录回归步骤](development.md#a7-lx106-模拟网络与传书)打开 135 章的书，第 1 章 → 第 65 章 → 第 1 章。PBM 确认标题 `Chapter 65` 和连续标记行，往返前后第 1 章的 296×112 正文区域 4,144 B 完全相同。16 个动作均为 `rightPin=3`；末次 `full=3 partial=18 failed=0 timeouts=0 overflow=0`。
+- **PASS** 双视口原生测试覆盖首章出现前重复确认、手动选择、顶部操作行延迟出现及增量/全绘一致性。十个构建目标全部通过预算检查，静态 RAM 均未增长，`esp8266` 和 `esp8266_net` 的 BIN 各增加 16 B。按键时延、局刷残影及实际卡上扫描耗时仍待 HW-02、03、09 实机验证。
 
 ## 4. 专项复测清单
 

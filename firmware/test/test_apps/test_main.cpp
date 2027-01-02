@@ -6312,7 +6312,8 @@ void test_reader_pending_chapter_jump_releases_tasks_on_io_error_and_suspend() {
     act(A::kHome);
 }
 
-void test_toc_fast_paging_and_window_navigation() {
+template <uint16_t W, uint16_t H>
+static void verify_toc_window_navigation() {
     SimBackend flash;
     vfs::MountTable vfs;
     TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
@@ -6328,7 +6329,7 @@ void test_toc_fast_paging_and_window_navigation() {
     runtime::AppRuntime rt;
     rt.init(&vfs, core::kCapNone);
     apps::registerAllApps(rt);
-    static gfx::StaticFramebuffer<296, 128> fb;
+    static gfx::StaticFramebuffer<W, H> fb, snapshot;
     auto canvas = fb.makeCanvas();
     gfx::EmergencyFont emergency;
     gfx::FontRenderer font(&emergency);
@@ -6348,30 +6349,53 @@ void test_toc_fast_paging_and_window_navigation() {
         rt.dispatchEvent(core::Event::makeAction(a, ++t));
         rt.render(canvas, font, panel);
     };
+    auto finishGroup = [&] {
+        for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+        TEST_ASSERT_TRUE(ws.chapters.isComplete());
+        rt.render(canvas, font, panel);
+        snapshot = fb;
+        rt.compositor().invalidateFull(true);
+        rt.render(canvas, font, panel);
+        TEST_ASSERT_EQUAL_MEMORY(snapshot.bytes, fb.bytes, sizeof(fb.bytes));
+    };
     // Open TOC (item 0 of Reader menu)
     act(A::kConfirm);
     act(A::kConfirm);
-    // Toggle page-step mode with kQuickHold and advance down to bottom "Next Chapters" row
+    // Page steps depend on the viewport and clamp to the final "Next Chapters" row.
     act(A::kQuickHold);
-    // 64 chapters + 1 "Next Chapters" row = 65 rows; stepping by 4 hits row 64 in 16 presses
     for (int i = 0; i < 18; ++i) act(A::kNext);
-    // Toggle back to single-step mode and press Confirm on "Next Chapters"
+    // Toggle back to single-step mode and press Confirm on "Next Chapters".
     act(A::kQuickHold);
     act(A::kConfirm);
-    for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+    TEST_ASSERT_EQUAL_UINT16(0, ws.chapters.count());
+    act(A::kConfirm); // A queued second press must not activate Scan Here.
+    TEST_ASSERT_TRUE(ws.chapters.hasPrevWindow());
+    act(A::kNext); // Explicitly select Previous Chapters before any heading arrives.
+    finishGroup();
+    act(A::kConfirm);
+    finishGroup();
+    TEST_ASSERT_FALSE(ws.chapters.hasPrevWindow());
+    act(A::kPrev); act(A::kConfirm); // Wrap from Chapter 1 to Next Chapters.
+    finishGroup();
     TEST_ASSERT_EQUAL_UINT16(64u, ws.chapters.count());
     TEST_ASSERT_TRUE(ws.chapters.hasPrevWindow());
     TEST_ASSERT_EQUAL_STRING("Chapter 65", ws.chapters.entry(0).title);
     TEST_ASSERT_EQUAL_STRING("Chapter 128", ws.chapters.entry(63).title);
 
-    // Row 0 is now "Previous Chapters" -> Confirm returns to chapters 1..64
+    // Both Scan Here and Previous Chapters precede the first heading.
+    TEST_ASSERT_EQUAL_UINT32(offsets[1], rdr->currentOffset());
     act(A::kConfirm);
-    for (int i = 0; i < 32 && !ws.chapters.isComplete(); ++i) rt.tick(++t);
+    TEST_ASSERT_EQUAL_UINT32(offsets[65], rdr->currentOffset());
+    act(A::kConfirm); act(A::kConfirm); // Reopen on Chapter 65.
+    act(A::kPrev); act(A::kConfirm);    // Previous Chapters
+    finishGroup();
     TEST_ASSERT_FALSE(ws.chapters.hasPrevWindow());
     TEST_ASSERT_EQUAL_STRING("Chapter 1", ws.chapters.entry(0).title);
+    TEST_ASSERT_EQUAL_UINT32(offsets[65], rdr->currentOffset());
+    act(A::kConfirm); // A late Scan Here header must not steal Chapter 1.
+    TEST_ASSERT_EQUAL_UINT32(offsets[1], rdr->currentOffset());
 
-    // Confirm Chapter 1, jump by percent to ~75% (past chapter 64), open TOC -> "Scan From Here" is row 0
-    act(A::kConfirm);
+    // Jump by percent to ~75% (past chapter 64), open TOC -> "Scan From Here" is row 0
     act(A::kConfirm); // reader menu
     act(A::kNext);    // Jump
     act(A::kConfirm); // Jump menu
@@ -6389,6 +6413,15 @@ void test_toc_fast_paging_and_window_navigation() {
     TEST_ASSERT_TRUE(ws.chapters.startOffset() > 0u);
     TEST_ASSERT_TRUE(ws.chapters.count() > 0u);
     TEST_ASSERT_TRUE(ws.chapters.entry(0).byteOffset >= offsets[90]);
+    const auto firstScanned = ws.chapters.entry(0).byteOffset;
+    act(A::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(firstScanned, rdr->currentOffset());
+    act(A::kHome);
+}
+
+void test_toc_fast_paging_and_window_navigation() {
+    verify_toc_window_navigation<296, 128>();
+    verify_toc_window_navigation<400, 300>();
 }
 
 void test_files_delete_on_readonly_sd_and_active_reading_book() {

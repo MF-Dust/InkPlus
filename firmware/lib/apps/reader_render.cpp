@@ -43,7 +43,7 @@ void ReaderScreen::syncSubList(core::Rect viewport) {
 void ReaderScreen::enterSubView(SubView view, runtime::ScreenContext& ctx) {
     subView_ = view;
     tocPageMode_ = false;
-    tocFollow_ = view == SubView::kToc;
+    tocFocus_ = view == SubView::kToc ? TocFocus::kFollowCurrent : TocFocus::kManual;
     syncSubList(ctx.compositor.viewport());
     const auto* ws = workspace();
     uint16_t initialSel = 0u;
@@ -107,7 +107,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
         if (d.changed) {
             ctx.compositor.invalidate(d.damage);
             if (subView_ == SubView::kToc) {
-                tocFollow_ = false;
+                tocFocus_ = TocFocus::kManual;
                 ctx.compositor.invalidate({vp.x, vp.y, vp.w, headerH});
             }
         }
@@ -144,7 +144,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
         }
         case core::Action::kQuickHold: {
             if (subView_ == SubView::kToc && subList_.count() > subList_.visibleRows()) {
-                tocFollow_ = false;
+                tocFocus_ = TocFocus::kManual;
                 tocPageMode_ = !tocPageMode_;
                 if (tocPageMode_) {
                     char msg[24]{};
@@ -168,8 +168,11 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
             if (subView_ == SubView::kToc) {
                 const auto rows = buildTocRows(ws->chapters, ws->doc.size(), currentOffset_);
                 auto& chapters = ws->chapters;
-                if (tocFollow_ && !rows.isScanHereRow(sel) &&
-                    (chapterAt(chapters, currentOffset_) == kScanning || (!rows.totalRows() && !chapters.isComplete()))) {
+                const bool waitingForGroup = tocFocus_ == TocFocus::kFirstInGroup &&
+                                             chapterTask_.bound() && !chapters.isComplete();
+                const bool waitingForCurrent = tocFocus_ == TocFocus::kFollowCurrent && !rows.isScanHereRow(sel) &&
+                    (chapterAt(chapters, currentOffset_) == kScanning || (!rows.totalRows() && !chapters.isComplete()));
+                if (waitingForGroup || waitingForCurrent) {
                     ctx.commands.pushToast(tr(lang, StrId::kReaderScanning));
                     break;
                 }
@@ -178,7 +181,8 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                 if ((rows.isScanHereRow(sel) && chapters.jumpWindowTo(encoding, target)) ||
                     (rows.isPrevRow(sel) && chapters.loadPrevWindow(encoding)) ||
                     (rows.isNextRow(sel) && chapters.loadNextWindow(encoding, ws->doc.size()))) {
-                    tocFollow_ = false;
+                    // The scan starts with only navigation rows; wait for a real heading.
+                    tocFocus_ = TocFocus::kFirstInGroup;
                     restartChapterScan();
                     syncSubList(vp);
                     subList_.setSelected(0u);

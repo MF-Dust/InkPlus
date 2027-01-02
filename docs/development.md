@@ -105,6 +105,16 @@ python tools/run_a7.py /path/to/A7-daily-v1.17.1-rc1 --headless \
   --state-dir /tmp/inkslip-hw05-sim --sd /path/to/test-card.img
 ```
 
+只有测试目录时，可改用 `--sd-dir /path/to/test-card`，例如在目录下准备 `books/demo.txt`，从“文件 -> SD 分区 1 -> books”打开。保留日用包的 `bin/a7-mkfat32` 或 `tools/mkfat32.py`。目录中不要放符号链接，`--state-dir` 必须位于测试目录之外。每次启动都会重建 `<state-dir>/sd_auto.img`，不回写源目录；需要保留卡上改动时请先复制镜像，后续改用 `--sd`。两个选项互斥。启动日志 `sd=0 parts=0` 可能只是尚未探卡，以进入“文件”后的分区和实际读取为准。
+
+**可选的 A7 长书目录回归**：复用已编译的 `a7_sim`，在 Linux 上从仓库根目录运行下面的命令。确认 `/dev/shm` 有足够空间（测试卡约 36 MiB，另需少量模拟 Flash、日志和截图空间）。也可以省略 `TMPDIR` 使用系统临时目录。
+
+```sh
+TMPDIR=/dev/shm ionice -c 3 nice -n 19 python -B tools/check_a7_toc.py /path/to/A7-daily-v1.17.1-rc1
+```
+
+脚本在独立临时目录内生成 135 章 TXT 和空白模拟存档，通过 `--headless --sd-dir` 发送 16 次按键。进入第 1 章后，打开目录并按上一项，环绕至“加载后续章节”，连续两次确认应读到带多行 `MMMMMMMMMM` 的第 65 章。再次打开目录，上一项选中“加载前面章节”，两次确认应返回第 1 章。检查去掉底栏的正文逐字节一致、按键识别、队列溢出与面板错误。结束后自动清理。测试使用实时时长模拟长短按（约 1 分钟），主机负载过高时可能报告按键识别不匹配。
+
 在 Web 控制台将 Wi-Fi 设置为开放网络 `InkSlip-Sim`。天气选择自定义 HTTP，地址填 `http://weather.sim/current`。RSS 中继填 `http://relay.sim/feed`，密钥填任意非空测试值，订阅源可填 `https://example.invalid/feed`。这两个主机使用本机样本。RSS 按 A7RSS2 先取目录，再按 ID 取单篇。其他出站 HTTP 请求会由模拟器转发，请勿使用真实密钥。模拟校时读取主机 Unix 秒。可另存多个模拟网络，从设备“系统与硬件”跨页切换，重启后检查网页选中项，再在时钟、天气和 RSS 中验证。模拟镜像仅供 A7 LX106 使用。
 
 ### 实时渲染
