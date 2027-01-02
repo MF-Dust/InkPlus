@@ -1,5 +1,6 @@
 """Host-only checks. No serial access."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -205,6 +206,81 @@ class DeviceTests(unittest.TestCase):
                 (p / name).write_bytes(image[:-1] + b"x")
             with self.assertRaises(ValueError):
                 device.verified_backup(p, "test", 1)
+
+    def test_flash_env_selection_and_validation(self):
+        original = bytes(device.SIZE)
+        app = bytes(device.SECTOR + 1)
+        end = 2 * device.SECTOR
+        before = hashlib.md5(original).hexdigest()
+        after = hashlib.md5(original[end:]).hexdigest()
+        for extra_args, expected_env in (
+            ([], "esp8266"),
+            (["--env", "esp8266"], "esp8266"),
+            (["--env", "esp8266_net"], "esp8266_net"),
+        ):
+            with self.subTest(env=expected_env, extra_args=extra_args):
+                tool = Mock()
+                chip = tool.detect_chip.return_value
+                chip.CHIP_NAME = "ESP8266"
+                chip.get_crystal_freq.return_value = 26
+                chip.read_mac.return_value = bytes(1)
+                stub = chip.run_stub.return_value
+                stub.flash_id.return_value = 0x16405E
+                stub.flash_md5sum.side_effect = [before, after]
+                ops = Mock()
+                ops.attach_mock(stub.flash_md5sum, "digest")
+                ops.attach_mock(tool.write_flash, "write")
+                ops.attach_mock(tool.verify_flash, "verify")
+                ops.attach_mock(tool.reset_chip, "reset")
+                argv = ["device.py", "flash", *extra_args, "--port", "test", "--mac", "00", "--backup", "test"]
+                with (
+                    patch.dict(sys.modules, esptool=tool),
+                    patch.object(sys, "argv", argv),
+                    patch.object(device, "firmware", return_value=app) as firmware,
+                    patch.object(device, "verified_backup", return_value=original) as backup,
+                    patch.object(device, "monitor") as monitor,
+                    patch("builtins.print"),
+                ):
+                    device.main()
+                firmware.assert_called_once_with(device.ROOT / "firmware/.pio/build" / expected_env)
+                backup.assert_called_once_with(Path("test"), "00", 0x16405E)
+                tool.erase_flash.assert_not_called()
+                self.assertEqual(ops.mock_calls, [
+                    call.digest(0, device.SIZE),
+                    call.write(stub, [(0, app)], no_progress=True),
+                    call.verify(stub, [(0, app)]),
+                    call.digest(end, device.SIZE - end),
+                    call.reset(stub),
+                ])
+                monitor.assert_called_once_with(stub._port, 15)
+                self.assertEqual(stub._port.baudrate, 74880)
+
+        for argv, msg in (
+            (["device.py", "flash", "--env", "esp32", "--port", "test", "--mac", "00"], "invalid choice"),
+            (["device.py", "images", "--env", "esp8266_net"], "--env is only supported for flash"),
+            (["device.py", "deploy", "--env", "esp8266_net", "--port", "test", "--mac", "00", "--backup", "test"],
+             "--env is only supported for flash"),
+            (["device.py", "factory-reset", "--env", "esp8266_net", "--port", "test", "--mac", "00", "--backup", "test"],
+             "--env is only supported for flash"),
+            (["device.py", "upload-filesystem", "--env", "esp8266_net", "--port", "test", "--mac", "00", "--backup", "test"],
+             "--env is only supported for flash"),
+            (["device.py", "upgrade-sarasa", "--env", "esp8266_net", "--port", "test", "--mac", "00", "--backup", "test"],
+             "--env is only supported for flash"),
+            (["device.py", "monitor", "--env", "esp8266_net", "--port", "test"],
+             "--env is only supported for flash"),
+        ):
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with (
+                    patch.object(sys, "argv", argv),
+                    patch.object(sys, "stderr", err),
+                    patch.object(device, "firmware") as firmware,
+                ):
+                    with self.assertRaises(SystemExit) as ctx:
+                        device.main()
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn(msg, err.getvalue())
+                firmware.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -194,8 +194,11 @@ def main():
     p.add_argument("--mac", type=str.lower)
     p.add_argument("--backup", type=Path)
     p.add_argument("--seconds", type=int, default=15)
+    p.add_argument("--env", choices=["esp8266", "esp8266_net"], default="esp8266")
     args = p.parse_args()
     op = args.action
+    if op != "flash" and args.env != "esp8266":
+        p.error("--env is only supported for flash")
     if op != "images" and not args.port:
         p.error("--port required")
     if op == "monitor":
@@ -212,7 +215,8 @@ def main():
         p.error("--backup directory required")
     images = []
     if op in ("images", "flash", "deploy"):
-        images.append((0, firmware()))
+        build_dir = ROOT / "firmware/.pio/build" / args.env if op == "flash" else BUILD
+        images.append((0, firmware(build_dir)))
     if op == "upload-filesystem":
         images.append((FS_START, packaged_filesystem()))
     if op in ("images", "deploy", "factory-reset"):
