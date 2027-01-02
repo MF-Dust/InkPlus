@@ -20,6 +20,9 @@ InputDriver::InputDriver(BusManager& bus) : bus_(bus), keymap_(input::Keymap::du
 void InputDriver::setRightKeyMode(uint8_t rightKeyPinMode) {
     if constexpr (board::kHasDualRightKeyAutoDetect) {
         sm_.reset();
+        pendingAction_ = core::Action::kNone;
+        pendingRepeat_ = false;
+        lastWasRepeat_ = false;
         lockedRightPin_ = (rightKeyPinMode == 1u)
                               ? board::kPinKeyRightGpio3
                               : (rightKeyPinMode == 2u ? board::kPinKeyRightGpio5 : 0u);
@@ -30,14 +33,39 @@ void InputDriver::setRightKeyMode(uint8_t rightKeyPinMode) {
 }
 
 core::Action InputDriver::poll(uint32_t nowMs, bool& anyKeyDownOut) {
+    bool isRepeat = false;
+    return poll(nowMs, anyKeyDownOut, isRepeat);
+}
+
+core::Action InputDriver::poll(uint32_t nowMs, bool& anyKeyDownOut, bool& isRepeatOut) {
     anyKeyDownOut = false;
+    isRepeatOut = false;
+    lastWasRepeat_ = false;
+
+    core::Action firstAct = pendingAction_;
+    bool firstRep = pendingRepeat_;
+    pendingAction_ = core::Action::kNone;
+    pendingRepeat_ = false;
+
+    auto record = [&](const input::RawKeyEvent& ev) {
+        if (!ev.valid()) return;
+        const core::Action act = keymap_.translate(ev);
+        if (act == core::Action::kNone) return;
+        const bool rep = (ev.kind == input::RawPressKind::kRepeat);
+        if (firstAct == core::Action::kNone) {
+            firstAct = act;
+            firstRep = rep;
+        } else if (pendingAction_ == core::Action::kNone) {
+            pendingAction_ = act;
+            pendingRepeat_ = rep;
+        }
+    };
 
     if constexpr (board::kHasMidKey && board::kPinKeyMid >= 0) {
         if (bus_.isMiddleKeySafeToRead()) {
             const bool pressed = readActive(board::kPinKeyMid);
             if (pressed) anyKeyDownOut = true;
-            const auto ev = sm_.update(input::RawKeyId::kMid, pressed, nowMs);
-            if (ev.valid()) return keymap_.translate(ev);
+            record(sm_.update(input::RawKeyId::kMid, pressed, nowMs));
         }
     }
 
@@ -64,18 +92,19 @@ core::Action InputDriver::poll(uint32_t nowMs, bool& anyKeyDownOut) {
                 ev = gpio5;
                 ev.key = Key::kRight;
             }
-            if (ev.valid()) return keymap_.translate(ev);
+            record(ev);
         }
     } else if constexpr (board::kHasRightKey && board::kPinKeyRight >= 0) {
         if (bus_.isRightKeySafeToRead()) {
             const bool pressed = readActive(board::kPinKeyRight);
             if (pressed) anyKeyDownOut = true;
-            const auto ev = sm_.update(input::RawKeyId::kRight, pressed, nowMs);
-            if (ev.valid()) return keymap_.translate(ev);
+            record(sm_.update(input::RawKeyId::kRight, pressed, nowMs));
         }
     }
 
-    return core::Action::kNone;
+    isRepeatOut = firstRep;
+    lastWasRepeat_ = firstRep;
+    return firstAct;
 }
 
 }  // namespace drivers

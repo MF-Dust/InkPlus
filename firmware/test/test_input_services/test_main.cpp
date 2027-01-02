@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "action_backlog.h"
 #include "auto_turn.h"
 #include "config_store.h"
 #include "fhs_paths.h"
@@ -953,9 +954,216 @@ static void test_xiaomi_weather_streaming_filter_and_large_payload() {
     TEST_ASSERT_EQUAL_STRING("weathercn:101180110", cf.at(1).locationKey);
 }
 
+static void test_rtc_marked_decode_priority() {
+    uint8_t regs[16]{};
+    const telemetry::DateTime utc{2026, 12, 20, 10, 25, 12};
+    uint8_t encoded[8]{};
+    telemetry::encodeRtc(utc, encoded);
+    std::memcpy(regs, encoded, sizeof(encoded));
+    regs[15] = 0x40u;
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(telemetry::RtcStatus::Ok),
+                            static_cast<uint8_t>(telemetry::decodeMarkedRtc(regs).status));
+    // Missing marker with clean flags -> NoMarker.
+    regs[7] = 0x00u;
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(telemetry::RtcStatus::NoMarker),
+                            static_cast<uint8_t>(telemetry::decodeMarkedRtc(regs).status));
+    // RESET beats missing marker -> Stopped.
+    regs[15] = 0x41u;
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(telemetry::RtcStatus::Stopped),
+                            static_cast<uint8_t>(telemetry::decodeMarkedRtc(regs).status));
+    // VLF beats RESET and missing marker -> LostPower.
+    regs[14] = 0x02u;
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(telemetry::RtcStatus::LostPower),
+                            static_cast<uint8_t>(telemetry::decodeMarkedRtc(regs).status));
+    // Invalid BCD with clean flags and valid marker -> Invalid.
+    regs[14] = 0x00u;
+    regs[15] = 0x40u;
+    regs[7] = telemetry::kUtcMarker;
+    regs[1] = 0x1Au;
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(telemetry::RtcStatus::Invalid),
+                            static_cast<uint8_t>(telemetry::decodeMarkedRtc(regs).status));
+}
+
+static void test_key_repeat_and_action_backlog() {
+    using input::ActionBacklog;
+    using input::KeyStateMachine;
+    using input::Keymap;
+    using input::RawKeyId;
+    using input::RawPressKind;
+
+    // 1. Dual-key non-regression (default repeatMask_ = 0): exact Short/Long/Hold2s, zero repeats.
+    {
+        KeyStateMachine sm;
+        const Keymap dual = Keymap::dualKeyBoard();
+        TEST_ASSERT_EQUAL_UINT8(0u, sm.keyDownMask());
+
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kMid, true, 100u).valid());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kMid, true, 125u).valid());
+        TEST_ASSERT_EQUAL_UINT8(1u << 0, sm.keyDownMask());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kMid, true, 525u).valid());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kMid, true, 624u).valid());
+        const auto evLong = sm.update(RawKeyId::kMid, false, 624u);
+        TEST_ASSERT_FALSE(evLong.valid());
+        const auto relLong = sm.update(RawKeyId::kMid, false, 649u);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RawPressKind::kLong),
+                                static_cast<uint8_t>(relLong.kind));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kBack),
+                                static_cast<uint8_t>(dual.translate(relLong)));
+
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kRight, true, 1000u).valid());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kRight, true, 1025u).valid());
+        TEST_ASSERT_EQUAL_UINT8(1u << 1, sm.keyDownMask());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kRight, true, 1500u).valid());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kRight, true, 3024u).valid());
+        const auto evHold = sm.update(RawKeyId::kRight, true, 3025u);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RawPressKind::kHold2s),
+                                static_cast<uint8_t>(evHold.kind));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kQuickHold),
+                                static_cast<uint8_t>(dual.translate(evHold)));
+    }
+
+    // 2. Aux repeat (kAux1): 400ms delay, 120ms interval, kRepeat -> kShort, immediate stop,
+    //    no trailing kShort/kLong, no kHold2s during repeat, repeatMask survives reset().
+    {
+        KeyStateMachine sm;
+        const Keymap four = Keymap::fourKeyBoard();
+        sm.setRepeatMask(static_cast<uint8_t>(1u << static_cast<uint8_t>(RawKeyId::kAux1)));
+        sm.reset();
+
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, true, 0u).valid());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, true, 25u).valid());  // pressedAtMs = 25
+        TEST_ASSERT_EQUAL_UINT8(1u << 2, sm.keyDownMask());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, true, 424u).valid());
+        const auto rep1 = sm.update(RawKeyId::kAux1, true, 425u);  // +400ms
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RawPressKind::kRepeat),
+                                static_cast<uint8_t>(rep1.kind));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kConfirm),
+                                static_cast<uint8_t>(four.translate(rep1)));
+
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, true, 544u).valid());
+        const auto rep2 = sm.update(RawKeyId::kAux1, true, 545u);  // +120ms
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RawPressKind::kRepeat),
+                                static_cast<uint8_t>(rep2.kind));
+
+        // Hold past 2000ms: repeats continue and kHold2s must never fire.
+        uint32_t repeats = 2u;
+        for (uint32_t t = 550u; t <= 2200u; t += 10u) {
+            const auto ev = sm.update(RawKeyId::kAux1, true, t);
+            if (ev.valid()) {
+                TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(RawPressKind::kRepeat),
+                                        static_cast<uint8_t>(ev.kind));
+                ++repeats;
+            }
+        }
+        TEST_ASSERT_GREATER_THAN_UINT32(10u, repeats);
+
+        // Immediate stop on exact frame !rawPressed (before 25ms release debounce completes).
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, false, 2300u).valid());
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, false, 2310u).valid());
+        // Debounced release must suppress trailing kShort/kLong.
+        TEST_ASSERT_FALSE(sm.update(RawKeyId::kAux1, false, 2325u).valid());
+        TEST_ASSERT_EQUAL_UINT8(0u, sm.keyDownMask());
+    }
+
+    // 3. HW-02/03 5-tap exact FIFO preservation (zero added delay, zero drops).
+    {
+        ActionBacklog q;
+        uint32_t dropped = 0u;
+        const core::Action taps[5] = {
+            core::Action::kNext, core::Action::kNext, core::Action::kPrev,
+            core::Action::kNext, core::Action::kNext,
+        };
+        for (uint32_t i = 0u; i < 5u; ++i) {
+            TEST_ASSERT_TRUE(q.push(taps[i], 1000u + i, false, 1u, dropped));
+        }
+        TEST_ASSERT_EQUAL_UINT32(0u, dropped);
+        TEST_ASSERT_EQUAL_UINT8(5u, q.size());
+        for (uint32_t i = 0u; i < 5u; ++i) {
+            TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(taps[i]),
+                                    static_cast<uint8_t>(q.popReady(1004u, 1u, dropped)));
+        }
+        TEST_ASSERT_EQUAL_UINT32(0u, dropped);
+        TEST_ASSERT_EQUAL_UINT8(0u, q.size());
+    }
+
+    // 4. Repeat pacing, tail coalescing, and cancelRepeats preserving discrete taps.
+    {
+        ActionBacklog q;
+        uint32_t dropped = 0u;
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 1000u, true, 2u, dropped));
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 1020u, true, 2u, dropped));  // coalesced
+        TEST_ASSERT_EQUAL_UINT8(1u, q.size());
+        TEST_ASSERT_EQUAL_UINT32(0u, dropped);
+
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kNext),
+                                static_cast<uint8_t>(q.popReady(1020u, 2u, dropped)));
+
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 1050u, true, 2u, dropped));
+        // Paced until 1020 + 100 = 1120ms.
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kNone),
+                                static_cast<uint8_t>(q.popReady(1119u, 2u, dropped)));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kNext),
+                                static_cast<uint8_t>(q.popReady(1120u, 2u, dropped)));
+
+        TEST_ASSERT_TRUE(q.push(core::Action::kPrev, 1200u, false, 2u, dropped));
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 1210u, true, 2u, dropped));
+        TEST_ASSERT_TRUE(q.push(core::Action::kConfirm, 1220u, false, 2u, dropped));
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 1230u, true, 2u, dropped));
+        TEST_ASSERT_EQUAL_UINT8(4u, q.size());
+        q.cancelRepeats();
+        TEST_ASSERT_EQUAL_UINT8(2u, q.size());
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kPrev),
+                                static_cast<uint8_t>(q.popReady(1235u, 2u, dropped)));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kConfirm),
+                                static_cast<uint8_t>(q.popReady(1235u, 2u, dropped)));
+        TEST_ASSERT_EQUAL_UINT8(0u, q.size());
+    }
+
+    // 5. Overflow (10 discrete -> dropped == 2, freshest 8 survive), age expiry, screenGen change.
+    {
+        ActionBacklog q;
+        uint32_t dropped = 0u;
+        for (uint32_t i = 0u; i < 10u; ++i) {
+            const bool ok = q.push(static_cast<core::Action>(1u + (i % 9u)), 2000u, false, 3u, dropped);
+            if (i < ActionBacklog::kCapacity) {
+                TEST_ASSERT_TRUE(ok);
+            } else {
+                TEST_ASSERT_FALSE(ok);
+            }
+        }
+        TEST_ASSERT_EQUAL_UINT32(2u, dropped);
+        TEST_ASSERT_EQUAL_UINT8(ActionBacklog::kCapacity, q.size());
+        // Oldest 2 (i=0 -> 1, i=1 -> 2) dropped; first surviving is i=2 -> 3.
+        TEST_ASSERT_EQUAL_UINT8(3u, static_cast<uint8_t>(q.popReady(2000u, 3u, dropped)));
+
+        // Age expiry (> 4000ms) drops remaining 7 entries.
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kNone),
+                                static_cast<uint8_t>(q.popReady(6020u, 3u, dropped)));
+        TEST_ASSERT_EQUAL_UINT32(9u, dropped);
+        TEST_ASSERT_EQUAL_UINT8(0u, q.size());
+
+        // Screen generation mismatch drops queued entries on popReady and push.
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 7000u, false, 4u, dropped));
+        TEST_ASSERT_TRUE(q.push(core::Action::kPrev, 7010u, false, 4u, dropped));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kNone),
+                                static_cast<uint8_t>(q.popReady(7020u, 5u, dropped)));
+        TEST_ASSERT_EQUAL_UINT32(11u, dropped);
+        TEST_ASSERT_EQUAL_UINT8(0u, q.size());
+
+        TEST_ASSERT_TRUE(q.push(core::Action::kNext, 7100u, false, 5u, dropped));
+        TEST_ASSERT_TRUE(q.push(core::Action::kConfirm, 7110u, false, 6u, dropped));
+        TEST_ASSERT_EQUAL_UINT32(12u, dropped);
+        TEST_ASSERT_EQUAL_UINT8(1u, q.size());
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::Action::kConfirm),
+                                static_cast<uint8_t>(q.popReady(7115u, 6u, dropped)));
+    }
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_rtc_marked_decode_priority);
     RUN_TEST(test_input_state_machine_and_keymaps);
+    RUN_TEST(test_key_repeat_and_action_backlog);
     RUN_TEST(test_streaming_config_store_roundtrip_and_backup_recovery);
     RUN_TEST(test_config_save_preserves_backup_when_primary_has_invalid_fields);
     RUN_TEST(test_config_v4_migrates_to_v5_with_legacy_keys);

@@ -6,6 +6,8 @@ void KeyStateMachine::reset() {
     for (uint8_t i = 0; i < kMaxKeys; ++i) {
         keys_[i] = {};
     }
+    repeatActiveKey_ = 0xFFu;
+    repeatNextMs_ = 0u;
 }
 
 RawKeyEvent KeyStateMachine::update(RawKeyId key, bool rawPressed, uint32_t nowMs) {
@@ -13,6 +15,13 @@ RawKeyEvent KeyStateMachine::update(RawKeyId key, bool rawPressed, uint32_t nowM
     if (idx >= kMaxKeys) return {};
 
     KeyTrack& k = keys_[idx];
+    const bool repeatable = (repeatMask_ & static_cast<uint8_t>(1u << idx)) != 0u;
+
+    // Stop active repeat on the exact frame raw release is sampled (before debounce completes).
+    if (!rawPressed && repeatActiveKey_ == idx) {
+        repeatActiveKey_ = 0xFFu;
+    }
+
     if (rawPressed != k.lastRaw) {
         k.lastRaw = rawPressed;
         k.rawChangedMs = nowMs;
@@ -24,20 +33,42 @@ RawKeyEvent KeyStateMachine::update(RawKeyId key, bool rawPressed, uint32_t nowM
         if (k.stablePressed) {
             k.pressedAtMs = nowMs;
             k.hold2sFired = false;
+            k.repeatFired = false;
         } else {
-            // Released: emit Short or Long unless Hold2s already fired while held.
-            if (!k.hold2sFired) {
+            // Released: emit Short or Long unless Hold2s or Repeat already fired while held.
+            const bool suppress = k.hold2sFired || k.repeatFired;
+            k.hold2sFired = false;
+            k.repeatFired = false;
+            if (repeatActiveKey_ == idx) repeatActiveKey_ = 0xFFu;
+            if (!suppress) {
                 const uint32_t heldMs = nowMs - k.pressedAtMs;
                 const RawPressKind kind =
                     heldMs >= kLongPressMs ? RawPressKind::kLong : RawPressKind::kShort;
                 return {key, kind, nowMs};
             }
-            k.hold2sFired = false;
+            return {};
+        }
+    }
+
+    // Emit periodic repeats for opted-in keys while stably and physically held.
+    if (repeatable && k.stablePressed && rawPressed && !k.hold2sFired) {
+        if (nowMs - k.pressedAtMs >= kRepeatDelayMs) {
+            if (repeatActiveKey_ != idx) {
+                repeatActiveKey_ = idx;
+                repeatNextMs_ = nowMs + kRepeatIntervalMs;
+                k.repeatFired = true;
+                return {key, RawPressKind::kRepeat, nowMs};
+            }
+            if (static_cast<int32_t>(nowMs - repeatNextMs_) >= 0) {
+                repeatNextMs_ = nowMs + kRepeatIntervalMs;
+                k.repeatFired = true;
+                return {key, RawPressKind::kRepeat, nowMs};
+            }
         }
     }
 
     // Fire Hold2s immediately once the key stays stably pressed >= 2000ms.
-    if (k.stablePressed && !k.hold2sFired) {
+    if (k.stablePressed && !k.hold2sFired && !k.repeatFired) {
         const uint32_t heldMs = nowMs - k.pressedAtMs;
         if (heldMs >= kHold2sMs) {
             k.hold2sFired = true;
@@ -58,6 +89,14 @@ bool KeyStateMachine::isAnyKeyDown() const {
 bool KeyStateMachine::isKeyDown(RawKeyId key) const {
     const uint8_t idx = static_cast<uint8_t>(key);
     return idx < kMaxKeys && keys_[idx].stablePressed;
+}
+
+uint8_t KeyStateMachine::keyDownMask() const {
+    uint8_t mask = 0u;
+    for (uint8_t i = 0; i < kMaxKeys; ++i) {
+        if (keys_[i].stablePressed) mask |= static_cast<uint8_t>(1u << i);
+    }
+    return mask;
 }
 
 }  // namespace input

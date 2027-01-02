@@ -28,8 +28,10 @@ constexpr KeymapEntry kFourKeyEntries[] = {
 
 core::Action Keymap::translate(const RawKeyEvent& raw) const {
     if (!raw.valid() || !entries_) return core::Action::kNone;
+    const RawPressKind kind =
+        (raw.kind == RawPressKind::kRepeat) ? RawPressKind::kShort : raw.kind;
     for (size_t i = 0; i < count_; ++i) {
-        if (entries_[i].key == raw.key && entries_[i].kind == raw.kind) {
+        if (entries_[i].key == raw.key && entries_[i].kind == kind) {
             return entries_[i].action;
         }
     }

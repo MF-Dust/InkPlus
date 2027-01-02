@@ -14,15 +14,22 @@ public:
     explicit InputDriver(BusManager& bus);
 
     void setRightKeyMode(uint8_t rightKeyPinMode);
+    void setRepeatMask(uint8_t mask) { sm_.setRepeatMask(mask); }
     uint8_t lockedRightPin() const { return lockedRightPin_; }
+    uint8_t keyDownMask() const { return sm_.keyDownMask(); }
+    bool lastEventWasRepeat() const { return lastWasRepeat_; }
 
     core::Action poll(uint32_t nowMs, bool& anyKeyDownOut);
+    core::Action poll(uint32_t nowMs, bool& anyKeyDownOut, bool& isRepeatOut);
 
 private:
     BusManager& bus_;
     input::KeyStateMachine sm_{};
     input::Keymap keymap_{};
     uint8_t lockedRightPin_ = 0u;  // 0=auto, 3=GPIO3, 5=GPIO5
+    core::Action pendingAction_ = core::Action::kNone;
+    bool pendingRepeat_ = false;
+    bool lastWasRepeat_ = false;
 };
 
 }  // namespace drivers
