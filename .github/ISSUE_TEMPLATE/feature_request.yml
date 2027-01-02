@@ -1,0 +1,40 @@
+name: 功能建议 / INKAPP 提案
+description: 提出新特性、阅读体验优化、INKAPP 能力或工具链改进
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块
+      options:
+        - 阅读器 / 排版 / 字库
+        - RSS 阅读 / 网络同步
+        - INKAPP 小程序 / SDK
+        - Web 控制台 / HTTP API
+        - 硬件驱动 / 功耗 / 诊断
+        - 模拟器 / 工具链 / 文档
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      placeholder: 希望解决什么问题，或改善哪类日常使用体验？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      placeholder: 描述你设想的交互、接口或示例用法。
+    validations:
+      required: true
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: 资源与兼容性评估（可选）
+      options:
+        - label: 该需求可在不引入堆分配的前提下实现（符合 C++17 Zero-Heap 约定）
+        - label: 需要评估 ESP8266 Flash（825 KB）/ 静态 RAM（52 KB）预算影响
+        - label: 涉及硬件引脚变更或需要实机验收

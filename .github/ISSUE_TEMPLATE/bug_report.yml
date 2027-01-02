@@ -1,0 +1,46 @@
+name: 缺陷反馈 (Bug Report)
+description: 报告固件、模拟器、Web 控制台、工具链或 INKAPP 宿主中的缺陷
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先查阅 [设备使用指南](docs/user-guide.md) 与 [实机验证](docs/hardware-validation.md)，勿在日志中粘贴 Wi-Fi 密码、配对码、AuthToken 或 `RSS_KEY`。
+  - type: dropdown
+    id: target
+    attributes:
+      label: 目标平台 / 构建环境
+      options:
+        - esp8266 (主力板卡 015-03-A7-OTA / 标准版)
+        - esp8266_net (联网版 / 更纱双字库)
+        - a7_sim / a7_sim_net (LX106 仿真器)
+        - esp32 / esp32c3 / esp32s3 (含 _net)
+        - native_sim / native_sim_net (电脑模拟器)
+        - Web 控制台 / HTTP API
+        - tools / schema / SDK
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: 分支与提交哈希
+      placeholder: 例如 v2 @ 934f908
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述与复现步骤
+      placeholder: |
+        1. 进入 ...
+        2. 操作 ...
+        3. 实际出现 ...（预期应为 ...）
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 串口日志 / 硬件诊断页读数 / 模拟器输出
+      description: 涉及硬件问题时建议附上“设置 -> 硬件诊断”状态（RTC / SHT30 / ADC / SD / 堆栈水位）或脱敏后的 74880 baud 串口日志。
+      render: text

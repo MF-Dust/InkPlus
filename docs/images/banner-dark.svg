@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">InkPlus — E-Ink Reader Firmware &amp; MicroSD App Ecosystem</title>
+  <desc id="desc">InkPlus brand banner in dark ink-teal palette</desc>
+  <defs>
+    <pattern id="dots-dark" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#2a393a" opacity="0.7"/>
+    </pattern>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="300" rx="16" fill="#0e1415"/>
+  <rect width="1200" height="300" rx="16" fill="url(#dots-dark)"/>
+  <rect x="1" y="1" width="1198" height="298" rx="15" fill="none" stroke="#2a393a" stroke-width="2"/>
+
+  <!-- Left accent bar -->
+  <rect x="0" y="56" width="6" height="188" rx="3" fill="#45bdae"/>
+
+  <!-- Decorative subtle right corner glyph -->
+  <g opacity="0.14" fill="none" stroke="#45bdae" stroke-width="2">
+    <rect x="978" y="34" width="178" height="104" rx="10"/>
+    <rect x="992" y="48" width="150" height="76" rx="4"/>
+    <line x1="1008" y1="68" x2="1126" y2="68" stroke-width="3"/>
+    <line x1="1008" y1="84" x2="1102" y2="84" stroke-width="3"/>
+    <line x1="1008" y1="100" x2="1078" y2="100" stroke-width="3"/>
+  </g>
+  <g opacity="0.12" fill="#45bdae">
+    <rect x="1096" y="176" width="52" height="12" rx="6"/>
+    <rect x="1116" y="156" width="12" height="52" rx="6"/>
+  </g>
+
+  <!-- Device Icon Mark -->
+  <g transform="translate(64, 58)">
+    <rect x="0" y="0" width="184" height="184" rx="28" fill="#16322f" stroke="#2b5f59" stroke-width="1.5"/>
+    <!-- 2.9-inch horizontal e-reader silhouette -->
+    <rect x="20" y="42" width="144" height="100" rx="12" fill="#233334" stroke="#3d5152" stroke-width="1.5"/>
+    <!-- Screen recess (soft e-ink paper glow) -->
+    <rect x="30" y="52" width="114" height="80" rx="4" fill="#e9edec"/>
+    <!-- E-ink layout lines -->
+    <line x1="40" y1="65" x2="102" y2="65" stroke="#0e1415" stroke-width="3" stroke-linecap="round"/>
+    <line x1="118" y1="65" x2="134" y2="65" stroke="#3d5152" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="40" y1="73" x2="134" y2="73" stroke="#b6c2c0" stroke-width="1.5"/>
+    <line x1="40" y1="86" x2="124" y2="86" stroke="#162324" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="40" y1="98" x2="130" y2="98" stroke="#3d5152" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="40" y1="110" x2="110" y2="110" stroke="#3d5152" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- Bottom progress rule -->
+    <line x1="40" y1="122" x2="86" y2="122" stroke="#1b7f72" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="86" y1="122" x2="134" y2="122" stroke="#b6c2c0" stroke-width="2" stroke-linecap="round"/>
+    <!-- Two hardware buttons -->
+    <circle cx="154" cy="78" r="3.5" fill="#9aadaa"/>
+    <circle cx="154" cy="106" r="3.5" fill="#9aadaa"/>
+    <!-- Brand Plus Badge -->
+    <circle cx="150" cy="40" r="21" fill="#45bdae" stroke="#0e1415" stroke-width="4"/>
+    <rect x="140" y="37.5" width="20" height="5" rx="2.5" fill="#08110f"/>
+    <rect x="147.5" y="30" width="5" height="20" rx="2.5" fill="#08110f"/>
+  </g>
+
+  <!-- Main Wordmark & Copy -->
+  <g transform="translate(284, 0)">
+    <text x="0" y="114" font-family="'Segoe UI', 'Sarasa Gothic SC', 'Noto Sans SC', system-ui, -apple-system, sans-serif" font-size="68" font-weight="700" fill="#e7efed" letter-spacing="-1">Ink<tspan fill="#45bdae">Plus</tspan></text>
+
+    <text x="2" y="156" font-family="'Segoe UI', 'Sarasa Gothic SC', 'Noto Sans SC', system-ui, -apple-system, sans-serif" font-size="22" font-weight="600" fill="#9aadaa">E-Ink Reader Firmware &amp; MicroSD App Ecosystem</text>
+
+    <text x="2" y="190" font-family="'Sarasa Gothic SC', 'Noto Sans SC', 'Segoe UI', system-ui, sans-serif" font-size="16" fill="#8a9d9a">2.9″ / 4.2″ 墨水屏开源固件 · 内嵌零缺字字库 · INKAPP 2.2 · RSS 按需阅读</text>
+
+    <!-- Feature Pills -->
+    <g transform="translate(0, 218)" font-family="ui-monospace, 'Cascadia Mono', Consolas, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">
+      <rect x="0" y="0" width="144" height="32" rx="16" fill="#16322f" stroke="#2b5f59" stroke-width="1.2"/>
+      <text x="72" y="21" text-anchor="middle" fill="#6fd6c8">C++17 Zero-Heap</text>
+
+      <rect x="156" y="0" width="148" height="32" rx="16" fill="#161f20" stroke="#3d5152" stroke-width="1.2"/>
+      <text x="230" y="21" text-anchor="middle" fill="#e7efed">ESP8266 / ESP32</text>
+
+      <rect x="316" y="0" width="112" height="32" rx="16" fill="#161f20" stroke="#3d5152" stroke-width="1.2"/>
+      <text x="372" y="21" text-anchor="middle" fill="#e7efed">INKAPP 2.2</text>
+
+      <rect x="440" y="0" width="128" height="32" rx="16" fill="#161f20" stroke="#3d5152" stroke-width="1.2"/>
+      <text x="504" y="21" text-anchor="middle" fill="#e7efed">InkRelay RSS</text>
+
+      <rect x="580" y="0" width="68" height="32" rx="16" fill="#45bdae"/>
+      <text x="614" y="21" text-anchor="middle" fill="#08110f">MIT</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 设备使用指南
+    url: https://github.com/MF-Dust/InkPlus/blob/v2/docs/user-guide.md
+    about: 按键操作、导书、RSS 阅读、MicroSD 程序与 Wi-Fi 选择说明
+  - name: ESP8266 部署与恢复
+    url: https://github.com/MF-Dust/InkPlus/blob/v2/docs/deployment.md
+    about: 双读备份、Flash 布局、更纱双字库安全升级与回滚指引
+  - name: InkRelay 伴随中继仓库
+    url: https://github.com/MF-Dust/InkRelay
+    about: Rust / Wasm Cloudflare Worker 中继（RSS / A7RSS2 与 OpenAPI 3.1）
