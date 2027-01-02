@@ -58,6 +58,8 @@ jobs:
           sudo install -Dm644 "$FONT" /usr/share/fonts/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf
       - name: Verify Emergency Font and standalone 12px RFNT generation
         run: python tools/gen_builtin_fonts.py --force --rfnt-out tools/fonts/fusion12.rfnt
+      - name: Install native networking test dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev pkg-config
       - name: Exercise ESP8266 drivers with simulated peripherals
         run: |
           python tools/test_drivers.py
