@@ -90,6 +90,9 @@ static const ConfigChoice kChoices_startupScreen[] INKSLIP_PROGMEM = {
     {"launcher", 0u},
     {"reader", 1u},
     {"last", 2u},
+    {"clock", 3u},
+    {"weather", 4u},
+    {"files", 5u},
 };
 
 static const uint16_t kAllowed_readingFontSizePx[] INKSLIP_PROGMEM = {12u, 14u, 16u, 18u, 20u, 24u};
@@ -217,7 +220,7 @@ static const ConfigFieldMeta kFieldMeta[] INKSLIP_PROGMEM = {
     {kChoices_locale, nullptr, 0, 2u, 1042u, static_cast<uint16_t>(offsetof(Config, locale)), ConfigAccess::kPublic, ConfigType::kChoice, 1u, 0u},
     {kChoices_fileManagerMode, nullptr, 0, 2u, 1049u, static_cast<uint16_t>(offsetof(Config, fileManagerMode)), ConfigAccess::kPublic, ConfigType::kChoice, 0u, 0u},
     {nullptr, nullptr, 0, 1u, 1065u, static_cast<uint16_t>(offsetof(Config, showSystemFilesEnabled)), ConfigAccess::kPublic, ConfigType::kBool, 0u, 0u},
-    {kChoices_startupScreen, nullptr, 0, 3u, 1088u, static_cast<uint16_t>(offsetof(Config, startupScreen)), ConfigAccess::kPublic, ConfigType::kChoice, 0u, 0u},
+    {kChoices_startupScreen, nullptr, 0, 6u, 1088u, static_cast<uint16_t>(offsetof(Config, startupScreen)), ConfigAccess::kPublic, ConfigType::kChoice, 0u, 0u},
     {nullptr, nullptr, 0, 4u, 1102u, static_cast<uint16_t>(offsetof(Config, lastApp)), ConfigAccess::kInternal, ConfigType::kU8, 0u, 0u},
     {nullptr, nullptr, 0, 240u, 1110u, static_cast<uint16_t>(offsetof(Config, lastBookPath)), ConfigAccess::kInternal, ConfigType::kText, 1u, 0u},
     {nullptr, nullptr, 0, 4294967295u, 1123u, static_cast<uint16_t>(offsetof(Config, lastBookOffset)), ConfigAccess::kInternal, ConfigType::kU32, 1u, 0u},

@@ -444,6 +444,27 @@ void test_config_patch_validates_types_access_and_ranges() {
     TEST_ASSERT_EQUAL_UINT8(25u, scratch.autoTurnIntervalSeconds);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(TimeRegion::kBerlin), scratch.timeRegion);
     TEST_ASSERT_TRUE(scratch.autoTimeSyncEnabled);
+    // Extended boot/reset startupScreen choices round-trip cleanly and invalid choices are rejected.
+    for (const auto pair : {
+             std::pair<const char*, StartupScreen>{"clock", StartupScreen::kClock},
+             std::pair<const char*, StartupScreen>{"weather", StartupScreen::kWeather},
+             std::pair<const char*, StartupScreen>{"files", StartupScreen::kFiles},
+         }) {
+        char patch[48];
+        std::snprintf(patch, sizeof(patch), R"({"startupScreen":"%s"})", pair.first);
+        TEST_ASSERT_TRUE(applyConfigPatchJson(patch, scratch));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(pair.second), scratch.startupScreen);
+        gOutLen = 0;
+        gOut[0] = '\0';
+        ChunkedJsonWriter<64> writer;
+        writer.begin(captureSink, nullptr);
+        TEST_ASSERT_TRUE(services::writePublicConfigJson(scratch, writer));
+        TEST_ASSERT_TRUE(writer.finish());
+        char got[24]{};
+        TEST_ASSERT_TRUE(services::jsonFindString(gOut, "startupScreen", got, sizeof(got)));
+        TEST_ASSERT_EQUAL_STRING(pair.first, got);
+    }
+    TEST_ASSERT_FALSE(applyConfigPatchJson(R"({"startupScreen":"settings"})", scratch));
     // Legacy enum alias remains parseable, but canonical field names only are accepted by API.
     TEST_ASSERT_TRUE(applyConfigPatchJson(R"({"timeRegion":"Europe/Berlin"})", scratch));
     TEST_ASSERT_FALSE(applyConfigPatchJson(R"({"fontPixelSize":16})", scratch));

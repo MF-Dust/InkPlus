@@ -19,7 +19,7 @@ export type SdMaxFrequency = "4mhz" | "1mhz" | "400khz";
 export type WeatherProvider = "seniverse" | "amap" | "custom_http" | "xiaomi";
 export type LocaleId = "zh-CN" | "en";
 export type FileManagerMode = "directory" | "simple";
-export type StartupScreen = "launcher" | "reader" | "last";
+export type StartupScreen = "launcher" | "reader" | "last" | "clock" | "weather" | "files";
 
 export interface PublicConfig {
   readingFontSizePx: number;
@@ -220,7 +220,7 @@ export const CONFIG_FIELD_SPECS: readonly ConfigFieldSpec[] = [
   { id: "locale", type: "choice", access: "public", group: "system", defaultValue: "zh-CN", choices: ["zh-CN", "en"], preserveOnReset: true },
   { id: "fileManagerMode", type: "choice", access: "public", group: "system", defaultValue: "simple", choices: ["directory", "simple"] },
   { id: "showSystemFilesEnabled", type: "bool", access: "public", group: "system", defaultValue: false },
-  { id: "startupScreen", type: "choice", access: "public", group: "system", defaultValue: "launcher", choices: ["launcher", "reader", "last"] },
+  { id: "startupScreen", type: "choice", access: "public", group: "system", defaultValue: "launcher", choices: ["launcher", "reader", "last", "clock", "weather", "files"] },
   { id: "lastApp", type: "u8", access: "internal", group: "internal", defaultValue: 0, min: 0, max: 4 },
   { id: "lastBookPath", type: "text", access: "internal", group: "internal", defaultValue: "", maxLength: 239, preserveOnReset: true },
   { id: "lastBookOffset", type: "u32", access: "internal", group: "internal", defaultValue: 0, min: 0, max: 4294967295, preserveOnReset: true },

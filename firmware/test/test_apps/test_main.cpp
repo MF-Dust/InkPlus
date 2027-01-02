@@ -6920,9 +6920,66 @@ void test_files_open_long_utf8_book_path_and_config_roundtrip() {
     TEST_ASSERT_EQUAL_STRING("", loaded.lastBookPath);
 }
 
+void test_settings_startup_screen_direct_options() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    runtime::AppRuntime rt;
+    rt.init(&vfs, core::kCapWifi);
+    apps::registerAllApps(rt);
+    rt.start({0, 0, 296, 128}, 1000u);
+    auto act = [&](core::Action a) {
+        rt.dispatchEvent(core::Event::makeAction(a, 1000u));
+        rt.processCommands();
+    };
+
+    rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
+    rt.processCommands();
+    // Group 4: System & Hardware -> item 1: StartupScreen
+    for (int i = 0; i < 4; ++i) act(core::Action::kNext);
+    act(core::Action::kConfirm);
+    act(core::Action::kNext);
+
+    const services::StartupScreen targets[] = {
+        services::StartupScreen::kClock,
+        services::StartupScreen::kWeather,
+        services::StartupScreen::kFiles,
+    };
+    const services::i18n::StrId expectedLabels[] = {
+        services::i18n::StrId::kClockTitle,
+        services::i18n::StrId::kWeatherTitle,
+        services::i18n::StrId::kFilesTitle,
+    };
+    for (size_t idx = 0; idx < 3u; ++idx) {
+        const auto target = targets[idx];
+        act(core::Action::kConfirm);  // open OptionPicker
+        auto* ov = rt.compositor().activeOverlay();
+        TEST_ASSERT_NOT_NULL(ov);
+        // Move from current selection to target index (3, 4, or 5)
+        const uint8_t cur = rt.config().startupScreen < 6u ? rt.config().startupScreen : 0u;
+        for (int step = cur; step < static_cast<int>(target); ++step) act(core::Action::kNext);
+        act(core::Action::kConfirm);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(target), rt.config().startupScreen);
+        services::Config loaded{};
+        services::configInitDefaults(loaded);
+        TEST_ASSERT_TRUE(services::ConfigStore::load(vfs, loaded));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(target), loaded.startupScreen);
+
+        gfx::StaticFramebuffer<296, 128> fb;
+        gfx::Canvas canvas = fb.makeCanvas();
+        gfx::EmergencyFont font;
+        gfx::FontRenderer renderer(&font, &font);
+        rt.topScreen()->render(canvas, renderer, {0, 0, 296, 128}, {0, 0, 296, 128});
+        const char* expected = services::i18n::tr(
+            services::i18n::langFromConfig(rt.config().locale), expectedLabels[idx]);
+        TEST_ASSERT_TRUE(expected != nullptr && expected[0] != '\0');
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_toc_fast_paging_and_window_navigation);
+    RUN_TEST(test_settings_startup_screen_direct_options);
     RUN_TEST(test_reader_long_book_io_budget);
     RUN_TEST(test_reader_follows_chapters_across_groups_and_cancels_pending_jump);
     RUN_TEST(test_reader_pending_chapter_jump_releases_tasks_on_io_error_and_suspend);

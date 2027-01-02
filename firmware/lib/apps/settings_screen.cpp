@@ -647,7 +647,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 break;
             case kDlgLayout: commitU8Enum(ctx, lang, ctx.config.readingLayout, v, 4); break;
             case kDlgOrientation: commitU8Enum(ctx, lang, ctx.config.readingOrientation, v, 2); break;
-            case kDlgStartupScreen: commitU8Enum(ctx, lang, ctx.config.startupScreen, v, 3); break;
+            case kDlgStartupScreen: commitU8Enum(ctx, lang, ctx.config.startupScreen, v, 6); break;
             case kDlgRegion: commitU8Enum(ctx, lang, ctx.config.timeRegion, v, 3); break;
             case kDlgRtcChip: commitU8Enum(ctx, lang, ctx.config.rtcChip, v, 2); break;
             case kDlgStandby: commitU8Enum(ctx, lang, ctx.config.standbyMode, v, 4); break;
@@ -1105,13 +1105,16 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     break;
                 }
                 case SettingId::kStartupScreen: {
-                    const char* modes[3] = {
+                    const char* modes[6] = {
                         tr(lang, StrId::kSettingsStartupLauncher),
                         tr(lang, StrId::kSettingsStartupReader),
                         tr(lang, StrId::kSettingsStartupLast),
+                        tr(lang, StrId::kClockTitle),
+                        tr(lang, StrId::kWeatherTitle),
+                        tr(lang, StrId::kFilesTitle),
                     };
-                    openPickerDlg(ctx, lang, kDlgStartupScreen, StrId::kSettingsStartupScreen, modes, 3u,
-                                  ctx.config.startupScreen < 3u ? ctx.config.startupScreen : 0u);
+                    openPickerDlg(ctx, lang, kDlgStartupScreen, StrId::kSettingsStartupScreen, modes, 6u,
+                                  ctx.config.startupScreen < 6u ? ctx.config.startupScreen : 0u);
                     break;
                 }
                 case SettingId::kAutoTurn: {
@@ -1490,14 +1493,24 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     tr(lang, cfg_ && cfg_->timeRegion == 1 ? StrId::kSettingsShanghai :
                              (cfg_ && cfg_->timeRegion == 2) ? StrId::kSettingsBerlin : StrId::kSettingsFixed),
                     gfx::icons::kGlobe16);
-            case SettingId::kStartupScreen:
+            case SettingId::kStartupScreen: {
+                StrId valId = StrId::kSettingsStartupLauncher;
+                if (cfg_) {
+                    switch (static_cast<services::StartupScreen>(cfg_->startupScreen)) {
+                        case services::StartupScreen::kReader: valId = StrId::kSettingsStartupReader; break;
+                        case services::StartupScreen::kLast: valId = StrId::kSettingsStartupLast; break;
+                        case services::StartupScreen::kClock: valId = StrId::kClockTitle; break;
+                        case services::StartupScreen::kWeather: valId = StrId::kWeatherTitle; break;
+                        case services::StartupScreen::kFiles: valId = StrId::kFilesTitle; break;
+                        case services::StartupScreen::kLauncher:
+                        default: break;
+                    }
+                }
                 return uikit::ListItemView::selector(
                     tr(lang, StrId::kSettingsStartupScreen),
-                    cfg_ && cfg_->startupScreen == 2u ? tr(lang, StrId::kSettingsStartupLast)
-                    : (cfg_ && cfg_->startupScreen == 1u)
-                        ? tr(lang, StrId::kSettingsStartupReader)
-                        : tr(lang, StrId::kSettingsStartupLauncher),
+                    tr(lang, valId),
                     gfx::icons::kBookOpen16);
+            }
             case SettingId::kAutoTurn: {
                 const uint16_t sec = autoTurn_ ? autoTurn_->intervalSeconds() : 0u;
                 if (sec == 0u) {

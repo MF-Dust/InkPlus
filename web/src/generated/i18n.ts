@@ -422,6 +422,9 @@ export interface Messages {
     readonly optStartupLauncher: string;
     readonly optStartupReader: string;
     readonly optStartupLast: string;
+    readonly optStartupClock: string;
+    readonly optStartupWeather: string;
+    readonly optStartupFiles: string;
     readonly lblAutoTurn: string;
     readonly lblBatteryDisplay: string;
     readonly optBatIconPercent: string;
@@ -608,7 +611,7 @@ const _STR_KEYS: Record<string, string> = {
   files: "title,desc,sortAsc,sortDesc,moreActions,rootBooks,rootFonts,rootSd,sdUnavailable,bookProgress,bookNoState,mkdirHint,uploadHere,newFolder,search,sortName,sortSize,emptyDir,noMatch,badgeDir,actDownload,actRename,actPurge,mkdirTitle,mkdirPlaceholder,mkdirOk,mkdirFail,renameTitle,renameHint,renameOk,renameFail,downloadFail,cfmPurgeTitle,cfmRmdirTitle,delFail,purged,dropOverlay,loadFail,pathTooLong,invalidPath,renaming,deleting,creatingDir,renamingBtn,readingDir,downloadingNow,autoUtf8,parentDir",
   fonts: "title,pageDesc,desc,nameTooLong,uploadBtn,uploadOk,badgeDefault,badgeInvalid,installSystem,cfmInstallSystemTitle,cfmInstallSystemMsg,installSystemOk,activeReading,activeUi,useReading,useUi,empty,switched,switchFail,switching,installing,installSystemFail,loading",
   standby: "cardTitle,desc,tabMemo,tabWallpaper,memoTitleLbl,memoTitlePh,memoBodyLbl,memoBodyPh,memoQrLbl,memoQrPh,memoSaveBtn,memoSaved,memoSaveFail,memoHint,memoOverLimit,wallPickBtn,wallDitherLbl,wallOptAtkinson,wallOptFs,wallOptBayer,wallThresholdLbl,wallInvertLbl,wallUploadBtn,wallClearBtn,wallUploaded,wallUploadFail,wallCleared,wallEmptyHint,cfmWallClearTitle,cfmWallClearMsg,wallSaveBtn,wallSavingBtn,memoSavingBtn,wallClearFail,wallFitLbl,wallFitCover,wallFitContain",
-  settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblFlipDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssRelayHint,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssErrRelay,rssErrKey,rssMissing,rssLimit,rssErrName,rssErrUrl,rssUp,rssDown,rssEdit,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintFlipDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
+  settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblFlipDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,optStartupClock,optStartupWeather,optStartupFiles,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssRelayHint,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssErrRelay,rssErrKey,rssMissing,rssLimit,rssErrName,rssErrUrl,rssUp,rssDown,rssEdit,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintFlipDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
   ota: "title,desc,unsupportedEsp8266,pickBtn,startBtn,cfmTitle,ok,verifying,startBusy",
   aria: "sidebar,primaryNav,mobileNav,clearSearch",
   errors: "badRequest,unauthorized,csrfRequired,forbiddenPath,notFound,methodNotAllowed,crossMount,rateLimited,internal,unsupported,networkError,timeout,aborted",
@@ -990,10 +993,13 @@ export const I18N: Record<LocaleCode, Messages> = {
       "进入待机",
       "开启传书模式",
       "立即全刷",
-      "开机界面",
+      "开机 / 复位界面",
       "主界面",
       "继续阅读",
       "恢复上次功能",
+      "时钟",
+      "天气",
+      "文件",
       "自动翻页间隔",
       "顶栏电量样式",
       "图标 + 百分比",
@@ -1091,7 +1097,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "挂载失败时可能向下阶梯降频。",
       "目录模式按路径浏览；简易模式按存储分区组织。",
       "开启后在文件管理器中显示隐藏文件、点文件与系统目录（仍隔离内部 /etc、/usr、/var）。",
-      "开机默认进入的界面；上次功能仅记录阅读、文件、时钟与天气。",
+      "开机或按下复位键唤醒后默认进入的界面；恢复上次功能仅记录阅读、文件、时钟与天气。",
       "留空并保存会取消选择，已保存的网络仍会保留。",
       "留空时沿用该网络的密码。新网络留空表示无需密码。",
       "自动连接已选 Wi-Fi",
@@ -1556,10 +1562,13 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Enter Standby",
       "Start TransferMode",
       "Full Clean Now",
-      "Startup Screen",
+      "Boot / Reset Screen",
       "Launcher",
       "Resume Reading",
       "Resume Last Screen",
+      "Clock",
+      "Weather",
+      "Files",
       "Auto Turn Interval",
       "Battery Display",
       "Icon + %",
@@ -1657,7 +1666,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Mounting may step down to a lower clock if needed.",
       "Directory browses by path; Simple organizes by storage partitions.",
       "Show dotfiles, FAT hidden/system entries, and OS system folders in the file manager (/etc, /usr, /var stay isolated).",
-      "Screen opened on boot; Last Screen records only Reader, Files, Clock, and Weather.",
+      "Screen opened on boot or reset wake; Resume Last Screen records only Reader, Files, Clock, and Weather.",
       "Save a blank name to clear the selection and keep all saved networks.",
       "Leave blank to reuse this network's password or add a new open network.",
       "Auto-Connect Selected Wi-Fi",

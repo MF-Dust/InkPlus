@@ -288,8 +288,15 @@ void AppRuntime::start(core::Rect viewport, uint32_t nowMs) {
 
     const auto mode = static_cast<services::StartupScreen>(config_.startupScreen);
     core::AppId target = core::AppId::kLauncher;
-    if (mode == services::StartupScreen::kReader) target = core::AppId::kReader;
-    if (mode == services::StartupScreen::kLast) target = static_cast<core::AppId>(config_.lastApp);
+    switch (mode) {
+        case services::StartupScreen::kReader: target = core::AppId::kReader; break;
+        case services::StartupScreen::kLast: target = static_cast<core::AppId>(config_.lastApp); break;
+        case services::StartupScreen::kClock: target = core::AppId::kClock; break;
+        case services::StartupScreen::kWeather: target = core::AppId::kWeather; break;
+        case services::StartupScreen::kFiles: target = core::AppId::kFiles; break;
+        case services::StartupScreen::kLauncher:
+        default: break;
+    }
     const auto* mod = registry_.find(target);
     if (!mod || (mod->requiredCaps & state_.boardCaps) != mod->requiredCaps) return;
     switch (target) {

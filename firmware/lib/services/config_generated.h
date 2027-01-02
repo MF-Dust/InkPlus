@@ -89,6 +89,9 @@ enum class StartupScreen : uint8_t {
     kLauncher = 0u,
     kReader = 1u,
     kLast = 2u,
+    kClock = 3u,
+    kWeather = 4u,
+    kFiles = 5u,
 };
 
 // Zero-initializable runtime configuration struct.

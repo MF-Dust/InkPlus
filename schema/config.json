@@ -490,9 +490,12 @@
       "choices": [
         { "name": "launcher", "cppName": "kLauncher", "value": 0 },
         { "name": "reader", "cppName": "kReader", "value": 1 },
-        { "name": "last", "cppName": "kLast", "value": 2 }
+        { "name": "last", "cppName": "kLast", "value": 2 },
+        { "name": "clock", "cppName": "kClock", "value": 3 },
+        { "name": "weather", "cppName": "kWeather", "value": 4 },
+        { "name": "files", "cppName": "kFiles", "value": 5 }
       ],
-      "description": "Initial Screen presented after cold boot."
+      "description": "Initial Screen presented after boot or reset wake."
     },
     {
       "id": "lastApp",

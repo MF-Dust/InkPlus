@@ -50,7 +50,7 @@ public:
     void init(vfs::MountTable* vfs, core::BoardCaps caps, const RuntimeHooks& hooks = {});
     bool registerApp(const AppModuleDescriptor& desc) { return registry_.registerModule(desc); }
 
-    // Boot onto startupScreen (launcher or reader if lastBookPath exists).
+    // Boot onto startupScreen (launcher, reader if lastBookPath exists, clock, weather, files, or last).
     void start(core::Rect viewport, uint32_t nowMs);
 
     // Core 5-step runtime loop primitives:

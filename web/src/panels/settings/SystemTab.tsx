@@ -23,6 +23,9 @@ export function SystemTab({ t, draft, setField }: SettingsFormProps) {
         hint={t.settings.hintStartupScreen}
         options={[
           { value: 'launcher', label: t.settings.optStartupLauncher },
+          { value: 'clock', label: t.settings.optStartupClock },
+          { value: 'weather', label: t.settings.optStartupWeather },
+          { value: 'files', label: t.settings.optStartupFiles },
           { value: 'reader', label: t.settings.optStartupReader },
           { value: 'last', label: t.settings.optStartupLast },
         ]}

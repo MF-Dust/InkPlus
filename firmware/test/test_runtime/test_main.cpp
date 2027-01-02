@@ -1402,10 +1402,45 @@ void test_portrait_return_with_fresh_canvas() {
     verify_portrait_return_with_fresh_canvas<400, 300>();
 }
 
+void test_startup_screen_direct_targets() {
+    MemBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    constexpr core::Rect vp{0, 0, 296, 128};
+    const struct Case {
+        services::StartupScreen startup;
+        core::AppId expected;
+    } kCases[] = {
+        {services::StartupScreen::kClock, core::AppId::kClock},
+        {services::StartupScreen::kWeather, core::AppId::kWeather},
+        {services::StartupScreen::kFiles, core::AppId::kFiles},
+    };
+    for (const auto& c : kCases) {
+        runtime::AppRuntime rt;
+        rt.init(&vfs, core::kCapWifi);
+        apps::registerAllApps(rt);
+        rt.config().startupScreen = static_cast<uint8_t>(c.startup);
+        rt.config().lastApp = static_cast<uint8_t>(core::AppId::kLauncher);
+        rt.start(vp, 1000u);
+        TEST_ASSERT_NOT_NULL(rt.topScreen());
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(c.expected),
+                                static_cast<uint8_t>(rt.topScreen()->appId()));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher), rt.config().lastApp);
+        rt.tick(7000u);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher), rt.config().lastApp);
+        rt.commands().push(core::Command::simple(core::CommandType::kPopScreen));
+        rt.processCommands();
+        TEST_ASSERT_NOT_NULL(rt.topScreen());
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(core::AppId::kLauncher),
+                                static_cast<uint8_t>(rt.topScreen()->appId()));
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_inkapp_host_contract);
     RUN_TEST(test_portrait_return_with_fresh_canvas);
+    RUN_TEST(test_startup_screen_direct_targets);
     RUN_TEST(test_last_app_debounce_sleep_retry_and_cold_boot);
     RUN_TEST(test_network_badges_and_polarity_redraw);
     RUN_TEST(test_runtime_screen_stack_work_arena_and_idle_sleep);
