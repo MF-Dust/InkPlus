@@ -104,6 +104,7 @@ struct Config {
     char readingFontPath[96];
     char uiFontPath[96];
     uint8_t autoTurnIntervalSeconds;
+    bool displayFlippedEnabled;
     uint16_t fullCleanIntervalPages;
     bool invertDisplayEnabled;
     uint8_t batteryDisplay;  // BatteryDisplay
@@ -170,7 +171,7 @@ struct ConfigFieldMeta {
     bool isString() const { return type == ConfigType::kText || type == ConfigType::kChoice; }
 };
 
-inline constexpr size_t kConfigFieldCount = 47u;
+inline constexpr size_t kConfigFieldCount = 48u;
 
 size_t configFieldCount();
 ConfigFieldMeta configFieldAt(size_t index);

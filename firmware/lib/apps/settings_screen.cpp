@@ -51,6 +51,7 @@ constexpr SettingsScreen::SettingId kGrpReadingItems[] INKSLIP_PROGMEM = {
 constexpr SettingsScreen::SettingId kGrpDisplayItems[] INKSLIP_PROGMEM = {
     SettingsScreen::SettingId::kFullCleanEvery,
     SettingsScreen::SettingId::kInvertDisplay,
+    SettingsScreen::SettingId::kFlipDisplay,
     SettingsScreen::SettingId::kBatteryDisplay,
     SettingsScreen::SettingId::kBarClock,
     SettingsScreen::SettingId::kBarStorage,
@@ -91,6 +92,7 @@ constexpr SettingsScreen::SettingId kGrpSystemItems[] INKSLIP_PROGMEM = {
     SettingsScreen::SettingId::kClearCache,
     SettingsScreen::SettingId::kHardwareInfo,
     SettingsScreen::SettingId::kSoftwareInfo,
+    SettingsScreen::SettingId::kDiagnostics,
     SettingsScreen::SettingId::kResetDefaults,
 };
 constexpr SettingsScreen::SettingId kGrpNetworkItems[] INKSLIP_PROGMEM = {
@@ -335,6 +337,8 @@ constexpr BoolSettingDef kBoolSettings[] INKSLIP_PROGMEM = {
      services::i18n::StrId::kSettingsKinsoku, gfx::icons::kType16},
     {SettingsScreen::SettingId::kInvertDisplay, offsetof(services::Config, invertDisplayEnabled),
      services::i18n::StrId::kSettingsInvertDisplay, gfx::icons::kMoon16},
+    {SettingsScreen::SettingId::kFlipDisplay, offsetof(services::Config, displayFlippedEnabled),
+     services::i18n::StrId::kSettingsFlipDisplay, gfx::icons::kRotateCcw16},
     {SettingsScreen::SettingId::kLowPowerIdle, offsetof(services::Config, lowPowerIdleEnabled),
      services::i18n::StrId::kSettingsLowPowerIdle, gfx::icons::kPower16},
     {SettingsScreen::SettingId::kSdEnabled, offsetof(services::Config, sdEnabled),
@@ -372,6 +376,7 @@ const char* SettingsScreen::barTitle() const {
     const auto lang = activeLang(cfg_);
     if (infoPage_ == 1u) return services::i18n::tr(lang, services::i18n::StrId::kDeviceHwTitle);
     if (infoPage_ == 2u) return services::i18n::tr(lang, services::i18n::StrId::kDeviceSwTitle);
+    if (infoPage_ == 3u) return services::i18n::tr(lang, services::i18n::StrId::kDeviceDiagTitle);
     if (activeGroup_ >= 0 && activeGroup_ < static_cast<int8_t>(kGroupCount)) {
         return services::i18n::tr(lang, readSettingsGroup(static_cast<uint8_t>(activeGroup_)).titleId);
     }
@@ -381,6 +386,7 @@ const char* SettingsScreen::barTitle() const {
 uint16_t SettingsScreen::activeItemCount() const {
     if (infoPage_ == 1u) return 19u;
     if (infoPage_ == 2u) return 17u;
+    if (infoPage_ == 3u) return 19u;
     if (infoPage_ != 0u) return 0u;
     if (activeGroup_ >= 0 && activeGroup_ < static_cast<int8_t>(kGroupCount)) {
         return readSettingsGroup(static_cast<uint8_t>(activeGroup_)).count;
@@ -424,7 +430,7 @@ void SettingsScreen::onResume(runtime::ScreenContext& ctx) {
 void SettingsScreen::refreshInfoStats(runtime::ScreenContext& ctx) {
     uptimeSecs_ = ctx.state.nowMs / 1000u;
     services::DiagnosticsSnapshot snap{};
-    if (ctx.updateDiagnostics(snap)) {
+    if (ctx.updateDiagnostics(snap, infoPage_ == 3u)) {
         resetReason_ = static_cast<uint8_t>(snap.resetReason);
         freeHeapKb_ = snap.memory.freeHeapBytes / 1024u;
         maxBlockKb_ = snap.memory.largestFreeBlockBytes / 1024u;
@@ -436,9 +442,23 @@ void SettingsScreen::refreshInfoStats(runtime::ScreenContext& ctx) {
         fullRefreshes_ = snap.fullRefreshes;
         panelFailures_ = snap.panelFailures;
         cmdOverflows_ = snap.commandQueueOverflows;
+        sdMountKhz_ = static_cast<uint16_t>(snap.sdMountHz / 1000u);
+        panelTimeouts_ = snap.panelTimeouts;
+        batMv_ = snap.probeBatMv;
+        staleDropped_ = static_cast<uint16_t>(snap.staleEventsDropped > 65535u ? 65535u : snap.staleEventsDropped);
+        tempTenths_ = snap.probeTempTenths;
+        humiPct_ = snap.probeHumiPct;
+        rtcStatus_ = snap.rtcStatus;
+        rtcI2cErr_ = snap.rtcI2cErr;
+        rtcMarker_ = snap.rtcMarker;
+        rtcFlags_ = snap.rtcFlags;
+        rtcControl_ = snap.rtcControl;
+        rightKeyPin_ = snap.rightKeyPin;
+        keyDownMask_ = snap.keyDownMask;
+        diagFlags_ = snap.diagFlags;
     }
 
-    if (infoPage_ != 1u) return;
+    if (infoPage_ != 1u && infoPage_ != 3u) return;
     partCount_ = 0u;
     uint64_t sdTotalBytes = 0u;
     uint64_t sdFreeBytes = 0u;
@@ -512,7 +532,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             for (uint16_t i = 0u; i < activeItemCount(); ++i) {
                 const SettingId id = settingAt(i);
                 if ((closedPage == 1u && id == SettingId::kHardwareInfo) ||
-                    (closedPage == 2u && id == SettingId::kSoftwareInfo)) {
+                    (closedPage == 2u && id == SettingId::kSoftwareInfo) ||
+                    (closedPage == 3u && id == SettingId::kDiagnostics)) {
                     target = i;
                     break;
                 }
@@ -1120,6 +1141,9 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 case SettingId::kSoftwareInfo:
                     enterInfoPage(2u, ctx);
                     break;
+                case SettingId::kDiagnostics:
+                    enterInfoPage(3u, ctx);
+                    break;
                 default:
                     break;
             }
@@ -1152,6 +1176,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const int16_t mid = area.y + area.h / 2;
         const uint8_t* icon = infoPage_ == 1u ? gfx::icons::kCpu16 :
                               infoPage_ == 2u ? gfx::icons::kInfo16 :
+                              infoPage_ == 3u ? gfx::icons::kGauge16 :
                               readSettingsGroup(static_cast<uint8_t>(activeGroup_)).icon16;
         canvas.drawVLine(area.x - 2, area.y + 5, area.h - 10, true);
         canvas.drawBitmap1BppProgmem(viewport.x + width / 2 - 8, mid - 30, icon, 16, 16, true);
@@ -1484,9 +1509,12 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 return uikit::ListItemView::navigation(tr(lang, StrId::kDeviceHwTitle), nullptr,
                                                        gfx::icons::kCpu16);
             case SettingId::kSoftwareInfo:
-            default:
                 return uikit::ListItemView::navigation(tr(lang, StrId::kDeviceSwTitle), nullptr,
                                                        gfx::icons::kInfo16);
+            case SettingId::kDiagnostics:
+            default:
+                return uikit::ListItemView::navigation(tr(lang, StrId::kDeviceDiagTitle), nullptr,
+                                                       gfx::icons::kGauge16);
         }
     }, false);
 }
@@ -1505,6 +1533,124 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
         auxBuf[auxCap - 1u] = '\0';
         return auxBuf;
     };
+
+    if (infoPage_ == 3u) {
+        auto formatKb = [&](uint32_t kb, bool valid) {
+            if (valid) {
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%u KB"), static_cast<unsigned>(kb));
+            }
+        };
+        auto formatCount = [&](uint32_t v) {
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%u"), static_cast<unsigned>(v));
+        };
+        switch (index) {
+            case 0: {
+                const char* st = "INV";
+                switch (static_cast<telemetry::RtcStatus>(rtcStatus_)) {
+                    case telemetry::RtcStatus::Ok: st = "OK"; break;
+                    case telemetry::RtcStatus::Io: st = "IO"; break;
+                    case telemetry::RtcStatus::LostPower: st = "VLF"; break;
+                    case telemetry::RtcStatus::Stopped: st = "STOP"; break;
+                    case telemetry::RtcStatus::NoMarker: st = "NOMK"; break;
+                    case telemetry::RtcStatus::BusBusy: st = "BUSY"; break;
+                    default: break;
+                }
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%s e=%u"), st, static_cast<unsigned>(rtcI2cErr_));
+                return {tr(lang, StrId::kDeviceDiagRtcStat), valBuf, nullptr, false, false};
+            }
+            case 1:
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("m=%02X f=%02X c=%02X"),
+                                   static_cast<unsigned>(rtcMarker_), static_cast<unsigned>(rtcFlags_),
+                                   static_cast<unsigned>(rtcControl_));
+                return {tr(lang, StrId::kDeviceDiagRtcReg), valBuf, nullptr, false, false};
+            case 2:
+                if (state_ && state_->timeValid) {
+                    const auto dt = telemetry::DateTime::fromSeconds(state_->utcSeconds);
+#if defined(INKSLIP_INKAPP_DEVICE)
+                    INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%02u-%02u %02u:%02u T%u"),
+                                       static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day),
+                                       static_cast<unsigned>(dt.hour), static_cast<unsigned>(dt.minute),
+                                       static_cast<unsigned>(state_->tlsClockTrusted ? 1u : 0u));
+#else
+                    INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%02u-%02u %02u:%02u"),
+                                       static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day),
+                                       static_cast<unsigned>(dt.hour), static_cast<unsigned>(dt.minute));
+#endif
+                }
+                return {tr(lang, StrId::kDeviceDiagUtc), valBuf, nullptr, false, false};
+            case 3:
+                if (diagFlags_ & services::kDiagShtOk) {
+                    char tbuf[12];
+                    services::WeatherStore::formatTenths(tempTenths_, tbuf, sizeof(tbuf));
+                    INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%sC %u%%"),
+                                       tbuf, static_cast<unsigned>(humiPct_));
+                } else {
+                    INKSLIP_PGM_STRNCPY(valBuf, INKSLIP_PSTR("ERR"), valCap - 1u);
+                }
+                return {tr(lang, StrId::kDeviceDiagSht), valBuf, nullptr, false, false};
+            case 4:
+                if (diagFlags_ & services::kDiagAdcOk) {
+                    INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%umV"), static_cast<unsigned>(batMv_));
+                } else {
+                    INKSLIP_PGM_STRNCPY(valBuf, INKSLIP_PSTR("ERR"), valCap - 1u);
+                }
+                return {tr(lang, StrId::kDeviceDiagAdc), valBuf, nullptr, false, false};
+            case 5:
+                return {tr(lang, StrId::kDeviceSdCard),
+                        tr(lang, state_ && state_->sdMounted ? StrId::kDeviceCardPresent
+                                                             : StrId::kDeviceCardAbsent),
+                        nullptr, false, false};
+            case 6:
+                if (sdMountKhz_ > 0u) {
+                    INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%ukHz"), static_cast<unsigned>(sdMountKhz_));
+                }
+                return {tr(lang, StrId::kDeviceDiagSdHz), valBuf, nullptr, false, false};
+            case 7:
+                formatCount(partCount_);
+                return {tr(lang, StrId::kDeviceSdParts), valBuf, nullptr, false, false};
+            case 8:
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%s to=%u"),
+                                   (diagFlags_ & services::kDiagPanelBusy) ? "BUSY" : "IDLE",
+                                   static_cast<unsigned>(panelTimeouts_));
+                return {tr(lang, StrId::kDeviceDiagPanel), valBuf, nullptr, false, false};
+            case 9:
+                formatCount(partialRefreshes_);
+                return {tr(lang, StrId::kDevicePartialRef), valBuf, nullptr, false, false};
+            case 10:
+                formatCount(fullRefreshes_);
+                return {tr(lang, StrId::kDeviceFullRef), valBuf, nullptr, false, false};
+            case 11:
+                formatCount(panelFailures_);
+                return {tr(lang, StrId::kDevicePanelFail), valBuf, nullptr, false, false};
+            case 12:
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%s"),
+                                   rightKeyPin_ == 3u ? "GPIO3" : (rightKeyPin_ == 5u ? "GPIO5" : "AUTO"));
+                return {tr(lang, StrId::kSettingsRightKeyPin), valBuf, nullptr, false, false};
+            case 13:
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("M%u R%u A%u"),
+                                   static_cast<unsigned>((keyDownMask_ & 1u) != 0u),
+                                   static_cast<unsigned>((keyDownMask_ & 2u) != 0u),
+                                   static_cast<unsigned>((keyDownMask_ & 0x0Cu) != 0u));
+                return {tr(lang, StrId::kDeviceDiagKeys), valBuf, nullptr, false, false};
+            case 14:
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("s=%u q=%u"),
+                                   static_cast<unsigned>(staleDropped_),
+                                   static_cast<unsigned>(cmdOverflows_));
+                return {tr(lang, StrId::kDeviceDiagStale), valBuf, nullptr, false, false};
+            case 15:
+                formatKb(freeHeapKb_, heapValid_);
+                return {tr(lang, StrId::kDeviceFreeHeap), valBuf, nullptr, false, false};
+            case 16:
+                formatKb(maxBlockKb_, heapValid_);
+                return {tr(lang, StrId::kDeviceMaxBlock), valBuf, nullptr, false, false};
+            case 17:
+                formatKb(minHeapKb_, heapValid_);
+                return {tr(lang, StrId::kDeviceMinHeap), valBuf, nullptr, false, false};
+            default:
+                formatKb(stackKb_, stackValid_);
+                return {tr(lang, StrId::kDeviceStackFree), valBuf, nullptr, false, false};
+        }
+    }
 
     if (infoPage_ == 1u) {
         const auto& bi = state_ ? state_->boardInfo : runtime::BoardInfo{};

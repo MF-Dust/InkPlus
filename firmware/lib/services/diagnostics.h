@@ -59,6 +59,14 @@ constexpr const char* resetReasonTag(ResetReason r) {
     }
 }
 
+// Diag flags for DiagnosticsSnapshot::diagFlags.
+enum DiagFlag : uint8_t {
+    kDiagPanelBusy = 1u << 0,
+    kDiagShtOk = 1u << 1,
+    kDiagAdcOk = 1u << 2,
+    kDiagRtcLive = 1u << 3,
+};
+
 // Lightweight RAM-only runtime diagnostics snapshot (zero heap, zero periodic Flash wear).
 struct DiagnosticsSnapshot {
     ResetReason resetReason = ResetReason::kUnknown;
@@ -73,6 +81,20 @@ struct DiagnosticsSnapshot {
     uint32_t panelFailures = 0u;
     uint32_t readingRunSeconds = 0u;
     uint32_t readingRunPages = 0u;
+    uint32_t sdMountHz = 0u;
+    uint32_t panelBusyMs = 0u;
+    uint16_t panelTimeouts = 0u;
+    int16_t probeTempTenths = 0;
+    uint16_t probeBatMv = 0u;
+    uint8_t probeHumiPct = 0u;
+    uint8_t rightKeyPin = 0u;
+    uint8_t keyDownMask = 0u;
+    uint8_t diagFlags = 0u;
+    uint8_t rtcStatus = 0u;
+    uint8_t rtcI2cErr = 0u;
+    uint8_t rtcMarker = 0u;
+    uint8_t rtcFlags = 0u;
+    uint8_t rtcControl = 0u;
 };
 
 }  // namespace services

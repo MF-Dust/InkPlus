@@ -425,13 +425,14 @@ void test_config_patch_validates_types_access_and_ranges() {
     configInitDefaults(cfg);
     Config scratch = cfg;
     TEST_ASSERT_TRUE(applyConfigPatchJson(
-        "{\"readingFontSizePx\":20,\"readingLayout\":\"compact\",\"invertDisplayEnabled\":true,"
+        "{\"readingFontSizePx\":20,\"readingLayout\":\"compact\",\"invertDisplayEnabled\":true,\"displayFlippedEnabled\":true,"
         "\"utcOffsetMinutes\":-300,\"wifiSsid\":\"MyAP\",\"wifiPassword\":\"p@ss\","
         "\"wifiAutoConnectEnabled\":false}",
         scratch));
     TEST_ASSERT_EQUAL_UINT8(20u, scratch.readingFontSizePx);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(LayoutPreset::kCompact), scratch.readingLayout);
     TEST_ASSERT_TRUE(scratch.invertDisplayEnabled);
+    TEST_ASSERT_TRUE(scratch.displayFlippedEnabled);
     TEST_ASSERT_EQUAL_INT16(-300, scratch.utcOffsetMinutes);
     TEST_ASSERT_EQUAL_STRING("MyAP", scratch.wifiSsid);
     TEST_ASSERT_EQUAL_STRING("p@ss", scratch.wifiPassword);
@@ -471,6 +472,7 @@ void test_config_patch_validates_types_access_and_ranges() {
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"readingFontSizePx\":13}", scratch));       // not in allowedValues
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"readingFontSizePx\":\"16\"}", scratch));   // wrong JSON type
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"invertDisplayEnabled\":1}", scratch));        // bool expected
+    TEST_ASSERT_FALSE(applyConfigPatchJson("{\"displayFlippedEnabled\":1}", scratch));       // bool expected
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"utcOffsetMinutes\":900}", scratch));   // > 840
     TEST_ASSERT_FALSE(applyConfigPatchJson("{\"wifiSsid\":\"line1\\nline2\"}", scratch));  // newline in config text
 }

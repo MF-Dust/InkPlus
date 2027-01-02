@@ -31,6 +31,7 @@ export interface PublicConfig {
   readingFontPath: string;
   uiFontPath: string;
   autoTurnIntervalSeconds: number;
+  displayFlippedEnabled: boolean;
   fullCleanIntervalPages: number;
   invertDisplayEnabled: boolean;
   batteryDisplay: BatteryDisplay;
@@ -76,6 +77,7 @@ export interface ConfigPatch {
   readingFontPath?: string;
   uiFontPath?: string;
   autoTurnIntervalSeconds?: number;
+  displayFlippedEnabled?: boolean;
   fullCleanIntervalPages?: number;
   invertDisplayEnabled?: boolean;
   batteryDisplay?: BatteryDisplay;
@@ -123,6 +125,7 @@ export const PUBLIC_CONFIG_DEFAULTS: PublicConfig = {
   readingFontPath: "",
   uiFontPath: "",
   autoTurnIntervalSeconds: 0,
+  displayFlippedEnabled: false,
   fullCleanIntervalPages: 10,
   invertDisplayEnabled: false,
   batteryDisplay: "icon_percent",
@@ -182,6 +185,7 @@ export const CONFIG_FIELD_SPECS: readonly ConfigFieldSpec[] = [
   { id: "readingFontPath", type: "text", access: "public", group: "reading", defaultValue: "", maxLength: 95 },
   { id: "uiFontPath", type: "text", access: "public", group: "reading", defaultValue: "", maxLength: 95 },
   { id: "autoTurnIntervalSeconds", type: "u8", access: "public", group: "reading", defaultValue: 0, min: 0, max: 120, allowedValues: [0, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105, 110, 115, 120] },
+  { id: "displayFlippedEnabled", type: "bool", access: "public", group: "display", defaultValue: false },
   { id: "fullCleanIntervalPages", type: "u16", access: "public", group: "display", defaultValue: 10, min: 1, max: 100 },
   { id: "invertDisplayEnabled", type: "bool", access: "public", group: "display", defaultValue: false },
   { id: "batteryDisplay", type: "choice", access: "public", group: "display", defaultValue: "icon_percent", choices: ["icon_percent", "icon", "percent", "voltage"] },

@@ -37,6 +37,8 @@ void test_config_bss_and_defaults() {
     TEST_ASSERT_TRUE(gStaticConfig.readerStatusBarEnabled);
     TEST_ASSERT_EQUAL_UINT16(10u, gStaticConfig.fullCleanIntervalPages);
     TEST_ASSERT_FALSE(gStaticConfig.invertDisplayEnabled);
+    TEST_ASSERT_FALSE(gStaticConfig.displayFlippedEnabled);
+    TEST_ASSERT_EQUAL_UINT32(772u, static_cast<uint32_t>(sizeof(services::Config)));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::StartupScreen::kLauncher), gStaticConfig.startupScreen);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::StandbyMode::kProgressCard), gStaticConfig.standbyMode);
     TEST_ASSERT_EQUAL_UINT16(10u, gStaticConfig.autoSleepMinutes);

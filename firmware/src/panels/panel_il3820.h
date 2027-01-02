@@ -10,23 +10,38 @@ namespace panels {
 inline bool mapDirtyToPhysicalWindow(uint16_t fbWidth, uint16_t fbHeight,
                                      uint16_t physWidth, uint16_t physHeight,
                                      bool portrait, core::Rect dirty,
-                                     uint16_t& px, uint16_t& py, uint16_t& pw, uint16_t& ph) {
+                                     uint16_t& px, uint16_t& py, uint16_t& pw, uint16_t& ph,
+                                     bool flipped = false) {
     if (dirty.empty() || fbWidth == 0u || fbHeight == 0u) return false;
-    int32_t x0, x1, y0, y1;
+    int32_t rx0, rx1, ry0, ry1;
     if (!portrait) {
-        x0 = (dirty.y) & ~7;
-        x1 = (dirty.bottom() + 7) & ~7;
-        y0 = static_cast<int32_t>(fbWidth) - dirty.right();
-        y1 = static_cast<int32_t>(fbWidth) - dirty.x;
+        rx0 = dirty.y;
+        rx1 = dirty.bottom();
+        ry0 = static_cast<int32_t>(fbWidth) - dirty.right();
+        ry1 = static_cast<int32_t>(fbWidth) - dirty.x;
     } else {
         // Canvas rotates logical (lx, ly) -> fb(ly, fbHeight-1-lx);
         // Panel writes physical (px, py) -> fb(fbWidth-1-py, px).
         // Combined: px = fbHeight-1-lx, py = fbWidth-1-ly.
-        x0 = (static_cast<int32_t>(fbHeight) - dirty.right()) & ~7;
-        x1 = (static_cast<int32_t>(fbHeight) - dirty.x + 7) & ~7;
-        y0 = static_cast<int32_t>(fbWidth) - dirty.bottom();
-        y1 = static_cast<int32_t>(fbWidth) - dirty.y;
+        rx0 = static_cast<int32_t>(fbHeight) - dirty.right();
+        rx1 = static_cast<int32_t>(fbHeight) - dirty.x;
+        ry0 = static_cast<int32_t>(fbWidth) - dirty.bottom();
+        ry1 = static_cast<int32_t>(fbWidth) - dirty.y;
     }
+    if (flipped) {
+        const int32_t fx0 = static_cast<int32_t>(physWidth) - rx1;
+        const int32_t fx1 = static_cast<int32_t>(physWidth) - rx0;
+        const int32_t fy0 = static_cast<int32_t>(physHeight) - ry1;
+        const int32_t fy1 = static_cast<int32_t>(physHeight) - ry0;
+        rx0 = fx0;
+        rx1 = fx1;
+        ry0 = fy0;
+        ry1 = fy1;
+    }
+    int32_t x0 = rx0 & ~7;
+    int32_t x1 = (rx1 + 7) & ~7;
+    int32_t y0 = ry0;
+    int32_t y1 = ry1;
     if (x0 < 0) x0 = 0;
     if (x1 > static_cast<int32_t>(physWidth)) x1 = physWidth;
     if (y0 < 0) y0 = 0;
@@ -51,20 +66,37 @@ public:
     uint32_t lastFlushMs() const { return lastFlushMs_; }
     uint32_t busyMs() const { return busyMs_; }
     uint32_t timeouts() const { return timeouts_; }
-    bool boosterActive() const { return boosterActive_; }
+    bool boosterActive() const { return flag(kFlagBoosterActive); }
     bool init() override;
     bool flush(const uint8_t* framebuffer, uint16_t width, uint16_t height,
                bool portrait, core::RefreshMode mode, core::Rect dirty) override;
-    bool isBusy() const override { return pending_; }
+    bool isBusy() const override { return flag(kFlagPending); }
     bool pollComplete() override;
     bool consumeCompleteError() override;
     void tickIdle(uint32_t nowMs, bool lowPower = false) override;
     bool waitIdle(uint32_t timeoutMs = 4500u);
-    void setInverted(bool inverted) override { requestedInverted_ = inverted; }
+    void setInverted(bool inverted) override { setFlag(kFlagRequestedInverted, inverted); }
+    void setFlipped(bool flipped) override { setFlag(kFlagRequestedFlipped, flipped); }
     void powerOff() override;
     core::Status hibernate() override;
 
 private:
+    static constexpr uint16_t kFlagPending = 1u << 0;
+    static constexpr uint16_t kFlagCompleteError = 1u << 1;
+    static constexpr uint16_t kFlagInitialized = 1u << 2;
+    static constexpr uint16_t kFlagRequestedInverted = 1u << 3;
+    static constexpr uint16_t kFlagInverted = 1u << 4;  // Latched until pollComplete mirrors.
+    static constexpr uint16_t kFlagLastPartial = 1u << 5;
+    static constexpr uint16_t kFlagBoosterActive = 1u << 6;
+    static constexpr uint16_t kFlagRequestedFlipped = 1u << 7;
+    static constexpr uint16_t kFlagFlipped = 1u << 8;   // Latched until pollComplete mirrors.
+
+    bool flag(uint16_t mask) const { return (flags_ & mask) != 0u; }
+    void setFlag(uint16_t mask, bool value) {
+        if (value) flags_ |= mask;
+        else flags_ &= static_cast<uint16_t>(~mask);
+    }
+
     bool resetHardware();
     bool waitBusy(uint32_t timeoutMs = 4000u);
     void sendCommand(uint8_t cmd);
@@ -92,13 +124,7 @@ private:
     uint16_t pendingPy_ = 0;
     uint16_t pendingPw_ = 0;
     uint16_t pendingPh_ = 0;
-    bool pending_ = false;
-    bool completeError_ = false;
-    bool initialized_ = false;
-    bool requestedInverted_ = false;
-    bool inverted_ = false; // Latched until pollComplete mirrors the submitted pixels.
-    bool lastPartial_ = false;
-    bool boosterActive_ = false;
+    uint16_t flags_ = 0;
 };
 
 }  // namespace panels

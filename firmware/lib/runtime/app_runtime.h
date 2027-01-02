@@ -35,6 +35,8 @@ struct RuntimeHooks {
     void (*onRequestWeatherSync)(void* userData, bool manual) = nullptr;
     void (*onConnectWifi)(void* userData) = nullptr;
     void (*onDisconnectWifi)(void* userData) = nullptr;
+    void (*onSampleDiagnostics)(void* userData, services::DiagnosticsSnapshot& out,
+                                bool probeHardware) = nullptr;
 #if defined(INKSLIP_INKAPP_GET)
     inkapp::IHttpGet* inkappGet = nullptr; // Borrowed for the lifetime of AppRuntime.
 #endif
@@ -108,6 +110,7 @@ public:
     size_t stackDepth() const { return stackDepth_; }
     uint32_t activeScreenGeneration() const { return activeScreenGen_; }
     uint32_t staleEventsDropped() const { return staleEventsDropped_; }
+    void recordStaleEventDropped(uint32_t count = 1u) { staleEventsDropped_ += count; }
     uint32_t transitionFailures() const { return transitionFailures_; }
     core::Status lastError() const { return lastError_; }
     uint32_t lastErrorTimestampMs() const { return lastErrorMs_; }
@@ -129,7 +132,8 @@ public:
 
 private:
     ScreenContext makeContext();
-    static void sampleDiagnosticsThunk(void* self, services::DiagnosticsSnapshot& out);
+    static void sampleDiagnosticsThunk(void* self, services::DiagnosticsSnapshot& out,
+                                       bool probeHardware);
     bool persistTop();
     bool saveLastApp();
     void interruptBootRssUpdate();
@@ -184,10 +188,11 @@ private:
     uint32_t lastTickMs_ = 0;
     uint32_t lastAppChangedMs_ = 0;
     uint8_t pendingApp_ = 0;
-    bool lastAppRetry_ = false;
-    bool lastInverted_ = false;
-    bool loadedConfig_ = false;
-    bool sleepRequested_ = false;
+    uint8_t lastAppRetry_ : 1;
+    uint8_t lastInverted_ : 1;
+    uint8_t lastFlipped_ : 1;
+    uint8_t loadedConfig_ : 1;
+    uint8_t sleepRequested_ : 1;
     core::SleepReason sleepReason_ = core::SleepReason::kManual;
     services::PowerState powerState_ = services::PowerState::kActive;
     services::ResetReason resetReason_ = services::ResetReason::kUnknown;

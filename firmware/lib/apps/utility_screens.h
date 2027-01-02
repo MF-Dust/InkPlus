@@ -99,6 +99,7 @@ public:
         kTurnCustom,
         kFullCleanEvery,
         kInvertDisplay,
+        kFlipDisplay,
         kBatteryDisplay,
         kBarClock,
         kBarStorage,
@@ -139,6 +140,7 @@ public:
         kClearCache,
         kHardwareInfo,
         kSoftwareInfo,
+        kDiagnostics,
         kResetDefaults,
     };
 
@@ -208,7 +210,7 @@ private:
     const runtime::AppState* state_ = nullptr;
     core::ISdStorage* sdStorage_ = nullptr;
     int8_t activeGroup_ = -1;       // -1 = category root, 0..kGroupCount-1 = inside group
-    uint8_t infoPage_ = 0u;         // 0 = settings list, 1 = Hardware Info, 2 = Software Info
+    uint8_t infoPage_ = 0u;         // 0 = settings list, 1 = Hardware Info, 2 = Software Info, 3 = Diagnostics
     uint16_t savedGroupFocus_ = 0u;
     uint32_t lfsTotalKb_ = 0u;
     uint32_t lfsFreeKb_ = 0u;
@@ -223,6 +225,20 @@ private:
     uint32_t panelFailures_ = 0u;
     uint32_t cmdOverflows_ = 0u;
     uint32_t uptimeSecs_ = 0u;
+    uint16_t sdMountKhz_ = 0u;
+    uint16_t panelTimeouts_ = 0u;
+    uint16_t batMv_ = 0u;
+    uint16_t staleDropped_ = 0u;
+    int16_t tempTenths_ = 0;
+    uint8_t humiPct_ = 0u;
+    uint8_t rtcStatus_ = 0u;
+    uint8_t rtcI2cErr_ = 0u;
+    uint8_t rtcMarker_ = 0u;
+    uint8_t rtcFlags_ = 0u;
+    uint8_t rtcControl_ = 0u;
+    uint8_t rightKeyPin_ = 0u;
+    uint8_t keyDownMask_ = 0u;
+    uint8_t diagFlags_ = 0u;
     uint8_t partCount_ = 0u;
     uint8_t resetReason_ = 0u;
     bool heapValid_ = false;

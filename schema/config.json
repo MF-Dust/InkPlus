@@ -104,6 +104,15 @@
       "description": "Automatic turn interval, zero disables."
     },
     {
+      "id": "displayFlippedEnabled",
+      "legacyId": "displayFlipped",
+      "type": "bool",
+      "access": "public",
+      "group": "display",
+      "default": false,
+      "description": "Rotate display 180 degrees."
+    },
+    {
       "id": "fullCleanIntervalPages",
       "legacyId": "fullCleanEveryPages",
       "type": "u16",

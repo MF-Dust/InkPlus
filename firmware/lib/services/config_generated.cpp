@@ -108,6 +108,7 @@ static const ConfigFieldMeta kFieldMeta[] INKSLIP_PROGMEM = {
     {"readingFontPath", ConfigAccess::kPublic, ConfigType::kText, 0u, static_cast<uint16_t>(offsetof(Config, readingFontPath)), 0, 96u, nullptr, nullptr, 0u},
     {"uiFontPath", ConfigAccess::kPublic, ConfigType::kText, 0u, static_cast<uint16_t>(offsetof(Config, uiFontPath)), 0, 96u, nullptr, nullptr, 0u},
     {"autoTurnIntervalSeconds", ConfigAccess::kPublic, ConfigType::kU8, 0u, static_cast<uint16_t>(offsetof(Config, autoTurnIntervalSeconds)), 0, 120u, nullptr, kAllowed_autoTurnIntervalSeconds, 24u},
+    {"displayFlippedEnabled", ConfigAccess::kPublic, ConfigType::kBool, 0u, static_cast<uint16_t>(offsetof(Config, displayFlippedEnabled)), 0, 1u, nullptr, nullptr, 0u},
     {"fullCleanIntervalPages", ConfigAccess::kPublic, ConfigType::kU16, 0u, static_cast<uint16_t>(offsetof(Config, fullCleanIntervalPages)), 1, 100u, nullptr, nullptr, 0u},
     {"invertDisplayEnabled", ConfigAccess::kPublic, ConfigType::kBool, 0u, static_cast<uint16_t>(offsetof(Config, invertDisplayEnabled)), 0, 1u, nullptr, nullptr, 0u},
     {"batteryDisplay", ConfigAccess::kPublic, ConfigType::kChoice, 0u, static_cast<uint16_t>(offsetof(Config, batteryDisplay)), 0, 4u, kChoices_batteryDisplay, nullptr, 0u},
@@ -166,22 +167,23 @@ static const ConfigLegacyField kLegacyFieldMeta[] INKSLIP_PROGMEM = {
     {"activeFontPath", 6u},
     {"activeUiFontPath", 7u},
     {"autoTurnSeconds", 8u},
-    {"fullCleanEveryPages", 9u},
-    {"invertDisplay", 10u},
-    {"showBarClock", 12u},
-    {"showBarStorage", 13u},
-    {"showBarNetwork", 14u},
-    {"showBarBattery", 15u},
-    {"clock12Hour", 18u},
-    {"clockMinimal", 19u},
-    {"clockCleanMinutes", 20u},
-    {"lowPowerIdle", 23u},
-    {"batteryCalMv", 27u},
-    {"sdMaxFreq", 29u},
-    {"wifiPass", 31u},
-    {"autoSyncTime", 33u},
+    {"displayFlipped", 9u},
+    {"fullCleanEveryPages", 10u},
+    {"invertDisplay", 11u},
+    {"showBarClock", 13u},
+    {"showBarStorage", 14u},
+    {"showBarNetwork", 15u},
+    {"showBarBattery", 16u},
+    {"clock12Hour", 19u},
+    {"clockMinimal", 20u},
+    {"clockCleanMinutes", 21u},
+    {"lowPowerIdle", 24u},
+    {"batteryCalMv", 28u},
+    {"sdMaxFreq", 30u},
+    {"wifiPass", 32u},
+    {"autoSyncTime", 34u},
 };
-static constexpr size_t kLegacyFieldCount = 23u;
+static constexpr size_t kLegacyFieldCount = 24u;
 
 bool parseSignedInt(const char* value, int32_t& out) {
     if (!value || !value[0]) return false;
@@ -253,6 +255,7 @@ void configInitDefaults(Config& cfg, bool preserveUserState) {
     std::memset(cfg.readingFontPath, 0, sizeof(cfg.readingFontPath));
     std::memset(cfg.uiFontPath, 0, sizeof(cfg.uiFontPath));
     cfg.autoTurnIntervalSeconds = 0u;
+    cfg.displayFlippedEnabled = false;
     cfg.fullCleanIntervalPages = 10u;
     cfg.invertDisplayEnabled = false;
     cfg.batteryDisplay = 0u;

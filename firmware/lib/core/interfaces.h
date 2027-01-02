@@ -25,6 +25,7 @@ public:
     // shutdown uses the same isBusy/pollComplete contract as a refresh.
     virtual void tickIdle(uint32_t /*nowMs*/, bool /*lowPower*/ = false) {}
     virtual void setInverted(bool inverted) = 0;
+    virtual void setFlipped(bool /*flipped*/) {}
     virtual void powerOff() = 0;
     virtual Status hibernate() = 0;
 };

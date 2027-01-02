@@ -39,6 +39,13 @@ export function DisplayTab({ t, draft, setField, errors }: SettingsFormProps) {
         checked={draft.invertDisplayEnabled}
         onChange={(checked) => setField('invertDisplayEnabled', checked)}
       />
+      <ToggleField
+        full
+        label={t.settings.lblFlipDisplay}
+        description={t.settings.hintFlipDisplay}
+        checked={draft.displayFlippedEnabled}
+        onChange={(checked) => setField('displayFlippedEnabled', checked)}
+      />
 
       <FieldGroup title={t.settings.secSystemBar} description={t.settings.hintSystemBarItems} />
 

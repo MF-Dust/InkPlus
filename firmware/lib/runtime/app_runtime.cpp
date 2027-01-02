@@ -177,6 +177,7 @@ void AppRuntime::init(vfs::MountTable* vfs, core::BoardCaps caps, const RuntimeH
     lastAppRetry_ = false;
     lastAppChangedMs_ = 0;
     lastInverted_ = config_.invertDisplayEnabled;
+    lastFlipped_ = config_.displayFlippedEnabled;
     autoTurn_.setIntervalSeconds(config_.autoTurnIntervalSeconds, 0);
     compositor_.scheduler().setFullCleanInterval(config_.fullCleanIntervalPages);
 }
@@ -191,8 +192,14 @@ ScreenContext AppRuntime::makeContext() {
     return ctx;
 }
 
-void AppRuntime::sampleDiagnosticsThunk(void* self, services::DiagnosticsSnapshot& out) {
-    if (self) out = static_cast<AppRuntime*>(self)->diagnosticsSnapshot();
+void AppRuntime::sampleDiagnosticsThunk(void* self, services::DiagnosticsSnapshot& out,
+                                        bool probeHardware) {
+    if (!self) return;
+    auto* rt = static_cast<AppRuntime*>(self);
+    out = rt->diagnosticsSnapshot();
+    if (rt->hooks_.onSampleDiagnostics) {
+        rt->hooks_.onSampleDiagnostics(rt->hooks_.userData, out, probeHardware);
+    }
 }
 
 void AppRuntime::syncSdState() {
@@ -1013,11 +1020,14 @@ core::RefreshMode AppRuntime::render(gfx::Canvas& canvas, const gfx::FontRendere
     canvas.setPortrait(wantPortrait);
     // Sync viewport even when the caller passes a fresh landscape Canvas each frame.
     compositor_.setViewport(canvas.bounds());
-    if (lastInverted_ != config_.invertDisplayEnabled) {
+    if (lastInverted_ != config_.invertDisplayEnabled ||
+        lastFlipped_ != config_.displayFlippedEnabled) {
         lastInverted_ = config_.invertDisplayEnabled;
+        lastFlipped_ = config_.displayFlippedEnabled;
         compositor_.invalidateFull(true);
     }
     panel.setInverted(config_.invertDisplayEnabled);
+    panel.setFlipped(config_.displayFlippedEnabled);
     const core::RefreshMode mode = compositor_.commit(canvas, font, panel, wantPortrait);
     if (!compositor_.lastFlushStatus().ok()) {
         recordError(compositor_.lastFlushStatus());

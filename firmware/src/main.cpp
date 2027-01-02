@@ -232,12 +232,14 @@ public:
         return true;
     }
     void setInverted(bool inv) override { inverted = inv; }
+    void setFlipped(bool f) override { flipped = f; }
     void powerOff() override {}
     core::Status hibernate() override { return core::Status::Ok(); }
     uint32_t flushes = 0;
     core::RefreshMode lastMode = core::RefreshMode::kNone;
     core::Rect lastDirty{};
     bool inverted = false;
+    bool flipped = false;
 };
 
 // The live simulator deliberately keeps input semantic. The same Action values
@@ -955,13 +957,14 @@ int main(int argc, char** argv) {
 
     std::printf(
         "{\"viewport\":\"%ux%u\",\"activeApp\":%u,\"flushes\":%lu,\"lastMode\":%u,"
-        "\"lastDirty\":[%d,%d,%d,%d],\"inkPixels\":%lu,\"frameHash\":\"%08lx\"}\n",
+        "\"lastDirty\":[%d,%d,%d,%d],\"inkPixels\":%lu,\"frameHash\":\"%08lx\",\"flipped\":%s}\n",
         static_cast<unsigned>(canvas.width()), static_cast<unsigned>(canvas.height()),
         static_cast<unsigned>(appId), static_cast<unsigned long>(panel.flushes),
         static_cast<unsigned>(panel.lastMode),
         static_cast<int>(panel.lastDirty.x), static_cast<int>(panel.lastDirty.y),
         static_cast<int>(panel.lastDirty.w), static_cast<int>(panel.lastDirty.h),
-        static_cast<unsigned long>(ink), static_cast<unsigned long>(frameHash));
+        static_cast<unsigned long>(ink), static_cast<unsigned long>(frameHash),
+        panel.flipped ? "true" : "false");
     return 0;
 }
 
@@ -972,6 +975,7 @@ int main(int argc, char** argv) {
 #include "drivers/bus_manager.h"
 #include "drivers/input_driver.h"
 #include "drivers/sensor_driver.h"
+#include "action_backlog.h"
 #include "drivers/vfs_littlefs.h"
 #include "drivers/vfs_sd.h"
 #include "net/transfer_server.h"
@@ -1024,6 +1028,7 @@ platform::RuntimeTelemetry gTelemetry;
 gfx::EmergencyFont gEmergencyFont;
 telemetry::Clock gClock;
 telemetry::BatteryFilter gBatFilter;
+telemetry::RtcDiag gLastRtcDiag{};
 
 gfx::FontRenderer makeFont() {
     const gfx::IFontSource* ui = gRuntime.uiFontSource();
@@ -1095,7 +1100,16 @@ void handleExitTransfer(void*) {
 bool syncUtcSeconds(void*, uint64_t utcSeconds) {
     const telemetry::DateTime utc = telemetry::DateTime::fromSeconds(utcSeconds);
     if (!utc.valid()) return false;
-    const bool rtcOk = gSensors.writeRtcUtc(utc);
+    uint8_t failStep = 0u;
+    const bool rtcOk = gSensors.writeRtcUtc(utc, &failStep);
+    telemetry::DateTime verified{};
+    gLastRtcDiag = gSensors.readRtcDiag(verified);
+    if (!rtcOk) {
+        INKSLIP_LOGF("rtcWriteFail step=%u status=%u i2c=%u mk=0x%02X flg=0x%02X ctl=0x%02X\n",
+                     unsigned(failStep), unsigned(gLastRtcDiag.status),
+                     unsigned(gLastRtcDiag.i2cError), unsigned(gLastRtcDiag.marker),
+                     unsigned(gLastRtcDiag.flags), unsigned(gLastRtcDiag.control));
+    }
     gClock.sync(utc, rtcOk, platform::millisNow());
 #if defined(INKSLIP_A7_SIM)
     // A7 LX106 simulator does not emulate an I2C RTC chip; accept software clock sync.
@@ -1119,21 +1133,31 @@ core::Status prepareStandby(core::SleepReason reason, bool clearScreen) {
     // A long press can still be holding GPIO5 when it requests sleep.
     if (!gBus.waitSharedKeysReleased(1500u)) return core::Status::Fail(core::ErrorCode::kBusy);
     if (!gPanel.waitIdle(4500u)) return core::Status::Fail(core::ErrorCode::kTimeout);
-    const bool freezeClean =
-        !clearScreen && reason != core::SleepReason::kLowBattery &&
-        gRuntime.config().standbyMode == static_cast<uint8_t>(services::StandbyMode::kFreezePage) &&
-        gRuntime.compositor().lastSubmissionWasClean();
+    const auto& cfg = gRuntime.config();
+    gPanel.setInverted(cfg.invertDisplayEnabled);
+    gPanel.setFlipped(cfg.displayFlippedEnabled);
+    const bool isFreeze = !clearScreen && reason != core::SleepReason::kLowBattery &&
+                          cfg.standbyMode == static_cast<uint8_t>(services::StandbyMode::kFreezePage);
+    const bool freezeClean = isFreeze && gRuntime.compositor().lastSubmissionWasClean();
     if (freezeClean) {
         return gPanel.hibernate();
     }
+    const bool isWallpaper = !clearScreen && reason != core::SleepReason::kLowBattery &&
+                             cfg.standbyMode == static_cast<uint8_t>(services::StandbyMode::kWallpaper);
+    const bool wantPortrait =
+        clearScreen ? false :
+        isFreeze ? (gRuntime.topScreen() && gRuntime.topScreen()->wantsPortrait()) :
+        isWallpaper ? false :
+        (cfg.readingOrientation == static_cast<uint8_t>(services::Orientation::kPortrait));
     gfx::Canvas canvas = gFb.makeCanvas();
+    canvas.setPortrait(wantPortrait);
     if (clearScreen) {
         canvas.clear(true);
     } else {
         gfx::FontRenderer font = makeFont();
-        apps::renderStandbyScreen(canvas, font, gRuntime.config(), gRuntime.state(), gVfs, reason);
+        apps::renderStandbyScreen(canvas, font, cfg, gRuntime.state(), gVfs, reason);
     }
-    if (!gPanel.flush(canvas.data(), canvas.physWidth(), canvas.physHeight(), false,
+    if (!gPanel.flush(canvas.data(), canvas.physWidth(), canvas.physHeight(), wantPortrait,
                       core::RefreshMode::kFullClean, canvas.bounds())) {
         return core::Status::Fail(core::ErrorCode::kIoError);
     }
@@ -1207,6 +1231,36 @@ void setup() {
     hooks.onConfigChanged = handleConfigChanged;
     hooks.onRequestTimeSync = [](void*, bool manual) { net::requestTimeSync(manual); };
     hooks.onRequestWeatherSync = [](void*, bool manual) { net::requestWeatherSync(manual); };
+    hooks.onSampleDiagnostics = [](void*, services::DiagnosticsSnapshot& out, bool probeHardware) {
+        out.sdMountHz = gSd.mountHz();
+        out.panelBusyMs = gPanel.busyMs();
+        const uint32_t to = gPanel.timeouts();
+        out.panelTimeouts = static_cast<uint16_t>(to > 65535u ? 65535u : to);
+        out.rightKeyPin = gInput.lockedRightPin();
+        out.keyDownMask = gInput.keyDownMask();
+        out.diagFlags = gPanel.isBusy() ? services::kDiagPanelBusy : 0u;
+        if (probeHardware && !gPanel.isBusy()) {
+            telemetry::DateTime rtcDt{};
+            gLastRtcDiag = gSensors.readRtcDiag(rtcDt);
+            out.diagFlags |= services::kDiagRtcLive;
+            float t = 0.0f, h = 0.0f;
+            if (gSensors.readIndoor(t, h)) {
+                out.probeTempTenths = static_cast<int16_t>(t * 10.0f + (t >= 0.0f ? 0.5f : -0.5f));
+                out.probeHumiPct = static_cast<uint8_t>(h < 0.0f ? 0.0f : (h > 100.0f ? 100.0f : h + 0.5f));
+                out.diagFlags |= services::kDiagShtOk;
+            }
+            float v = 0.0f;
+            if (gSensors.readBatteryVolts(v)) {
+                out.probeBatMv = static_cast<uint16_t>(v * 1000.0f + 0.5f);
+                out.diagFlags |= services::kDiagAdcOk;
+            }
+        }
+        out.rtcStatus = static_cast<uint8_t>(gLastRtcDiag.status);
+        out.rtcI2cErr = gLastRtcDiag.i2cError;
+        out.rtcMarker = gLastRtcDiag.marker;
+        out.rtcFlags = gLastRtcDiag.flags;
+        out.rtcControl = gLastRtcDiag.control;
+    };
 #if defined(INKSLIP_A7_SIM)
     hooks.onConnectWifi = [](void*) {
         const auto& cfg = gRuntime.config();
@@ -1273,12 +1327,16 @@ void setup() {
 
     telemetry::DateTime rtcUtc{};
     const uint32_t nowMs = platform::millisNow();
-    if (gSensors.readRtcUtc(rtcUtc)) {
+    gLastRtcDiag = gSensors.readRtcDiag(rtcUtc);
+    if (gLastRtcDiag.status == telemetry::RtcStatus::Ok) {
         gClock.sync(rtcUtc, true, nowMs);
     }
 
     const bool panelOk = gPanel.init();
-    INKSLIP_LOGF("rtc=%u panelInit=%u\n", gClock.onRtc(), panelOk);
+    INKSLIP_LOGF("rtc=%u rtcStatus=%u i2c=%u mk=0x%02X flg=0x%02X ctl=0x%02X panelInit=%u\n",
+                 gClock.onRtc(), unsigned(gLastRtcDiag.status),
+                 unsigned(gLastRtcDiag.i2cError), unsigned(gLastRtcDiag.marker),
+                 unsigned(gLastRtcDiag.flags), unsigned(gLastRtcDiag.control), panelOk);
 
     // Populate all status sources before the first draw so e-ink renders the
     // complete SystemBar/ReaderStatusBar once instead of revealing items across
@@ -1329,11 +1387,28 @@ void loop() {
 #if defined(INKSLIP_BRINGUP) && defined(FIRMWARE_TARGET_ESP8266)
     platform::runBringupStep(gRuntime, gVfs, gSd, nowMs);
 #endif
+    static input::ActionBacklog gActionBacklog{};
     bool keyDown = false;
-    const core::Action act = gInput.poll(nowMs, keyDown);
-    if (act != core::Action::kNone) {
-        INKSLIP_LOGF("action=%u rightPin=%u\n", unsigned(act), gBus.rightKeyPin());
-        gRuntime.dispatchEvent(core::Event::makeAction(act, nowMs));
+    bool isRepeat = false;
+    uint32_t dropped = 0u;
+    const uint32_t screenGen = gRuntime.activeScreenGeneration();
+    const core::Action polled = gInput.poll(nowMs, keyDown, isRepeat);
+    if (polled != core::Action::kNone) {
+        (void)gActionBacklog.push(polled, nowMs, isRepeat, screenGen, dropped);
+    }
+    if (!keyDown) {
+        gActionBacklog.cancelRepeats();
+    }
+    core::Action act = core::Action::kNone;
+    while (true) {
+        const core::Action ready = gActionBacklog.popReady(nowMs, gRuntime.activeScreenGeneration(), dropped);
+        if (ready == core::Action::kNone) break;
+        act = ready;
+        INKSLIP_LOGF("action=%u rightPin=%u\n", unsigned(ready), gBus.rightKeyPin());
+        gRuntime.dispatchEvent(core::Event::makeAction(ready, nowMs));
+    }
+    if (dropped > 0u) {
+        gRuntime.recordStaleEventDropped(dropped);
     }
 
     auto& st = gRuntime.mutableState();

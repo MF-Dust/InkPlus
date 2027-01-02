@@ -406,6 +406,7 @@ export interface Messages {
     readonly secDisplay: string;
     readonly lblFullClean: string;
     readonly lblInvertDisplay: string;
+    readonly lblFlipDisplay: string;
     readonly lblStandbyMode: string;
     readonly optStandbyCard: string;
     readonly optStandbyFreeze: string;
@@ -500,6 +501,7 @@ export interface Messages {
     readonly hintAutoTurn: string;
     readonly hintFullClean: string;
     readonly hintInvertDisplay: string;
+    readonly hintFlipDisplay: string;
     readonly hintBatteryDisplay: string;
     readonly hintSystemBarItems: string;
     readonly hintTimeRegion: string;
@@ -606,7 +608,7 @@ const _STR_KEYS: Record<string, string> = {
   files: "title,desc,sortAsc,sortDesc,moreActions,rootBooks,rootFonts,rootSd,sdUnavailable,bookProgress,bookNoState,mkdirHint,uploadHere,newFolder,search,sortName,sortSize,emptyDir,noMatch,badgeDir,actDownload,actRename,actPurge,mkdirTitle,mkdirPlaceholder,mkdirOk,mkdirFail,renameTitle,renameHint,renameOk,renameFail,downloadFail,cfmPurgeTitle,cfmRmdirTitle,delFail,purged,dropOverlay,loadFail,pathTooLong,invalidPath,renaming,deleting,creatingDir,renamingBtn,readingDir,downloadingNow,autoUtf8,parentDir",
   fonts: "title,pageDesc,desc,nameTooLong,uploadBtn,uploadOk,badgeDefault,badgeInvalid,installSystem,cfmInstallSystemTitle,cfmInstallSystemMsg,installSystemOk,activeReading,activeUi,useReading,useUi,empty,switched,switchFail,switching,installing,installSystemFail,loading",
   standby: "cardTitle,desc,tabMemo,tabWallpaper,memoTitleLbl,memoTitlePh,memoBodyLbl,memoBodyPh,memoQrLbl,memoQrPh,memoSaveBtn,memoSaved,memoSaveFail,memoHint,memoOverLimit,wallPickBtn,wallDitherLbl,wallOptAtkinson,wallOptFs,wallOptBayer,wallThresholdLbl,wallInvertLbl,wallUploadBtn,wallClearBtn,wallUploaded,wallUploadFail,wallCleared,wallEmptyHint,cfmWallClearTitle,cfmWallClearMsg,wallSaveBtn,wallSavingBtn,memoSavingBtn,wallClearFail,wallFitLbl,wallFitCover,wallFitContain",
-  settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssRelayHint,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssErrRelay,rssErrKey,rssMissing,rssLimit,rssErrName,rssErrUrl,rssUp,rssDown,rssEdit,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
+  settings: "title,desc,useBrowserTz,showPassword,hidePassword,unsavedLeaveTitle,unsavedLeaveMsg,secTypography,secReadingBehavior,secRefresh,secSystemBar,secPower,secClock,secHardware,secStorage,secSystem,secTimeRegion,secWifi,secTimeSync,tabReading,tabDisplay,tabTime,tabNetwork,tabPower,tabHardware,tabSystem,discardBtn,saveBtn,savingBtn,saved,saveFail,resetBtn,resetCfmTitle,resetCfmMsg,resetOk,resetFail,lblLang,regionShanghai,regionBerlin,lblOrientation,optLand,optPort,lblFontSize,lblReadingFont,lblUiFont,optReadingFontDefault,optUiFontDefault,lblLayout,optLayoutStd,optLayoutCmp,optLayoutCmf,optLayoutLrg,lblSystemBar,lblKinsoku,lblWordWrap,secDisplay,lblFullClean,lblInvertDisplay,lblFlipDisplay,lblStandbyMode,optStandbyCard,optStandbyFreeze,optStandbyMemo,optStandbyWall,lblAutoSleep,lblLowPowerIdle,lblQuickHold,optQuickSleep,optQuickTransfer,optQuickClean,lblStartupScreen,optStartupLauncher,optStartupReader,optStartupLast,lblAutoTurn,lblBatteryDisplay,optBatIconPercent,optBatIcon,optBatPercent,optBatVoltage,lblClockClean,lblClock12Hour,lblClockMinimal,lblBarClock,lblBarStorage,lblBarNetwork,lblBarBattery,lblTimeRegion,optRegionFixed,lblAutoSntp,hiddenSsid,rss,rssRelay,rssRelayHint,rssKey,rssKeyHint,rssFeeds,rssExample,rssHint,rssErrRelay,rssErrKey,rssMissing,rssLimit,rssErrName,rssErrUrl,rssUp,rssDown,rssEdit,networkHint,lblZone,lblRtcChip,optRtcBl,optRtcRx,lblRightKeyPin,optPinAuto,lblSdEnabled,lblSdMaxFreq,optSd4MHz,optSd1MHz,optSd400kHz,lblFileManagerMode,optFmDirectory,optFmSimple,lblShowSystemFiles,lblBatCal,lblSsid,phSsid,lblPass,phPass,lblNtp,phNtp,scanWifiBtn,scanningWifi,scanEmpty,scanFail,encryptedNetwork,unitPx,unitPages,unitMinutes,unitSeconds,unitMv,hintFontSize,hintReadingFont,hintUiFont,hintLayout,hintOrientation,hintSystemBar,hintKinsoku,hintWordWrap,hintAutoTurn,hintFullClean,hintInvertDisplay,hintFlipDisplay,hintBatteryDisplay,hintSystemBarItems,hintTimeRegion,hintZone,hintClock12Hour,hintClockMinimal,hintClockClean,hintStandbyMode,hintAutoSleep,hintLowPowerIdle,hintQuickHold,hintRtcChip,hintRightKeyPin,hintBatCal,hintSdEnabled,hintSdMaxFreq,hintFileManagerMode,hintShowSystemFiles,hintStartupScreen,hintSsid,hintPass,lblWifiAutoConnect,hintWifiAutoConnect,lblWifiNetwork,wifiNetworkNone,wifiNetworkChanged,wifiNetworkSelectFail,secSavedWifi,hintSavedWifi,savedWifiEmpty,savedWifiActive,savedWifiUse,savedWifiForget,savedWifiUsed,savedWifiForgot,savedWifiSelectFail,savedWifiForgetFail,cfmForgetWifiTitle,hintNtp,hintAutoSntp,resettingBtn,wifiBusy,rssAddBtn,rssUpdateBtn,rssBulkMode,rssListMode,rssNamePh,rssUrlPh,rssErrDup",
   ota: "title,desc,unsupportedEsp8266,pickBtn,startBtn,cfmTitle,ok,verifying,startBusy",
   aria: "sidebar,primaryNav,mobileNav,clearSearch",
   errors: "badRequest,unauthorized,csrfRequired,forbiddenPath,notFound,methodNotAllowed,crossMount,rateLimited,internal,unsupported,networkError,timeout,aborted",
@@ -976,6 +978,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "显示、按键与电源",
       "全刷间隔",
       "深色显示",
+      "屏幕旋转 180°",
       "待机画面",
       "阅读进度卡",
       "定格当前页（零刷新）",
@@ -1069,6 +1072,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "0 为关闭；连续运行 30 分钟后自动暂停。",
       "每翻 N 页执行一次全刷，用于减少残影。",
       "黑底白字显示；切换会触发全刷。",
+      "整屏旋转 180°，切换时触发全刷。",
       "同时作用于顶栏、阅读底栏、阅读菜单与待机画面。",
       "分别控制顶栏时间、SD、网络与电量的显示。",
       "固定偏移使用下方时区；上海与柏林会自动处理夏令时。",
@@ -1540,6 +1544,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "Display, Keys & Power",
       "Full Clean Interval",
       "Dark Display",
+      "Flip 180°",
       "Standby Screen",
       "Reading Progress Card",
       "Freeze Current Page (Zero Refresh)",
@@ -1633,6 +1638,7 @@ export const I18N: Record<LocaleCode, Messages> = {
       "0 turns it off; pauses after 30 minutes of continuous running.",
       "Runs a full refresh every N page turns to reduce ghosting.",
       "Shows white text on black; toggling triggers a full refresh.",
+      "Rotates display 180°; full refresh on toggle.",
       "Applies to the top bar, Reader status bar, menu, and standby header.",
       "Controls the clock, SD, network, and battery items in SystemBar.",
       "Fixed uses the UTC offset below; Shanghai and Berlin handle DST automatically.",

@@ -77,18 +77,47 @@ void testRtc() {
     }
     Wire.regs[15] |= 1;
     assert(!sensor.readRtcUtc(result));
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::Stopped);
     Wire.regs[15] = 0x40;
     Wire.regs[1] = 0x1a;
     assert(!sensor.readRtcUtc(result));
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::Invalid);
+    uint8_t failStep = 0;
     Wire.corruptWrite = true;
-    assert(!sensor.writeRtcUtc(utc));
+    assert(!sensor.writeRtcUtc(utc, &failStep) && failStep == 9u);
     Wire.corruptWrite = false;
-    assert(sensor.writeRtcUtc(utc));
+    assert(sensor.writeRtcUtc(utc, &failStep) && failStep == 0u);
     Wire.regs[7] = 0;
     assert(!sensor.readRtcUtc(result));
-    Wire.regs[7] = 0xd7;
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::NoMarker);
+    // VLF must take precedence even when backup loss also cleared the 0xD7 marker.
     Wire.regs[14] = 2;
+    {
+        const auto diag = sensor.readRtcDiag(result);
+        assert(diag.status == telemetry::RtcStatus::LostPower && diag.marker == 0 && diag.flags == 2);
+    }
+    Wire.regs[7] = 0xd7;
     assert(!sensor.readRtcUtc(result));
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::LostPower);
+    Wire.regs[14] = 0;
+    Wire.txError = 2;
+    {
+        const auto diag = sensor.readRtcDiag(result);
+        assert(diag.status == telemetry::RtcStatus::Io && diag.i2cError == 2);
+    }
+    Wire.txError = 0;
+    Wire.shortReadCount = 4;
+    {
+        const auto diag = sensor.readRtcDiag(result);
+        assert(diag.status == telemetry::RtcStatus::Io && diag.i2cError == 0x84u);
+    }
+    Wire.shortReadCount = -1;
+    // Transient repeated-start NACK must recover via STOP+START fallback / retry.
+    Wire.txErrorOnce = 1;
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::Ok);
+    Wire.txErrorOnce = 2;
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::Ok);
+    assert(sensor.readRtcDiag(result).status == telemetry::RtcStatus::Ok);
     assert(telemetry::shtCrc(0xbe, 0xef) == 0x92);
     assert(bus.mode() == drivers::BusMode::kIdle);
 }
@@ -99,30 +128,42 @@ void testPanel() {
     panels::PanelIl3820 panel(bus);
     uint8_t fb[4736];
     gfx::Canvas canvas(fb, 296, 128);
-    for (bool portrait : {false, true}) {
-        canvas.setPortrait(portrait);
-        for (int x : {0, 9, canvas.width() - 1}) {
-            for (int y : {0, 18, canvas.height() - 1}) {
-                canvas.clear(true);
-                canvas.setPixel(x, y);
-                assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kFullClean, canvas.bounds()));
-                const int px = portrait ? 127 - x : y;
-                const int py = portrait ? 295 - y : 295 - x;
-                std::vector<uint8_t> expected(4736, 0xff);
-                expected[py * 16 + px / 8] ^= 0x80 >> (px % 8);
-                assert(SPI.ram == expected);
-                assert(SPI.bursts == 74);
-                SPI.ram.clear();
-                assert(panel.pollComplete() && SPI.ram == expected);
-                assert(SPI.bursts == 74);
-                assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kPartialRect,
-                                   {int16_t(x), int16_t(y), 1, 1}));
-                expected = {expected[py * 16 + px / 8]};
-                assert(SPI.ram == expected);
-                assert(panel.pollComplete() && SPI.ram == expected);
+    for (bool flipped : {false, true}) {
+        panel.setFlipped(flipped);
+        for (bool portrait : {false, true}) {
+            canvas.setPortrait(portrait);
+            for (int x : {0, 9, canvas.width() - 1}) {
+                for (int y : {0, 18, canvas.height() - 1}) {
+                    canvas.clear(true);
+                    canvas.setPixel(x, y);
+                    assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kFullClean, canvas.bounds()));
+                    int px = portrait ? 127 - x : y;
+                    int py = portrait ? 295 - y : 295 - x;
+                    if (flipped) {
+                        px = 127 - px;
+                        py = 295 - py;
+                    }
+                    std::vector<uint8_t> expected(4736, 0xff);
+                    expected[py * 16 + px / 8] ^= 0x80 >> (px % 8);
+                    assert(SPI.ram == expected);
+                    assert(SPI.bursts == 74);
+                    SPI.ram.clear();
+                    assert(panel.pollComplete() && SPI.ram == expected);
+                    assert(SPI.bursts == 74);
+                    assert(panel.flush(fb, 296, 128, portrait, core::RefreshMode::kPartialRect,
+                                       {int16_t(x), int16_t(y), 1, 1}));
+                    expected = {expected[py * 16 + px / 8]};
+                    assert(SPI.ram == expected);
+                    assert(panel.pollComplete() && SPI.ram == expected);
+                }
             }
         }
     }
+    panel.setFlipped(false);
+    assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kFullClean, canvas.bounds()));
+    assert(panel.pollComplete());
+    assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0, 0, 8, 8}));
+    assert(panel.pollComplete());
     // Verify idle charge-pump power-off after 2500 ms (Option A), safely deferred while key held.
     assert(panel.boosterActive());
     SPI.updateCtrl = 0;
@@ -169,6 +210,20 @@ void testPanel() {
     assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0,0,8,8}));
     assert(SPI.border == 0x33 && SPI.ram == std::vector<uint8_t>(4736, 0xff));
     assert(panel.pollComplete());
+    // Toggling flip forces a full clean and latches flipped_ across the second RAM mirror write.
+    canvas.clear(true);
+    canvas.setPixel(0, 0);
+    panel.setFlipped(true);
+    assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0, 0, 8, 8}));
+    assert(SPI.ram.size() == 4736 && SPI.updateCtrl == 0xC7);
+    {
+        const auto firstRam = SPI.ram;
+        panel.setFlipped(false);  // must NOT change the latched mirror write
+        SPI.ram.clear();
+        assert(panel.pollComplete() && SPI.ram == firstRam);
+    }
+    assert(panel.flush(fb, 296, 128, false, core::RefreshMode::kPartialRect, {0, 0, 8, 8}));
+    assert(SPI.ram.size() == 4736 && SPI.updateCtrl == 0xC7 && panel.pollComplete());
     held[0] = true;
     assert(!bus.waitSharedKeysReleased(50));
     assert(panel.hibernate().code == core::ErrorCode::kBusy && SPI.command != 0x10);

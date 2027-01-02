@@ -86,29 +86,46 @@ bool renderMemoSlipStandby(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     canvas.clear(true);
     drawStandbyHeader(canvas, font, vp, title, state, cfg.batteryDisplay);
 
+    const bool portrait = (vp.h > vp.w);
     const int16_t marginX = compositor::SystemBar::marginXFor(vp);
     const int16_t top = static_cast<int16_t>(compositor::SystemBar::heightFor(vp) + 6);
     const int16_t bottomFooterH = vp.h >= 200 ? 34 : 26;
     const int16_t bottomRuleY = static_cast<int16_t>(vp.h - bottomFooterH);
     const int16_t contentH = static_cast<int16_t>(bottomRuleY - top - 4);
+    const int16_t innerW = static_cast<int16_t>(vp.w - marginX * 2);
     const bool hasQr = slip.qrPayload[0] != '\0';
-    const int16_t qrW = hasQr ? (contentH < vp.w / 3 ? contentH : static_cast<int16_t>(vp.w / 3)) : 0;
-    const int16_t divX = static_cast<int16_t>(vp.w - marginX - qrW - marginX);
-    const int16_t textW = hasQr ? static_cast<int16_t>(divX - marginX * 2)
-                                : static_cast<int16_t>(vp.w - marginX * 2);
 
-    if (!hasQr && font.measureText(slip.body) <= textW && !std::strchr(slip.body, '\n')) {
-        font.drawTextCentered(canvas, marginX, top + (contentH - 12) / 2, textW, slip.body, true);
+    core::Rect textArea{marginX, top, innerW, contentH};
+    core::Rect qrArea{};
+    if (hasQr) {
+        if (portrait) {
+            const int16_t maxQrH = static_cast<int16_t>(contentH * 3 / 5);
+            const int16_t qrH = innerW < maxQrH ? innerW : maxQrH;
+            const int16_t qrY = static_cast<int16_t>(top + contentH - qrH);
+            const int16_t divY = static_cast<int16_t>(qrY - marginX);
+            textArea.h = static_cast<int16_t>(divY - top - marginX);
+            qrArea = {marginX, qrY, innerW, qrH};
+            canvas.drawHLine(marginX, divY, innerW, true);
+        } else {
+            const int16_t qrW = contentH < vp.w / 3 ? contentH : static_cast<int16_t>(vp.w / 3);
+            const int16_t divX = static_cast<int16_t>(vp.w - marginX - qrW - marginX);
+            textArea.w = static_cast<int16_t>(divX - marginX * 2);
+            qrArea = {static_cast<int16_t>(divX + marginX), top, qrW, contentH};
+            canvas.drawVLine(divX, top, contentH, true);
+        }
+    }
+
+    if (!hasQr && font.measureText(slip.body) <= textArea.w && !std::strchr(slip.body, '\n')) {
+        font.drawTextCentered(canvas, textArea.x, static_cast<int16_t>(top + (contentH - 12) / 2),
+                              static_cast<uint16_t>(textArea.w), slip.body, true);
     } else {
-        uikit::drawTextBlock(canvas, font,
-                             {marginX, top, static_cast<int16_t>(textW > 16 ? textW : 16), contentH},
-                             slip.body, true, vp.h >= 200 ? 12u : 4u);
+        if (textArea.w < 16) textArea.w = 16;
+        if (textArea.h > 0) {
+            uikit::drawTextBlock(canvas, font, textArea, slip.body, true, vp.h >= 200 ? 12u : 4u);
+        }
     }
     if (hasQr) {
-        canvas.drawVLine(divX, top, contentH, true);
-        uikit::drawQrCard(canvas, font,
-                          {static_cast<int16_t>(divX + marginX), top, qrW, contentH},
-                          slip.qrPayload, nullptr, cfg.invertDisplayEnabled);
+        uikit::drawQrCard(canvas, font, qrArea, slip.qrPayload, nullptr, cfg.invertDisplayEnabled);
     }
     drawStandbyFooter(canvas, font, vp, bottomRuleY, bottomFooterH,
                       services::i18n::tr(lang, services::i18n::StrId::kStandbyWakeHint));
@@ -126,6 +143,7 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     using services::i18n::StrId;
     using services::i18n::tr;
 
+    const bool portrait = (vp.h > vp.w);
     const int16_t marginX = compositor::SystemBar::marginXFor(vp);
     const int16_t headerH = compositor::SystemBar::heightFor(vp);
     const int16_t bottomFooterH = vp.h >= 200 ? 34 : 26;
@@ -134,12 +152,32 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     if (reason == core::SleepReason::kLowBattery) {
         canvas.clear(true);
         drawStandbyHeader(canvas, font, vp, tr(lang, StrId::kStandbyLowBatTitle), state, cfg.batteryDisplay);
-        const int16_t split = vp.w / 3;
+        const char* msg = tr(lang, StrId::kStandbyLowBatMsg);
         const int16_t bandMid = static_cast<int16_t>(headerH + (bottomRuleY - headerH) / 2);
-        canvas.drawBitmap1BppProgmem(split / 2 - 12, bandMid - 12, gfx::icons::kBatteryLow24, 24, 24, true);
-        canvas.drawVLine(split, headerH + 8, bottomRuleY - headerH - 16, true);
-        font.drawTextEllipsis(canvas, split + marginX, bandMid - 6, vp.w - split - 2 * marginX,
-                              tr(lang, StrId::kStandbyLowBatMsg), true);
+        if (portrait) {
+            const int16_t ruleW = static_cast<int16_t>(vp.w - 4 * marginX);
+            const int16_t msgW = static_cast<int16_t>(vp.w - 2 * marginX);
+            const int16_t msgY = static_cast<int16_t>(bandMid + 10);
+            canvas.drawBitmap1BppProgmem(static_cast<int16_t>((vp.w - 24) / 2),
+                                         static_cast<int16_t>(bandMid - 34),
+                                         gfx::icons::kBatteryLow24, 24, 24, true);
+            if (ruleW > 0) {
+                canvas.drawHLine(static_cast<int16_t>(2 * marginX), bandMid, ruleW, true);
+            }
+            if (msgW > 12 && font.measureText(msg) <= msgW && !std::strchr(msg, '\n')) {
+                font.drawTextCentered(canvas, marginX, msgY, static_cast<uint16_t>(msgW), msg, true);
+            } else if (msgW > 12) {
+                uikit::drawTextBlock(canvas, font,
+                                     {marginX, msgY, msgW, static_cast<int16_t>(bottomRuleY - msgY - 4)},
+                                     msg, true, 6u);
+            }
+        } else {
+            const int16_t split = vp.w / 3;
+            canvas.drawBitmap1BppProgmem(split / 2 - 12, bandMid - 12, gfx::icons::kBatteryLow24, 24, 24, true);
+            canvas.drawVLine(split, headerH + 8, bottomRuleY - headerH - 16, true);
+            font.drawTextEllipsis(canvas, split + marginX, bandMid - 6, vp.w - split - 2 * marginX,
+                                  msg, true);
+        }
         drawStandbyFooter(canvas, font, vp, bottomRuleY, bottomFooterH,
                           tr(lang, StrId::kStandbyWakeHint));
         font.setTargetPixelSize(prevPx);
@@ -188,7 +226,7 @@ void renderStandbyScreen(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     canvas.clear(true);
     drawStandbyHeader(canvas, font, vp, tr(lang, StrId::kStandbyHeader), state, cfg.batteryDisplay);
 
-    const bool large = (vp.h >= 200);
+    const bool large = (vp.h >= 200) && (vp.w >= 200);
     const uint8_t titlePx = large ? uikit::uiFontPxFor(vp, font, 16u) : 12u;
     const int16_t contentX = 2 * marginX;
     const int16_t rightEdge = static_cast<int16_t>(vp.w - contentX);

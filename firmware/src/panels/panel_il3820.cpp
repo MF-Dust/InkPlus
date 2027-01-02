@@ -105,8 +105,9 @@ void PanelIl3820::loadLut(bool partial) {
 }
 
 bool PanelIl3820::initController(bool partial) {
-    const bool updateBorder = !initialized_ || inverted_ != requestedInverted_;
-    if (!initialized_) {
+    const bool updateBorder = !flag(kFlagInitialized) ||
+                              flag(kFlagInverted) != flag(kFlagRequestedInverted);
+    if (!flag(kFlagInitialized)) {
         if (!resetHardware()) return false;
         const uint8_t drvOut[3] = {
             static_cast<uint8_t>((board::kPanelPhysicalHeight - 1u) & 0xFFu),
@@ -125,13 +126,16 @@ bool PanelIl3820::initController(bool partial) {
     }
     if (updateBorder) {
         // IL3820 3Ch, bits 1:0 select GS0->GS0 (dark) or GS1->GS1 (light).
-        inverted_ = requestedInverted_;
-        sendCmdU8(0x3Cu, inverted_ ? 0x30u : 0x33u);
+        const bool inverted = flag(kFlagRequestedInverted);
+        setFlag(kFlagInverted, inverted);
+        sendCmdU8(0x3Cu, inverted ? 0x30u : 0x33u);
     }
-    if (!initialized_ || lastPartial_ != partial) {
+    // Latch flip before writeRegion so pollComplete mirrors the exact same orientation.
+    setFlag(kFlagFlipped, flag(kFlagRequestedFlipped));
+    if (!flag(kFlagInitialized) || flag(kFlagLastPartial) != partial) {
         loadLut(partial);
-        initialized_ = true;
-        lastPartial_ = partial;
+        setFlag(kFlagInitialized, true);
+        setFlag(kFlagLastPartial, partial);
     }
     return true;
 }
@@ -157,8 +161,13 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t physX, uint16_t physY,
                  static_cast<uint16_t>(physY + physH - 1u));
 
     sendCommand(0x24u);  // Write RAM
-    const uint8_t xorMask = inverted_ ? 0xFFu : 0x00u;
+    const bool flipped = flag(kFlagFlipped);
+    const uint8_t xorMask = flag(kFlagInverted) ? 0xFFu : 0x00u;
     constexpr size_t stride = (board::kDisplayWidth + 7u) / 8u;
+    const std::ptrdiff_t step = flipped ? -static_cast<std::ptrdiff_t>(stride)
+                                        : static_cast<std::ptrdiff_t>(stride);
+    const uint16_t sy0 = flipped ? static_cast<uint16_t>(board::kDisplayHeight - 1u - physX)
+                                 : physX;
 #if !defined(INKSLIP_A7_SIM)
     // ESP8266 SPI reads whole words, including the last short transfer.
     alignas(uint32_t) uint8_t burst[64]{};
@@ -172,15 +181,17 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t physX, uint16_t physY,
     for (uint16_t dy = 0; dy < physH; ++dy) {
         const uint16_t py = static_cast<uint16_t>(physY + dy);
         // Canvas already rotates portrait into landscape RAM. The same
-        // physical mapping gives 270 degrees landscape and 180 portrait.
-        const uint16_t sx = static_cast<uint16_t>(board::kDisplayWidth - 1u - py);
+        // physical mapping gives 270 degrees landscape and 180 portrait;
+        // flipped rotates the physical panel 180 degrees.
+        const uint16_t sx = flipped ? py : static_cast<uint16_t>(board::kDisplayWidth - 1u - py);
         const uint8_t shift = 7u - (sx & 7u);
-        size_t src = physX * stride + (sx >> 3);
+        std::ptrdiff_t src = static_cast<std::ptrdiff_t>(sy0) * static_cast<std::ptrdiff_t>(stride) +
+                             static_cast<std::ptrdiff_t>(sx >> 3);
         for (uint16_t dx = 0; dx < physW; dx += 8) {
             uint8_t outByte = 0;
             for (uint8_t bit = 0; bit < 8u; ++bit) {
                 outByte = static_cast<uint8_t>((outByte << 1) | ((fb[src] >> shift) & 1u));
-                src += stride;
+                src += step;
             }
             const uint8_t packed = static_cast<uint8_t>(outByte ^ xorMask);
 #if defined(INKSLIP_A7_SIM)
@@ -206,7 +217,7 @@ void PanelIl3820::writeRegion(const uint8_t* fb, uint16_t physX, uint16_t physY,
 void PanelIl3820::startUpdate(bool partial) {
     sendCmdU8(0x22u, partial ? 0xC4u : 0xC7u);  // Display Update Control 2
     sendCommand(0x20u);  // Master Activation
-    boosterActive_ = partial;
+    setFlag(kFlagBoosterActive, partial);
     refreshHeap_ = platform::freeHeapBytes();
 }
 
@@ -220,13 +231,14 @@ bool PanelIl3820::flush(const uint8_t* framebuffer, uint16_t width, uint16_t hei
                         bool portrait, core::RefreshMode mode, core::Rect dirty) {
     if (mode == core::RefreshMode::kNone) return true;
     if (!framebuffer || width != board::kDisplayWidth || height != board::kDisplayHeight) return false;
-    if (pending_ && (!pollComplete() || completeError_)) return false;
+    if (flag(kFlagPending) && (!pollComplete() || flag(kFlagCompleteError))) return false;
     drivers::BusGuard guard(bus_, drivers::BusMode::kSpiEpd);
     if (!guard.acquired()) return false;
 
     const uint32_t start = platform::millisNow();
-    const bool partial = mode != core::RefreshMode::kFullClean && initialized_ &&
-                         inverted_ == requestedInverted_;
+    const bool partial = mode != core::RefreshMode::kFullClean && flag(kFlagInitialized) &&
+                         flag(kFlagInverted) == flag(kFlagRequestedInverted) &&
+                         flag(kFlagFlipped) == flag(kFlagRequestedFlipped);
     if (!initController(partial)) return false;
 
     // Map logical dirty rect to 8px-aligned physical panel window (128x296) in both orientations.
@@ -234,7 +246,7 @@ bool PanelIl3820::flush(const uint8_t* framebuffer, uint16_t width, uint16_t hei
     if (partial && mode == core::RefreshMode::kPartialRect && !dirty.empty()) {
         if (!mapDirtyToPhysicalWindow(width, height,
                                       board::kPanelPhysicalWidth, board::kPanelPhysicalHeight,
-                                      portrait, dirty, px, py, pw, ph)) {
+                                      portrait, dirty, px, py, pw, ph, flag(kFlagFlipped))) {
             px = 0;
             py = 0;
             pw = board::kPanelPhysicalWidth;
@@ -253,23 +265,23 @@ bool PanelIl3820::flush(const uint8_t* framebuffer, uint16_t width, uint16_t hei
     pendingPh_ = ph;
     pendingStartMs_ = start;
     pendingBusyStartMs_ = platform::millisNow();
-    completeError_ = false;
-    pending_ = true;
+    setFlag(kFlagCompleteError, false);
+    setFlag(kFlagPending, true);
     return true;
 }
 
 void PanelIl3820::failPending(uint32_t now) {
     busyMs_ = now - pendingBusyStartMs_;
     ++timeouts_;
-    initialized_ = false;
-    boosterActive_ = false;
-    pending_ = false;
+    setFlag(kFlagInitialized, false);
+    setFlag(kFlagBoosterActive, false);
+    setFlag(kFlagPending, false);
     pendingFb_ = nullptr;
-    completeError_ = true;
+    setFlag(kFlagCompleteError, true);
 }
 
 bool PanelIl3820::pollComplete() {
-    if (!pending_) return true;
+    if (!flag(kFlagPending)) return true;
     const uint32_t now = platform::millisNow();
     if (digitalRead(board::kPinEpdBusy) == HIGH) {
         if (now - pendingBusyStartMs_ < (pendingFb_ ? 4000u : kPowerOffTimeoutMs)) return false;
@@ -277,8 +289,8 @@ bool PanelIl3820::pollComplete() {
         return true;
     }
     if (!pendingFb_) {
-        pending_ = false;
-        boosterActive_ = false;
+        setFlag(kFlagPending, false);
+        setFlag(kFlagBoosterActive, false);
         return true;
     }
 
@@ -295,13 +307,13 @@ bool PanelIl3820::pollComplete() {
     const uint32_t finished = platform::millisNow();
     lastFlushMs_ = finished - pendingStartMs_;
     lastCompleteMs_ = finished;
-    pending_ = false;
+    setFlag(kFlagPending, false);
     pendingFb_ = nullptr;
     return true;
 }
 
 void PanelIl3820::tickIdle(uint32_t nowMs, bool lowPower) {
-    if (pending_ || !initialized_ || !boosterActive_) return;
+    if (flag(kFlagPending) || !flag(kFlagInitialized) || !flag(kFlagBoosterActive)) return;
     // The loop timestamp can predate this iteration's completed mirror.
     if (!lowPower && static_cast<int32_t>(nowMs - (lastCompleteMs_ + kIdlePowerOffMs)) < 0) return;
     startPowerOff();
@@ -313,18 +325,18 @@ void PanelIl3820::startPowerOff() {
     sendCmdU8(0x22u, 0x83u);
     sendCommand(0x20u);
     pendingBusyStartMs_ = platform::millisNow();
-    pending_ = true;  // Release shared pins before waiting for BUSY.
+    setFlag(kFlagPending, true);  // Release shared pins before waiting for BUSY.
 }
 
 bool PanelIl3820::consumeCompleteError() {
-    const bool err = completeError_;
-    completeError_ = false;
+    const bool err = flag(kFlagCompleteError);
+    setFlag(kFlagCompleteError, false);
     return err;
 }
 
 bool PanelIl3820::waitIdle(uint32_t timeoutMs) {
     const uint32_t start = platform::millisNow();
-    while (pending_) {
+    while (flag(kFlagPending)) {
         if (pollComplete()) break;
         if ((platform::millisNow() - start) >= timeoutMs) {
             failPending(platform::millisNow());
@@ -337,7 +349,7 @@ bool PanelIl3820::waitIdle(uint32_t timeoutMs) {
 }
 
 void PanelIl3820::powerOff() {
-    if (!waitIdle() || !initialized_ || !boosterActive_) return;
+    if (!waitIdle() || !flag(kFlagInitialized) || !flag(kFlagBoosterActive)) return;
     startPowerOff();
     (void)waitIdle(kPowerOffTimeoutMs);
 }
@@ -346,15 +358,15 @@ core::Status PanelIl3820::hibernate() {
     if (!waitIdle(4500u)) return core::Status::Fail(core::ErrorCode::kTimeout);
     drivers::BusGuard guard(bus_, drivers::BusMode::kSpiEpd);
     if (!guard.acquired()) return guard.status();
-    if (!initialized_) return core::Status::Fail(core::ErrorCode::kIoError);
+    if (!flag(kFlagInitialized)) return core::Status::Fail(core::ErrorCode::kIoError);
     if (!waitBusy(1000u)) {
-        initialized_ = false;
-        boosterActive_ = false;
+        setFlag(kFlagInitialized, false);
+        setFlag(kFlagBoosterActive, false);
         return core::Status::Fail(core::ErrorCode::kTimeout);
     }
     sendCmdU8(0x10u, 0x01u);
-    initialized_ = false;
-    boosterActive_ = false;
+    setFlag(kFlagInitialized, false);
+    setFlag(kFlagBoosterActive, false);
     return core::Status::Ok();
 }
 

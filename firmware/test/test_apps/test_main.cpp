@@ -1451,7 +1451,10 @@ void test_settings_screen_exposes_all_configurable_options() {
     act(core::Action::kNext);     // item 1 = InvertDisplay
     act(core::Action::kConfirm);  // Toggle true
     TEST_ASSERT_TRUE(rt.config().invertDisplayEnabled);
-    act(core::Action::kNext);     // item 2 = BatteryDisplay
+    act(core::Action::kNext);     // item 2 = FlipDisplay
+    act(core::Action::kConfirm);  // Toggle true
+    TEST_ASSERT_TRUE(rt.config().displayFlippedEnabled);
+    act(core::Action::kNext);     // item 3 = BatteryDisplay
     act(core::Action::kConfirm);
     act(core::Action::kPrev);     // Icon + % -> Voltage
     act(core::Action::kConfirm);
@@ -1577,6 +1580,7 @@ void test_settings_screen_exposes_all_configurable_options() {
     TEST_ASSERT_EQUAL_UINT8(15u, loaded.autoTurnIntervalSeconds);
     TEST_ASSERT_EQUAL_UINT16(15u, loaded.fullCleanIntervalPages);
     TEST_ASSERT_TRUE(loaded.invertDisplayEnabled);
+    TEST_ASSERT_TRUE(loaded.displayFlippedEnabled);
     TEST_ASSERT_EQUAL_UINT8(rt.config().batteryDisplay, loaded.batteryDisplay);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(services::TimeRegion::kShanghai), loaded.timeRegion);
     TEST_ASSERT_EQUAL_INT16(60, loaded.utcOffsetMinutes);
@@ -5604,7 +5608,7 @@ void runHwSwInfoProfile(int profile) {
     rt.processCommands();
     for (int i = 0; i < 4; ++i) act(core::Action::kNext);  // System group (index 4)
     act(core::Action::kConfirm);
-    groupCount = 14;        // System group (saved Wi-Fi moved to Network)
+    groupCount = 15;        // System group (saved Wi-Fi moved to Network; Diagnostics at 13)
     cursor = 0;
     const uint32_t callsBefore = sd.refreshStorageStatsCalls;
     TEST_ASSERT_EQUAL_UINT(0u, callsBefore);
@@ -5655,6 +5659,187 @@ void runHwSwInfoProfile(int profile) {
 }
 
 }  // namespace
+
+static void runDiagnosticsPageProfile(int profile) {
+    struct Spy {
+        uint32_t passiveCalls = 0;
+        uint32_t probeCalls = 0;
+        uint16_t batMv = 3980u;
+        uint8_t rtcStatus = static_cast<uint8_t>(telemetry::RtcStatus::NoMarker);
+    } spy;
+
+    SimBackend flash;
+    vfs::MountTable vfs;
+    vfs.mount("/", &flash, false);
+    FakeSdStorage sd;
+    sd.count = 1u;
+    sd.parts[0].number = 1u;
+    sd.parts[0].state = core::PartitionState::kMounted;
+    sd.parts[0].totalBytes = 32ull * 1024ull * 1024ull;
+    sd.parts[0].freeBytes = 24ull * 1024ull * 1024ull;
+    runtime::AppRuntime rt;
+    runtime::RuntimeHooks hooks{};
+    hooks.userData = &spy;
+    hooks.onSampleDiagnostics = [](void* user, services::DiagnosticsSnapshot& out, bool probe) {
+        auto* s = static_cast<Spy*>(user);
+        if (probe) ++s->probeCalls;
+        else ++s->passiveCalls;
+        out.rtcStatus = s->rtcStatus;
+        out.rtcI2cErr = 0u;
+        out.rtcMarker = 0x00u;
+        out.rtcFlags = 0x02u;
+        out.rtcControl = 0x40u;
+        out.sdMountHz = 4000000u;
+        out.panelTimeouts = 2u;
+        out.rightKeyPin = 3u;
+        out.keyDownMask = 0x01u;
+        out.probeTempTenths = 235;
+        out.probeHumiPct = 48u;
+        out.probeBatMv = s->batMv;
+        out.diagFlags = services::kDiagShtOk | services::kDiagAdcOk | services::kDiagPanelBusy;
+        out.staleEventsDropped = 3u;
+    };
+    rt.init(&vfs, core::kCapWifi | core::kCapRtc | core::kCapTempHumi | core::kCapSd, hooks);
+    rt.setSdStorage(&sd);
+    apps::registerAllApps(rt);
+
+    gfx::StaticFramebuffer<296, 128> fbSmallInc, fbSmallFull;
+    gfx::StaticFramebuffer<400, 300> fbLargeInc, fbLargeFull;
+    gfx::Canvas incCanvas = profile == 0 ? fbSmallInc.makeCanvas() : fbLargeInc.makeCanvas();
+    gfx::Canvas fullCanvas = profile == 0 ? fbSmallFull.makeCanvas() : fbLargeFull.makeCanvas();
+    incCanvas.clear(true);
+    fullCanvas.clear(true);
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+    NullPanel panelInc, panelFull;
+    uint32_t t = 2000u + static_cast<uint32_t>(profile) * 100000u;
+    auto act = [&](core::Action a) {
+        t += 50u;
+        rt.dispatchEvent(core::Event::makeAction(a, t));
+        rt.render(incCanvas, font, panelInc);
+    };
+    auto verifyIncremental = [&]() {
+        fullCanvas.clear(true);
+        rt.compositor().invalidateFull(false);
+        rt.render(fullCanvas, font, panelFull);
+        TEST_ASSERT_EQUAL_MEMORY(incCanvas.data(), fullCanvas.data(), incCanvas.bufferBytes());
+    };
+
+    rt.start(incCanvas.bounds(), t);
+    act(core::Action::kHome);
+    rt.commands().push(core::Command::pushApp(core::AppId::kSettings));
+    rt.processCommands();
+    for (int i = 0; i < 4; ++i) act(core::Action::kNext);  // System group
+    act(core::Action::kConfirm);
+    // Enter Hardware Info (11) -> passive only.
+    for (int i = 0; i < 11; ++i) act(core::Action::kNext);
+    act(core::Action::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(0u, spy.probeCalls);
+    TEST_ASSERT_GREATER_THAN_UINT32(0u, spy.passiveCalls);
+    act(core::Action::kBack);
+    // Move to Diagnostics (13) -> live probe!
+    act(core::Action::kNext);
+    act(core::Action::kNext);
+    const uint32_t sdBefore = sd.refreshCalls;
+    act(core::Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("硬件诊断", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_UINT32(1u, spy.probeCalls);
+    TEST_ASSERT_GREATER_THAN_UINT32(sdBefore, sd.refreshCalls);
+    verifyIncremental();
+    for (int step = 0; step < 10; ++step) {
+        act(core::Action::kNext);
+        verifyIncremental();
+    }
+    // Confirm triggers fresh re-probe.
+    spy.batMv = 4010u;
+    spy.rtcStatus = static_cast<uint8_t>(telemetry::RtcStatus::Ok);
+    act(core::Action::kConfirm);
+    TEST_ASSERT_EQUAL_UINT32(2u, spy.probeCalls);
+    verifyIncremental();
+    // Back returns to System group item 13 (kDiagnostics).
+    rt.config().locale = static_cast<uint8_t>(services::i18n::Lang::kEn);
+    rt.compositor().invalidateFull(false);
+    act(core::Action::kBack);
+    act(core::Action::kConfirm);
+    TEST_ASSERT_EQUAL_STRING("Diagnostics", rt.topScreen()->barTitle());
+    TEST_ASSERT_EQUAL_UINT32(3u, spy.probeCalls);
+}
+
+void test_settings_diagnostics_page_probes_and_refreshes() {
+    runDiagnosticsPageProfile(0);
+    runDiagnosticsPageProfile(1);
+}
+
+template <uint16_t W, uint16_t H>
+static void runPortraitStandbyCheck() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    vfs.mount("/", &flash, false);
+    services::Config cfg{};
+    services::configInitDefaults(cfg);
+    cfg.locale = static_cast<uint8_t>(services::i18n::Lang::kEn);
+    runtime::AppState st{};
+    st.batteryValid = true;
+    st.batteryPct = 72u;
+    st.batteryVolts = 3.92f;
+    st.readingRunSeconds = 900u;
+    st.readingRunPages = 24u;
+    gfx::EmergencyFont emergency;
+    gfx::FontRenderer font(&emergency);
+
+    gfx::StaticFramebuffer<W, H> fb;
+    gfx::Canvas canvas = fb.makeCanvas();
+    canvas.setPortrait(true);
+    auto hasInk = [&]() {
+        for (uint8_t b : fb.bytes) {
+            if (b != 0xFFu) return true;
+        }
+        return false;
+    };
+
+    // Low battery
+    canvas.clear(true);
+    apps::renderStandbyScreen(canvas, font, cfg, st, vfs, core::SleepReason::kLowBattery);
+    TEST_ASSERT_TRUE(hasInk());
+
+    // Progress card
+    cfg.standbyMode = static_cast<uint8_t>(services::StandbyMode::kProgressCard);
+    canvas.clear(true);
+    apps::renderStandbyScreen(canvas, font, cfg, st, vfs, core::SleepReason::kManual);
+    TEST_ASSERT_TRUE(hasInk());
+
+    // Memo slip with QR
+    services::MemoSlip slip{};
+    std::snprintf(slip.title, sizeof(slip.title), "Memo");
+    std::snprintf(slip.body, sizeof(slip.body), "Portrait standby check");
+    std::snprintf(slip.qrPayload, sizeof(slip.qrPayload), "https://example.org");
+    vfs::VfsRecordStore memoStore(vfs, vfs::kMemoSlipStatePath);
+    TEST_ASSERT_TRUE(services::MemoSlipStore::save(memoStore, slip));
+    cfg.standbyMode = static_cast<uint8_t>(services::StandbyMode::kMemoSlip);
+    canvas.clear(true);
+    apps::renderStandbyScreen(canvas, font, cfg, st, vfs, core::SleepReason::kManual);
+    TEST_ASSERT_TRUE(hasInk());
+    // Verify QR occupies the lower half in portrait mode (larger than legacy 42px side-by-side cap).
+    uint32_t qrDark = 0u;
+    const int16_t qrStartY = static_cast<int16_t>(canvas.height() / 2);
+    for (int16_t y = qrStartY; y < canvas.height() - 36; ++y) {
+        for (int16_t x = 0; x < canvas.width(); ++x) {
+            if (canvas.getPixel(x, y)) ++qrDark;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_UINT32(400u, qrDark);
+
+    // Freeze mode must not mutate framebuffer.
+    gfx::StaticFramebuffer<W, H> before = fb;
+    cfg.standbyMode = static_cast<uint8_t>(services::StandbyMode::kFreezePage);
+    apps::renderStandbyScreen(canvas, font, cfg, st, vfs, core::SleepReason::kManual);
+    TEST_ASSERT_EQUAL_MEMORY(before.bytes, fb.bytes, sizeof(fb.bytes));
+}
+
+void test_standby_portrait_and_freeze() {
+    runPortraitStandbyCheck<296, 128>();
+    runPortraitStandbyCheck<400, 300>();
+}
 
 void test_settings_hw_and_sw_info_pages_replace_device_info_dialog() {
     runHwSwInfoProfile(0);
@@ -6500,6 +6685,8 @@ int main() {
     RUN_TEST(test_rss_config_validation_backup_and_write_only_key);
     RUN_TEST(test_all_8_apps_navigation_and_standby_on_dual_viewports);
     RUN_TEST(test_settings_hw_and_sw_info_pages_replace_device_info_dialog);
+    RUN_TEST(test_settings_diagnostics_page_probes_and_refreshes);
+    RUN_TEST(test_standby_portrait_and_freeze);
     RUN_TEST(test_portrait_to_landscape_resyncs_viewport_with_fresh_canvas);
     RUN_TEST(test_transfer_screen_displays_ap_password_on_dual_viewports);
     RUN_TEST(test_files_delete_on_readonly_sd_and_active_reading_book);

@@ -73,7 +73,7 @@ struct ScreenContext {
     services::AutoTurnController& autoTurn;
     uint32_t screenGeneration;
     core::ISdStorage* sdStorage;
-    void (*sampleDiagnosticsFn)(void*, services::DiagnosticsSnapshot&) = nullptr;
+    void (*sampleDiagnosticsFn)(void*, services::DiagnosticsSnapshot&, bool) = nullptr;
     void* diagOwner = nullptr;
     // Borrowed from the current OpenBook command for onEnter() only.
     const char* requestedBookPath = nullptr;
@@ -83,9 +83,9 @@ struct ScreenContext {
     static constexpr inkapp::IHttpGet* inkappGet = nullptr;
 #endif
 
-    bool updateDiagnostics(services::DiagnosticsSnapshot& out) const {
+    bool updateDiagnostics(services::DiagnosticsSnapshot& out, bool probeHardware = false) const {
         if (!sampleDiagnosticsFn) return false;
-        sampleDiagnosticsFn(diagOwner, out);
+        sampleDiagnosticsFn(diagOwner, out, probeHardware);
         return true;
     }
 };

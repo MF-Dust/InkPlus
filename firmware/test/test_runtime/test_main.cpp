@@ -23,11 +23,13 @@ public:
         return true;
     }
     void setInverted(bool inv) override { inverted = inv; }
+    void setFlipped(bool f) override { flipped = f; }
     void powerOff() override {}
     core::Status hibernate() override { return core::Status::Ok(); }
     uint32_t flushes = 0;
     core::RefreshMode lastMode = core::RefreshMode::kNone;
     bool inverted = false;
+    bool flipped = false;
 };
 
 class MemBackend final : public core::IVfsBackend {
@@ -1320,6 +1322,10 @@ static void verify_network_badges() {
     rt.config().invertDisplayEnabled = true;
     TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kFullClean);
     TEST_ASSERT_TRUE(panel.inverted);
+    TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kNone);
+    rt.config().displayFlippedEnabled = true;
+    TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kFullClean);
+    TEST_ASSERT_TRUE(panel.flipped);
     TEST_ASSERT_TRUE(rt.render(canvas, font, panel) == core::RefreshMode::kNone);
     rt.dispatchEvent(core::Event::makeAction(core::Action::kBack, 1250));
 }
