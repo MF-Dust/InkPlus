@@ -500,6 +500,29 @@
 - **目视确认**：PASS——用户确认首页书名、12 px 正文与 16 px 正文中文渲染效果正常。
 - **PENDING HARDWARE VALIDATION**：`rtc=0`（既有问题，影响可信 UTC 与后续 HTTPS 校验）、实机 RSS/TLS、24 h 稳定性与电池校准。
 
+### 2027-01-02 RTC 诊断复核、Flash 回收与 P2 第 15/16/19 项落地
+
+甘草 015-03-A7-OTA 单板（ESP8266EX、26 MHz、4 MiB DIO 80 MHz、GPIO3 右键、USB 供电、无 SD 卡）。升级前完成全新双读 4 MiB 备份（SHA-256 `516094ee1d833483cb6e5f3950e2a992825097edcfabd8dca2465b88581c9466`），通过新增 `tools/device.py flash --env esp8266_net` 仅刷写应用扇区（BIN `775,376 B`，SHA-256 `ae8fadf9d5dcd6a3121c2e1cf36db18960b4a43baf594bf668611078f3aa634a`），`verify-flash` 与应用扇区后保留区摘要全部一致。
+
+- **RTC 根因复核（阶段 1）**：将 `decodeMarkedRtc()` 判定顺序修正为先判 `VLF`/`RESET`、再判 `0xD7` 标记、最后判 BCD 合法性，新增 `RtcStatus::{NoMarker, BusBusy}`、`RtcDiag`、`writeRtcUtc` 失败步骤码、`Wire.endTransmission(true)`（`STOP+START`）回退及对 `Io`/`BusBusy` 的最多 3 次（2 ms）有界重试。真机连续 **3 次启动**（2 次刷写复位 + 1 次 RTS 复位）均输出 `rtc=1 rtcStatus=0 i2c=0 mk=0xD7 flg=0x28 ctl=0x40 panelInit=1`，确认备电（`VLF=0`）、`RESET=0` 与 `0xD7` 标记均完好，此前 `09:38` 的 `rtc=0` 为偶发冷启单次读失败。
+- **Flash 回收与核心改动**：
+  - ESP8266 链接脚本增加 `-Wl,--wrap=__register_frame_info` 空包装，从 `firmware.map` 移除未使用的 `libgcc.a(unwind-dw2-fde.o)`（`-fno-exceptions` 构建下零调用），省出 ~4.2 KB Flash 与 12 B `.bss`。
+  - **P2 第 19 项**：复用 `SettingsScreen` `infoPage_ == 3` 新增 19 行硬件诊断页（确认键重探 RTC/SHT30/ADC/SD/面板/按键/丢弃事件与堆栈，`infoPage_ == 1/2` 保持不主动探测）。
+  - **P2 第 15 项**：`schema/config.json` 增加 `displayFlippedEnabled`（复对齐空洞，`sizeof(services::Config)` 保持 `772 B`），同步 Web UI（`DisplayTab.tsx` + `web_ui_html.h` `60,171 / 61,440 B` gzip）；`PanelIl3820` 压缩 9 个 bool 到 `uint16_t flags_`（省 4 B RAM），实现 4 种 `portrait × flipped` 8 px 对齐与双 RAM 锁存；`renderStandbyScreen()` 适配 `128×296`/`300×400` 竖屏低电/进度卡/带大二维码便签卡，`kFreezePage` 零二次翻转。
+  - **P2 第 16 项**：`KeyStateMachine` 支持辅助键可选连发（默认 `repeatMask_=0` 保留双键长按语义）与 `keyDownMask()`，新增 36 B 零堆 `input::ActionBacklog`（保留离散 5 连按精确 FIFO、连发 100 ms 节流与尾合并、松手即停与过期/切屏/溢出统计入 `staleEventsDropped`），修复 `InputDriver::poll()` 中 `kMid` 早退饿死右键采样的问题。
+- **构建与预算对照（同工具链，单位 B）**：
+
+| 目标 | 变更前 BIN | 变更后 BIN（Δ） | BIN 预算 | 变更前 RAM | 变更后 RAM（Δ） | RAM 预算 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `esp8266` | 822,784 | 823,392（+608） | 825,000 | 52,208 | 52,328（+120） | 53,248 |
+| `esp8266_net` | 774,592 | 775,376（+784） | 825,000 | 52,636 | 52,760（+124） | 53,248 |
+| `esp32c3` | 1,197,072 | 1,200,976（+3,904） | 1,205,000 | 58,788 | 58,884（+96） | 114,688 |
+
+  十目标（`esp8266`/`esp8266_net`/`a7_sim`/`a7_sim_net`/`esp32`/`esp32c3`/`esp32s3`/`esp32_net`/`esp32c3_net`/`esp32s3_net`）构建与 `tools/check_budget.py --check` 全部 PASS。
+- **A7 74880 启动日志**：`rst cause:1, boot mode:(3,7)`、`InkSlip reset=power_on flashHz=80000000 mode=2 sketch=775376 ota=1318912`、`fs=1 new=0 config=1 sd=0 parts=0 sdHz=0 fontBytes=302592`、`rtc=1 rtcStatus=0 i2c=0 mk=0xD7 flg=0x28 ctl=0x40 panelInit=1`、`heap=27512 min=26904 block=27512 frag=0 stack=1456`、`refreshHeap=27208`、`arenaPeak=7228 qPeak=0 overflow=0 loopMaxMs=13 taskMaxUs=0 sdReadMaxUs=0`、`full=1 partial=1 failed=0 flushMs=492 busyMs=487 timeouts=0 batMv=4366 indoor=1`，无异常或 WDT。
+- **PASS 离线回归**：`gen_schema.py --check`、`gen_i18n.py --check`、`test_inkapp.py` 7/7、`check_inkapp.py`、`pack_inkapp.py`、TS SDK `tsc`+执行、`web` `npm test` 18/18 + `npm run build:fw` + `check_web.mjs`、`test_drivers.py` 5/5、`test_inkapp_station.py` 1/1、`test_inkapp_http.py` 2/2（26,638×2）、`test_device.py` 5/5、重打包后 `test_pack_sarasa.py` 6/6、`native_test` 13 套、`native_sim`/`native_sim_net` `check_sim.py` 与 `git diff --check`。
+- **PENDING HARDWARE VALIDATION**：机内交互目视验收第 15 项（横/翻横/竖/翻竖四组合与竖屏待机）、第 16 项（BUSY 期连按翻页手感）、第 19 项（机内诊断页重探）；HW-07 手调 UTC / STA SNTP 与断电重启保持 `rtc=1`；HW-10 AP/STA/多 Wi-Fi 历史与 RSS 实机；缺件挂起项：MicroSD 多分区/热拔卡/`notes.inkapp` 实卡分片、纯电池 ADC 校准与 µA 深睡电流、V2.3x GPIO5 板仲裁。
+
 ## 4. 专项复测清单
 
 以下各项软件与主机测试均已就绪，实机状态均为 `PENDING HARDWARE VALIDATION`。驱动模拟回归运行 `python tools/test_drivers.py`；板上测试前请备份测试卡并使用可丢弃样本。

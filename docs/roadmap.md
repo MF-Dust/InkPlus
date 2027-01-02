@@ -28,11 +28,11 @@
   - [ ] **13.1 MicroSD 多分区**（软件已实现，待 HW-05）：按 Linux 分区号挂载 `/mnt/mmcblk0pN`（MBR/EBR/superfloppy，FAT12/16/32，最多 4 分区、2 卷 LRU 缓存）。
   - [ ] **13.2 文件管理器简易模式**（软件已实现，待 HW-05）：默认 `simple` 模式首层列出“内部存储”与各 SD 分区及卷标容量，支持切换 `directory` 与 `showSystemFilesEnabled`。
 - [ ] **14. Wi-Fi 历史管理**（软件已实现，待 HW-10）：保存数量取决于存储空间，支持设备端和 Web 切换、`wifiAutoConnectEnabled`、忘记与旧配置迁移（[ADR-0039](adr/0039-selected-wifi-sync.md)）。
-- [ ] **15. 按界面能力提供屏幕旋转选项**（待开发）：详见[旋转选项与验收](#旋转选项与验收)。
-- [ ] **16. 优化物理按键**（待开发）：评估列表/翻页按刷新节流连发，验证松手即停、无积压与无误触。
+- [ ] **15. 按界面能力提供屏幕旋转选项**（软件已实现，待 HW-02 实机验收）：详见[旋转选项与验收](#旋转选项与验收)。
+- [ ] **16. 优化物理按键**（软件已实现，待 HW-03 实机验收）：支持辅助键连发节流与 `ActionBacklog` 离散连按保护、松手即停与过期丢弃计数，默认保留双键长按语义。
 - [ ] **17. 分离 UI 与阅读字库**（软件已实现，待 HW-06 / HW-20）：独立 `uiFontPath`/`readingFontPath`，常驻 8 槽 UI 缓存，双流上限，默认 `/usr/fonts/fusion12.rfnt` 并回退 Emergency Font（[ADR-0024](adr/0024-ui-and-reading-font-split.md)、[ADR-0025](adr/0025-default-ui-external-font.md)）。
 - [ ] **18. 统一组件与交互**（待验收）：持续提取复用列表/状态/对话框控件，按 [ADR-0022](adr/0022-eink-ui-design-system-and-interaction.md) 检查双尺寸布局与局刷一致性。
-- [ ] **19. 硬件诊断菜单**（待开发）：复用诊断快照展示按键、RTC、SHT30、ADC、SD 与面板 BUSY，支持故障注入后退出重试。
+- [ ] **19. 硬件诊断菜单**（软件已实现，待实机验收）：复用 `SettingsScreen` 诊断页（`infoPage_ == 3`）展示按键、RTC 状态/寄存器、SHT30、ADC、SD、面板 BUSY、丢弃事件与堆栈水位，支持确认键重探。
 
 ### 多分区与简易模式
 
@@ -40,7 +40,7 @@
 
 ### 旋转选项与验收
 
-第 15 项待开发（当前仅阅读支持横竖屏，待机竖屏仍需适配）：
+第 15 项软件已实现（全局 `displayFlippedEnabled` 180° 翻转与 `128×296`/`300×400` 竖屏待机已适配），待 [HW-02](hardware-validation.md) 实机目视验收：
 
 | 适用界面 | 翻转屏幕（关 / 开） | 屏幕方向 | 可用组合 |
 | --- | --- | --- | --- |

@@ -1,3 +1,9 @@
+# InkSlip 交接（RTC 复核、Flash 回收与 P2 第 15/16/19 项已完成并刷入 A7）
+
+> **最新状态（2027-01-02）**：基于 `788695f`，已完成阶段 1 `rtc=0` 诊断复核（A7 连续 3 次启动均为 `rtc=1 rtcStatus=0 i2c=0 mk=0xD7 flg=0x28 ctl=0x40`，已补充 `STOP+START` 回退与 3× 有界重试）、`tools/device.py flash --env esp8266_net`、`__wrap___register_frame_info` 无损回收 ~4.2 KB Flash，以及 P2 第 15 项（全局 180° 翻转 + 竖屏待机适配）、第 16 项（按键连发节流与 `ActionBacklog`）、第 19 项（`SettingsScreen` 硬件诊断页 `infoPage_ == 3`）。全量离线回归、十目标预算（`esp8266` `823,392 / 825,000 B`、`esp8266_net` RAM `52,760 / 53,248 B`）、重打包 `test_pack_sarasa.py` 6/6 与 A7 仅应用升级启动核验均已通过，并分批提交到本地 `v2`（未推送）。实测详情见 `docs/hardware-validation.md` 的 `2027-01-02 RTC 诊断复核` 小节；下方保留原交接供追溯。
+
+---
+
 # InkSlip 交接（esp8266_net 更纱双字库实机升级与验收已完成）
 
 > **最新状态（2027-01-02）**：基于 `f31d08a` 的 `esp8266_net` 更纱黑体 16 px + 缝合像素 12 px 双系统字库交付、1-bit 缩小保笔画修复、按字号择优及实时重载、`tools/pack_sarasa.py` 纯内存分阶段规划与 `tools/device.py upgrade-sarasa` 安全升级子命令已完成离线全量回归与 A7 真机升级验收，并分批提交到本地 `v2`（未推送）。`rtc=0` 为既有问题，不影响本地阅读。实测详情见 `docs/hardware-validation.md` 的 `2027-01-02` 小节；下方保留原 INKAPP 2.2 优化交接供追溯。
