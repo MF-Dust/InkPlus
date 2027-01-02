@@ -1,8 +1,19 @@
 # InkSlip RSS 中继（Cloudflare Workers）
 
-[worker.mjs](worker.mjs) 是单文件 ES Module，无需 npm 依赖、KV 或数据库。订阅列表只保存在设备上。设备请求时通过 `u` 指定当前订阅地址，先取目录，点开某篇时再获取正文。旧 A7RSS1 中继和旧整包缓存仍可在新固件上使用。请先升级设备再换中继，旧固件无法读取 A7RSS2。
+推荐使用独立仓库 [InkRelay](https://github.com/MF-Dust/InkRelay) 的 Rust/Wasm Worker。RSS 是第一个业务模块。设备端仍使用 A7RSS2，先取目录，点开某篇时才按 ID 取正文。订阅列表只保存在设备上。旧 A7RSS1 中继和旧整包缓存仍可在新固件上使用。请先升级设备再换中继，旧固件无法读取 A7RSS2。
 
-## 部署
+## InkRelay 接入
+
+1. 按 [InkRelay 构建和 Dashboard 配置说明](https://github.com/MF-Dust/InkRelay#readme) 准备同一版本的 `worker.js` 与 `inkrelay.wasm`。两者都是 Worker 代码模块，不能只粘贴 JS 或把 Wasm 当作静态资源。这里的 `wrangler.toml` 只属于下方旧实现。
+2. 在 Cloudflare Dashboard 为目标 Worker 设置专用 Secret `RSS_KEY`，按需设置文本变量 `RSS_ARTICLE_HOSTS`。检查域名、路由和日志设置，不记录完整请求 URL。设备使用可信网络中的 HTTP 80 入口，不要为此关闭其他站点的 HTTPS。
+3. 在设备的“设置 -> RSS”中填写 `http://relay.example.org/rss`（替换域名）及同一密钥。也支持 `/`。从旧 Worker 迁移时若原路径不同，请修改设备地址并重填密钥，或在网关内部重写路径，不要返回重定向。不要填面向 Bearer 客户端的 `/v1/rss`。
+4. 核验 HTTP 200、准确的 Content-Length、无压缩和分块，再测试更新目录、按 ID 打开和离线重读。InkRelay 不沿用旧版 90 秒上游缓存提示。参见 [InkRelay 互操作规范](https://github.com/MF-Dust/InkRelay/blob/main/PROTOCOL.md)。
+
+## 旧版单文件 Worker（协议参考）
+
+[worker.mjs](worker.mjs) 是独立的 JS 参考实现，不是 InkRelay 的入口，也不需要与 Rust Worker 一起部署。以下部署步骤和上游缓存行为只适用于本目录的旧版。
+
+### 旧版部署
 
 1. 在 Cloudflare Workers 创建一个 Worker，在编辑器里用 [worker.mjs](worker.mjs) 替换示例模块。也可在本目录使用已有的 Wrangler 和 [wrangler.toml](wrangler.toml) 部署。
 2. 在 Worker 设置中添加专用密钥 `RSS_KEY`，保存并部署。无需在 Worker 上登记订阅源。未配置密钥时请求会返回 403。请关闭会记录完整请求 URL 的日志，避免把密钥提交到仓库或复制到命令行。
@@ -16,7 +27,7 @@
 
 持有中继密钥的客户端可以自行指定公开订阅地址。设备至中继的 HTTP 请求含明文密钥及订阅地址。只在可信网络上使用。不要填写私人源、登录凭据或带访问令牌的链接。公网部署时优先通过可信网关转为 HTTPS。中继不会把设备请求头或密钥转发给内容站点。
 
-## 实际行为
+### 旧版行为
 
 - 中继读取公开的 UTF-8 RSS 或 Atom。目录最多 20 项，只有标题、日期和 ID。上游 XML 自带的正文仍可能随源传给 Worker，目录请求不会额外打开文章网页。对公开内容请求设置 90 秒边缘缓存提示。缓存未命中时会重新读取源。
 - 打开文章时按 ID 查找，优先采用 `content:encoded` 或 Atom `content`，否则只请求选中的原文链接。依次尝试提取静态 HTML 的 `article`、`main` 和 `body`。没有可用链接或正文时可显示源中提供的描述或摘要。仅有摘要、动态渲染或付费内容的站点无法保证取得全文。
@@ -34,4 +45,4 @@
 
 ## 验证
 
-在仓库根目录运行 `node --test relay/worker.test.mjs` 和 `python tools/test_drivers.py`。测试使用本地样本。实际部署后用一个公开的两篇文章源验证目录应为 240 字节。打开第一篇时仅取对应正文，返回再开同一篇应可离线阅读。测试断网后重新联网，确认失败不会覆盖已缓存文章。检查请求次数和响应大小时请隐藏查询参数。
+在 InkSlip 仓库根目录运行 `node --test relay/worker.test.mjs` 和 `python tools/test_drivers.py`。测试使用本地样本。实际部署后用一个公开的两篇文章源验证目录应为 240 字节。打开第一篇时仅取对应正文，返回再开同一篇应可离线阅读。测试断网后重新联网，确认失败不会覆盖已缓存文章。检查请求次数和响应大小时请隐藏查询参数。

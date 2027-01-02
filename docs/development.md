@@ -118,7 +118,7 @@ python ../tools/check_sim.py .pio/build/native_sim/program
 
 Linux / macOS 使用 `program`。每次可用 `--bmp` 或 `--jpeg` 将一张本地图片以只读方式映射到 `/books/preview.bmp` 或 `/books/preview.jpg`，排序在样书之前。脚本中的 `wait` 等待协作任务结束。默认上限为 512 次 Tick，指定 `--jpeg` 后为 65,536 次，超时返回非零退出码。预览时 `activeApp` 为 2（文件）。双尺寸回归会逐像素检查 200×100 的 24 位 BMP 与 384×192 的灰度 JPEG，覆盖行序、缩放和居中位置。
 
-运行 `check_sim.py` 后，可通过 `--rss .pio/build/native_sim/sim_checks/sample.rss` 加载一份只读离线缓存。文件以完整订阅地址和一个零字节开头，其后为 A7RSS1 原包。脚本 `confirm,prev,confirm,confirm,confirm,next,prev,back` 从首页经文件根进入 RSS，打开第一篇并翻页返回。不传缓存时可测试空状态。主机模拟器不发出网络请求。仓库根的 `python tools/test_drivers.py` 通过模拟 STA 和 TCP 分片验证两种 RSS 格式、单篇 ID、上限、失败、取消和重试。使用 `node --test relay/worker.test.mjs` 验证[配套中继](../relay/README.md)。
+运行 `check_sim.py` 后，可通过 `--rss .pio/build/native_sim/sim_checks/sample.rss` 加载一份只读离线缓存。文件以完整订阅地址和一个零字节开头，其后为 A7RSS1 原包。脚本 `confirm,prev,confirm,confirm,confirm,next,prev,back` 从首页经文件根进入 RSS，打开第一篇并翻页返回。不传缓存时可测试空状态。主机模拟器不发出网络请求。仓库根的 `python tools/test_drivers.py` 通过模拟 STA 和 TCP 分片验证两种 RSS 格式、单篇 ID、上限、失败、取消和重试。使用 `node --test relay/worker.test.mjs` 验证[旧版 JS 参考实现](../relay/README.md)。在独立的 [InkRelay 仓库](https://github.com/MF-Dust/InkRelay) 按其说明安装工具后，运行 `cargo test --locked` 和 `npm test`，分别验证原生服务和本地 Workers 运行时。
 
 - **可用指令**：`prev`、`next`、`confirm`、`back`、`home`、`wait`；快捷跳转 `app:clock`、`app:weather`、`app:transfer`、`app:settings`、`settings:hw`、`settings:sw`。
 - **JSON 字段**：`activeApp`（0–7 依次为首页、阅读、文件、时钟、天气、传书、设置、RSS）、`flushes`、`lastMode`、`lastDirty`、`inkPixels`、`frameHash`。模拟器使用内存文件系统，每次运行重置。
