@@ -73,6 +73,7 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
     assert boot["activeApp"] == 0, f"Expected Launcher (0), got {boot}"
     assert boot["lastMode"] == 3, f"Expected kFullClean (3) on boot, got {boot}"
     assert boot["inkPixels"] > 200, f"Launcher appears blank: {boot}"
+    assert boot["flipped"] is False, f"Expected flipped=False on boot, got {boot}"
 
     # 2. Single focus step on Launcher -> kPartialRect (1) with 8px-aligned local damage < full area
     focus = run_sim(exe, viewport, "next", out_dir / f"launcher_next_{viewport}.pbm")
@@ -378,7 +379,41 @@ def verify_viewport(exe: pathlib.Path, viewport: str, out_dir: pathlib.Path) -> 
         assert st["frameHash"] != settings_root["frameHash"], f"{page_cmd} did not render a subpage"
         seen_hashes.add(st["frameHash"])
 
-    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard, Pomodoro, package reads, JSON weather, offline GET fallback and multipart saves + offline RSS + both clocks + weather layout and return + hw/sw info pages + BMP/JPEG pixels + local partial dirty rect verified)")
+    # 5b. Global 180° flip toggle (Settings -> Display -> Flip 180°) triggers full clean
+    flip_route = "app:settings,next,confirm,next,next,confirm"
+    flipped_on = run_sim(exe, viewport, flip_route, out_dir / f"flip_on_{viewport}.pbm")
+    assert flipped_on["activeApp"] == 6, f"Flip on: expected Settings (6), got {flipped_on}"
+    assert flipped_on["flipped"] is True, f"Expected flipped=True after toggle, got {flipped_on}"
+    assert flipped_on["lastMode"] == 3, f"Expected kFullClean (3) on flip on, got {flipped_on}"
+    assert flipped_on["inkPixels"] > 200, f"Flipped frame appears blank: {flipped_on}"
+
+    flipped_off = run_sim(exe, viewport, flip_route + ",confirm", out_dir / f"flip_off_{viewport}.pbm")
+    assert flipped_off["activeApp"] == 6, f"Flip off: expected Settings (6), got {flipped_off}"
+    assert flipped_off["flipped"] is False, f"Expected flipped=False after second toggle, got {flipped_off}"
+    assert flipped_off["lastMode"] == 3, f"Expected kFullClean (3) on flip off, got {flipped_off}"
+
+    # 5c. On-board Diagnostics page (Settings -> System -> Diagnostics)
+    diag_route = "app:settings,next,next,next,next,confirm" + ",next" * 13 + ",confirm"
+    diag = run_sim(exe, viewport, diag_route, out_dir / f"diagnostics_{viewport}.pbm")
+    assert diag["activeApp"] == 6, f"Diagnostics: expected Settings (6), got {diag}"
+    assert diag["inkPixels"] > 200, f"Diagnostics appears blank: {diag}"
+
+    diag_next = run_sim(exe, viewport, diag_route + ",next", out_dir / f"diagnostics_next_{viewport}.pbm")
+    assert diag_next["activeApp"] == 6, f"Diagnostics next: expected Settings (6), got {diag_next}"
+    assert diag_next["lastMode"] == 1, f"Expected kPartialRect (1) on Diagnostics scroll, got {diag_next}"
+    assert diag_next["lastDirty"][2] <= 16, f"Expected local focus damage (dw <= 16), got {diag_next}"
+    assert diag_next["frameHash"] != diag["frameHash"], "Diagnostics scroll did not change frame!"
+
+    diag_reprobe = run_sim(exe, viewport, diag_route + ",next,confirm", out_dir / f"diagnostics_reprobe_{viewport}.pbm")
+    assert diag_reprobe["activeApp"] == 6, f"Diagnostics re-probe: expected Settings (6), got {diag_reprobe}"
+    assert diag_reprobe["inkPixels"] > 200, f"Diagnostics re-probe appears blank: {diag_reprobe}"
+
+    diag_back = run_sim(exe, viewport, diag_route + ",next,confirm,back", out_dir / f"diagnostics_back_{viewport}.pbm")
+    assert diag_back["activeApp"] == 6, f"Diagnostics back: expected Settings (6), got {diag_back}"
+    assert diag_back["frameHash"] != diag_reprobe["frameHash"], "Diagnostics back did not return to System group!"
+    assert diag_back["frameHash"] != diag["frameHash"], "Diagnostics back produced identical frame to Diagnostics!"
+
+    print(f"[SIM] {viewport}: OK (8 screens + SD counter, scoreboard, Pomodoro, package reads, JSON weather, offline GET fallback and multipart saves + offline RSS + both clocks + weather layout and return + hw/sw info, flip 180, and diagnostics pages + BMP/JPEG pixels + local partial dirty rect verified)")
 
 
 def main() -> int:
