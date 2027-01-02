@@ -6112,10 +6112,11 @@ void test_ux_bookmarks_clock_rss_portrait_and_single_image() {
 
 void test_reader_long_book_io_budget() {
     struct Cost {
-        unsigned calls = 0, bytes = 0, ticks = 0;
+        unsigned calls = 0, bytes = 0, ticks = 0, slices = 0, replay = 0;
     };
     struct BookCard final : SimBackend {
         std::string book;
+        bool failRead = false;
         mutable Cost cost;
         core::VfsStat stat(const char* p) const override {
             if (std::strcmp(p, "/long.txt")) return SimBackend::stat(p);
@@ -6123,8 +6124,9 @@ void test_reader_long_book_io_budget() {
         }
         size_t readAt(const char* p, uint32_t off, uint8_t* dst, size_t len) const override {
             if (std::strcmp(p, "/long.txt") || off >= book.size()) return 0;
-            const size_t n = book.copy(reinterpret_cast<char*>(dst), len, off);
             ++cost.calls;
+            if (failRead) return 0;
+            const size_t n = book.copy(reinterpret_cast<char*>(dst), len, off);
             cost.bytes += n;
             return n;
         }
@@ -6156,9 +6158,9 @@ void test_reader_long_book_io_budget() {
     uint32_t now = 1;
     rt.start(canvas.bounds(), now);
     auto render = [&] { rt.render(canvas, font, panel); };
-    auto tick = [&] { rt.tick(++now); ++card.cost.ticks; };
     auto check = [](const char* phase, Cost c, Cost max) {
-        std::printf("long-book %s: %u reads, %u bytes, %u ticks\n", phase, c.calls, c.bytes, c.ticks);
+        std::printf("long-book %s: %u reads, %u bytes, %u ticks, %u slices, %u replay\n",
+                    phase, c.calls, c.bytes, c.ticks, c.slices, c.replay);
         TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(max.calls, c.calls, phase);
         TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(max.bytes, c.bytes, phase);
         TEST_ASSERT_LESS_OR_EQUAL_UINT_MESSAGE(max.ticks, c.ticks, phase);
@@ -6169,6 +6171,15 @@ void test_reader_long_book_io_budget() {
     TEST_ASSERT_NOT_NULL(rt.arena().reader());
     auto& ws = *rt.arena().reader();
     auto* screen = static_cast<apps::ReaderScreen*>(rt.topScreen());
+    auto tick = [&] {
+        const auto before = screen->replayedPagesForTest;
+        rt.tick(++now);
+        ++card.cost.ticks;
+        const unsigned replay = screen->replayedPagesForTest - before;
+        TEST_ASSERT_LESS_OR_EQUAL_UINT(4, replay);
+        if (replay) ++card.cost.slices;
+        card.cost.replay += replay;
+    };
     TEST_ASSERT_EQUAL_UINT32(pageBytes, ws.pageIndex.nextOffset());
     check("open", card.cost, {4, 1024, 0});
     card.cost = {};
@@ -6203,14 +6214,15 @@ void test_reader_long_book_io_budget() {
 
     // Outside both the 128-page ring and the first chapter group.
     constexpr unsigned target = 136 * 48; // Chapter 137, zero-based page.
-    auto jump = [&] {
+    auto jump = [&](unsigned number) {
         card.cost = {};
-        rt.dispatchEvent(core::Event::makeDialogResult(306, true, target + 1, rt.activeScreenGeneration()));
+        rt.dispatchEvent(core::Event::makeDialogResult(306, true, number, rt.activeScreenGeneration()));
     };
-    jump();
+    jump(target + 1);
     tick(); tick();
     TEST_ASSERT_TRUE(rt.tasks().hasPendingWork());
     check("before-back", card.cost, {2, 512, 2});
+    TEST_ASSERT_EQUAL_UINT(8, card.cost.replay);
     card.cost = {};
     rt.dispatchEvent(core::Event::makeAction(core::Action::kBack, ++now));
     render();
@@ -6219,12 +6231,14 @@ void test_reader_long_book_io_budget() {
     TEST_ASSERT_EQUAL_UINT(0, card.cost.calls);
     TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
     TEST_ASSERT_EQUAL_UINT32(pageBytes, screen->currentOffset());
-    jump();
+    jump(target + 1);
     while (screen->currentOffset() == pageBytes && card.cost.ticks < 200) tick();
     render();
     TEST_ASSERT_EQUAL_UINT32(target, screen->currentPage());
     TEST_ASSERT_EQUAL_UINT32(target * pageBytes, screen->currentOffset());
-    check("jump", card.cost, {99, 25089, 97});
+    check("jump", card.cost, {35, 8705, 33});
+    TEST_ASSERT_EQUAL_UINT(129, card.cost.replay);
+    TEST_ASSERT_EQUAL_UINT(33, card.cost.slices);
     card.cost = {};
     while (ws.chapters.cursor() < screen->currentOffset() + 16 && card.cost.ticks < 32) tick();
     TEST_ASSERT_GREATER_THAN_UINT16(0, ws.chapters.count());
@@ -6232,6 +6246,83 @@ void test_reader_long_book_io_budget() {
     check("follow", card.cost, {34, 8704, 17});
     TEST_ASSERT_EQUAL_UINT32(pages, ws.pageIndex.indexedPages());
     TEST_ASSERT_EQUAL_UINT32(target * pageBytes, screen->currentOffset());
+
+    // Let the chapter task finish between jumps; its cost is measured separately above.
+    auto settle = [&] {
+        for (unsigned i = 0; rt.tasks().hasPendingWork() && i < 1024; ++i) tick();
+        TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
+    };
+    auto visit = [&](unsigned number, unsigned expectedReplay) {
+        settle();
+        jump(number);
+        const unsigned offset = (number - 1) * pageBytes;
+        while (screen->currentOffset() != offset && card.cost.ticks < 200) tick();
+        render();
+        TEST_ASSERT_EQUAL_UINT32(offset, screen->currentOffset());
+        TEST_ASSERT_EQUAL_UINT32(number - 1, screen->currentPage());
+        const auto& index = rt.arena().reader()->pageIndex;
+        TEST_ASSERT_TRUE(index.isComplete());
+        TEST_ASSERT_EQUAL_UINT32(pages, index.indexedPages());
+        char label[48];
+        std::snprintf(label, sizeof(label), "page %u at %u", number, offset);
+        const unsigned slices = (expectedReplay + 3) / 4;
+        const unsigned drawBytes = number == pages ? pageBytes + 1 : 257;
+        check(label, card.cost, {slices + 2, slices * 256 + drawBytes, slices});
+        TEST_ASSERT_EQUAL_UINT(slices, card.cost.slices);
+        TEST_ASSERT_EQUAL_UINT(expectedReplay, card.cost.replay);
+    };
+    // Repeat via page 2 so both jumps include the same navigation and drawing work.
+    for (unsigned number : {6529u, 6145u, 6146u, 6401u, 6656u, 6657u, 24448u, 24449u, 24576u}) {
+        for (unsigned i = 0; i < 2; ++i) {
+            visit(2, 2);
+            visit(number, number > pages - 128 ? 0 : (number - 1) % 256 + 1);
+        }
+    }
+    // Crossing directly into the window, including EOF, must not start another replay.
+    visit(24448, 128);
+    visit(24449, 0);
+    visit(pages, 0);
+    visit(2, 2);
+    settle();
+    jump(target + 1);
+    tick(); tick();
+    card.failRead = true;
+    tick();
+    card.failRead = false;
+    TEST_ASSERT_TRUE(rt.lastError().code == core::ErrorCode::kIoError);
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    TEST_ASSERT_EQUAL_UINT32(pageBytes, screen->currentOffset());
+    tick();
+    TEST_ASSERT_EQUAL_UINT32(pageBytes, screen->currentOffset());
+
+    // A suspended jump cannot commit on resume. The v5 file has no midpoints;
+    // the first full replay learns one, with no extra index publication.
+    jump(target + 1);
+    tick(); tick();
+    TEST_ASSERT_EQUAL_UINT(8, card.cost.replay);
+    TEST_ASSERT_TRUE(rt.commands().push(core::Command::pushApp(core::AppId::kFiles)));
+    rt.processCommands();
+    TEST_ASSERT_EQUAL_UINT(0, rt.tasks().activeCount());
+    TEST_ASSERT_TRUE(rt.commands().pushSimple(core::CommandType::kPopScreen));
+    rt.processCommands();
+    render();
+    TEST_ASSERT_EQUAL_PTR(screen, rt.topScreen());
+    TEST_ASSERT_TRUE(rt.arena().reader()->pageIndex.loadedFromCache());
+    settle();
+    TEST_ASSERT_EQUAL_UINT32(pageBytes, screen->currentOffset());
+    visit(target + 1, 385);
+    visit(2, 2);
+    visit(target + 1, 129);
+    TEST_ASSERT_EQUAL_UINT(1, flash.indexWrites);
+
+    // 20% lands inside a page. A jump to its page number must use the real start.
+    settle();
+    rt.dispatchEvent(core::Event::makeDialogResult(305, true, 20, rt.activeScreenGeneration()));
+    render();
+    settle();
+    TEST_ASSERT_NOT_EQUAL(0, screen->currentOffset() % pageBytes);
+    TEST_ASSERT_EQUAL_UINT32(pages / 5, screen->currentPage());
+    visit(pages / 5 + 1, (pages / 5) % 256 + 1);
     rt.dispatchEvent(core::Event::makeAction(core::Action::kHome, ++now));
     TEST_ASSERT_FALSE(rt.tasks().hasPendingWork());
 }

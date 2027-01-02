@@ -684,6 +684,7 @@ void test_page_index_keeps_all_recent_offsets_across_wraps() {
         if (remaining > 4) TEST_ASSERT_FALSE(index.persist());
     }
     TEST_ASSERT_EQUAL_UINT32(200, index.checkpointForPage(200, 0).page);
+    TEST_ASSERT_EQUAL_UINT32(204, index.checkpointForPage(207, 0).page);
     flash.failRename = true;
     TEST_ASSERT_FALSE(index.persist());
     flash.failRename = false;
@@ -701,6 +702,67 @@ void test_page_index_keeps_all_recent_offsets_across_wraps() {
     TEST_ASSERT_TRUE(index.persist());
     open();
     TEST_ASSERT_EQUAL_UINT32(1, index.indexedPages());
+}
+
+void test_page_index_midpoints_and_variable_spans() {
+    MemBackend flash;
+    vfs::MountTable fs;
+    TEST_ASSERT_TRUE(fs.mount("/", &flash));
+    reader::PageIndex index;
+    reader::BookIdentity id{};
+    constexpr unsigned pages = 1031, bom = 3;
+    uint32_t starts[pages + 1]{bom};
+    for (unsigned p = 0; p < pages; ++p)
+        starts[p + 1] = starts[p] + (p % 3 ? 1 + p % 701 : 7776);
+    id.fileSize = starts[pages];
+    auto open = [&] { TEST_ASSERT_TRUE(index.open(&fs, "/var/cache/var.ridx", id, 42, bom)); };
+    auto layout = [&](unsigned p) {
+        reader::PageLayout page;
+        page.startOffset = starts[p];
+        page.nextOffset = starts[p + 1];
+        return page;
+    };
+    open();
+    auto bad = layout(0);
+    bad.nextOffset += 65536;
+    index.appendPage(bad);
+    TEST_ASSERT_EQUAL_UINT32(0, index.indexedPages());
+    for (unsigned p = 0; p < pages; ++p) {
+        index.appendPage(layout(p));
+        if (p == 127 || p == 350 || p + 1 == pages) {
+            TEST_ASSERT_TRUE(index.persist());
+            open();
+            TEST_ASSERT_TRUE(index.loadedFromCache());
+            for (unsigned i = p + 1 - 128; i <= p; ++i) {
+                uint32_t offset;
+                TEST_ASSERT_TRUE(index.getPageOffset(i, offset));
+                TEST_ASSERT_EQUAL_UINT32(starts[i], offset);
+                TEST_ASSERT_EQUAL_UINT32(i, index.cachedPageByOffset(starts[i + 1] - 1));
+            }
+        }
+        // A stride change recovers all midpoints even after a partial v5 reload.
+        if (p == 128 || p == 256 || p == 512 || p == 1024) {
+            const unsigned halfStride = p / 64;
+            for (unsigned i = 0; i <= p; ++i) {
+                const auto point = index.checkpointForPage(i, bom);
+                TEST_ASSERT_EQUAL_UINT32(i / halfStride * halfStride, point.page);
+                TEST_ASSERT_EQUAL_UINT32(starts[point.page], point.offset);
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(index.isComplete());
+    TEST_ASSERT_EQUAL_UINT32(0, index.checkpointForPage(31, bom).page);
+    bad = layout(16);
+    bad.readError = true;
+    index.recordReplay(16, bad);
+    TEST_ASSERT_EQUAL_UINT32(0, index.checkpointForPage(31, bom).page);
+    index.recordReplay(16, layout(16));
+    TEST_ASSERT_EQUAL_UINT32(16, index.checkpointForPage(31, bom).page);
+    TEST_ASSERT_EQUAL_UINT32(starts[16], index.checkpointForPage(31, bom).offset);
+    TEST_ASSERT_EQUAL_UINT32(0, index.checkpointForOffset(starts[16], bom).page);
+    TEST_ASSERT_FALSE(index.persist());
+    open();
+    TEST_ASSERT_EQUAL_UINT32(0, index.checkpointForPage(31, bom).page);
 }
 
 void test_middle_replacement_and_sampling_limit() {
@@ -1074,6 +1136,7 @@ int main() {
     RUN_TEST(test_page_relative_lines_keep_large_utf16_offsets_and_alignment);
     RUN_TEST(test_large_stream_short_read_and_long_line_progress);
     RUN_TEST(test_page_index_keeps_all_recent_offsets_across_wraps);
+    RUN_TEST(test_page_index_midpoints_and_variable_spans);
     RUN_TEST(test_middle_replacement_and_sampling_limit);
     RUN_TEST(test_book_identity_move_replace_utf_boundaries_and_9_factor_index_invalidation);
     RUN_TEST(test_chapter_scanner_paged_windows_and_jump);

@@ -46,7 +46,7 @@ public:
     void rewind(uint32_t startOffset);
     bool beforeWindow(uint32_t offset) const {
         const uint32_t first = firstCachedPage();
-        return first != 0 && offset < offsets_[first % kCacheCap];
+        return first != 0 && offset < windowOffset(first);
     }
 
     uint16_t stepIndex(const core::IReadStream& stream, const TextPaginator& paginator,
@@ -61,7 +61,7 @@ public:
     uint32_t locatePageByOffset(const core::IReadStream& stream, const TextPaginator& paginator,
                                 uint32_t byteOffset);
 
-    // Binary search only. Caller checks beforeWindow() and nextOffset() first.
+    // In-memory search only. Caller checks beforeWindow() and nextOffset() first.
     uint32_t cachedPageByOffset(uint32_t byteOffset) const;
     bool getPageOffset(uint32_t pageIndex, uint32_t& outOffset) const;
 
@@ -84,13 +84,19 @@ private:
     bool tryLoadFromVfs();
     bool loadCheckpoints(const Header& disk);
     bool writeSnapshot(const char* temp);
+    uint32_t windowOffset(uint32_t page) const;
+    void storePoint(uint32_t page, uint32_t offset);
+    void storeWindowPoints();
     void addCheckpoint(uint32_t page, uint32_t offset);
 
     vfs::MountTable* vfs_ = nullptr;
     char cachePath_[64]{};
     Header header_{};
-    uint32_t offsets_[kCacheCap]{};  // Logical page p lives at p % kCacheCap.
-    uint32_t checkpoints_[kCheckpoints]{};
+    uint16_t lengths_[kCacheCap]{};  // Logical page p lives at p % kCacheCap.
+    // First half: v5 checkpoints. Second half: volatile midpoints (zero if unknown).
+    // Before the first wrap the same storage stages v4 absolute offsets.
+    static_assert(kCacheCap == 2 * kCheckpoints);
+    uint32_t points_[kCacheCap]{};
     uint32_t stride_ = 0;  // Zero until the first wrap.
     Cursor backfill_{UINT32_MAX, 0};
     bool dirty_ = false;

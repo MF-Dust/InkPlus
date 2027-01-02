@@ -81,7 +81,10 @@ core::Status ReaderScreen::FullIndexTask::step(const core::TaskBudget& budget,
                 failed = true;
                 break;
             }
-            if (index.needsBackfill()) index.recordReplay(seekPage, page);
+#if defined(UNIT_TEST)
+            ++owner->replayedPagesForTest;
+#endif
+            index.recordReplay(seekPage, page);
             if (owner->jumpPage_ ? seekPage + 1u == owner->jumpPage_
                                  : page.nextOffset > owner->currentOffset_) {
                 seeking = false;

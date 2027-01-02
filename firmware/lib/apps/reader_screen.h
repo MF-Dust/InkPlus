@@ -33,6 +33,9 @@ public:
     uint32_t currentPage() const { return currentPage_; }
     bool hasPendingUnsavedProgress() const { return progressDirty_; }
     bool hasReadError() const { return page_.readError; }
+#if defined(UNIT_TEST)
+    uint32_t replayedPagesForTest = 0;  // Excludes background indexing and foreground rendering.
+#endif
 
 private:
     enum class SubView : uint8_t {
