@@ -39,8 +39,27 @@ jobs:
           node "$RUNNER_TEMP/sdk/test.js"
       - name: Validate localization catalogs and generated bindings
         run: python tools/gen_i18n.py --check
+      - name: Restore Sarasa Gothic SC fallback font
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sarasa-gothic-sc
+          key: sarasa-gothic-sc-1.0.44-86c342ca
+      - name: Install Sarasa Gothic SC fallback font
+        run: |
+          FONT="$HOME/.cache/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf"
+          if [ ! -f "$FONT" ]; then
+            mkdir -p "$HOME/.cache/sarasa-gothic-sc"
+            command -v 7z >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full)
+            curl -fSL --retry 3 "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaGothicSC-TTF-1.0.44.7z" -o "$RUNNER_TEMP/sarasa.7z"
+            echo "86c342ca526ec5b9ca8bd6ed95b97afecf2dfd4cf46d812d0067f76a1b6379ea  $RUNNER_TEMP/sarasa.7z" | sha256sum -c -
+            7z e -y "$RUNNER_TEMP/sarasa.7z" -o"$HOME/.cache/sarasa-gothic-sc" -r SarasaGothicSC-Regular.ttf
+            rm -f "$RUNNER_TEMP/sarasa.7z"
+          fi
+          sudo install -Dm644 "$FONT" /usr/share/fonts/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf
       - name: Verify Emergency Font and standalone 12px RFNT generation
         run: python tools/gen_builtin_fonts.py --force --rfnt-out tools/fonts/fusion12.rfnt
+      - name: Install native networking test dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev pkg-config
       - name: Exercise ESP8266 drivers with simulated peripherals
         run: |
           python tools/test_drivers.py
@@ -70,6 +89,23 @@ jobs:
           python-version: "3.13"
       - name: Install PlatformIO and Pillow
         run: pip install -U platformio pillow
+      - name: Restore Sarasa Gothic SC fallback font
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sarasa-gothic-sc
+          key: sarasa-gothic-sc-1.0.44-86c342ca
+      - name: Install Sarasa Gothic SC fallback font
+        run: |
+          FONT="$HOME/.cache/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf"
+          if [ ! -f "$FONT" ]; then
+            mkdir -p "$HOME/.cache/sarasa-gothic-sc"
+            command -v 7z >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full)
+            curl -fSL --retry 3 "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaGothicSC-TTF-1.0.44.7z" -o "$RUNNER_TEMP/sarasa.7z"
+            echo "86c342ca526ec5b9ca8bd6ed95b97afecf2dfd4cf46d812d0067f76a1b6379ea  $RUNNER_TEMP/sarasa.7z" | sha256sum -c -
+            7z e -y "$RUNNER_TEMP/sarasa.7z" -o"$HOME/.cache/sarasa-gothic-sc" -r SarasaGothicSC-Regular.ttf
+            rm -f "$RUNNER_TEMP/sarasa.7z"
+          fi
+          sudo install -Dm644 "$FONT" /usr/share/fonts/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf
       - name: Build ESP8266 firmware (primary hardware-verified target)
         working-directory: firmware
         run: |
@@ -89,6 +125,25 @@ jobs:
           python-version: "3.13"
       - name: Install PlatformIO and Pillow
         run: pip install -U platformio pillow
+      - name: Restore Sarasa Gothic SC fallback font
+        if: ${{ !endsWith(matrix.env, '_net') }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sarasa-gothic-sc
+          key: sarasa-gothic-sc-1.0.44-86c342ca
+      - name: Install Sarasa Gothic SC fallback font
+        if: ${{ !endsWith(matrix.env, '_net') }}
+        run: |
+          FONT="$HOME/.cache/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf"
+          if [ ! -f "$FONT" ]; then
+            mkdir -p "$HOME/.cache/sarasa-gothic-sc"
+            command -v 7z >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends p7zip-full)
+            curl -fSL --retry 3 "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaGothicSC-TTF-1.0.44.7z" -o "$RUNNER_TEMP/sarasa.7z"
+            echo "86c342ca526ec5b9ca8bd6ed95b97afecf2dfd4cf46d812d0067f76a1b6379ea  $RUNNER_TEMP/sarasa.7z" | sha256sum -c -
+            7z e -y "$RUNNER_TEMP/sarasa.7z" -o"$HOME/.cache/sarasa-gothic-sc" -r SarasaGothicSC-Regular.ttf
+            rm -f "$RUNNER_TEMP/sarasa.7z"
+          fi
+          sudo install -Dm644 "$FONT" /usr/share/fonts/sarasa-gothic-sc/SarasaGothicSC-Regular.ttf
       - name: Build ${{ matrix.env }} firmware
         working-directory: firmware
         run: |
