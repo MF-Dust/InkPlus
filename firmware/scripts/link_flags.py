@@ -28,6 +28,7 @@ if env.BoardConfig().get("build.mcu") == "esp8266":  # noqa: F821
     env.Append(LINKFLAGS=[  # noqa: F821
         "-flto", "-flto-partition=one", "-mlongcalls", "-mtext-section-literals",
         "-fdata-sections", "-ffunction-sections", "-Wl,--relax,--size-opt",
+        "-Wl,--wrap=__register_frame_info",
         "-Wl,-Map=$BUILD_DIR/firmware.map",
     ])
     env.AddPostAction("$BUILD_DIR/ld/local.eagle.app.v6.common.ld", place_lto_in_flash)  # noqa: F821

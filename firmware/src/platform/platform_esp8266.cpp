@@ -11,6 +11,9 @@
 #include <cstdio>
 #include "diagnostics.h"
 
+// Project builds with -fno-exceptions; drop unused libgcc DWARF2 unwind tables (~4.2 KB Flash).
+extern "C" __attribute__((used)) void __wrap___register_frame_info(const void*, void*) {}
+
 namespace platform {
 
 void earlyInit() {
