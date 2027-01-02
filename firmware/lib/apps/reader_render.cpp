@@ -212,6 +212,7 @@ void ReaderScreen::handleSubViewAction(core::Action action, runtime::ScreenConte
                         }
                         idx = (idx + 1u) % services::kReaderFontSizeCount;
                         ctx.config.readingFontSizePx = services::kReaderFontSizes[idx];
+                        loadExternalFont(ctx, ws);
                         layoutDirty_ = true;
                         ctx.commands.pushSimple(core::CommandType::kSaveConfig);
                         ctx.compositor.invalidate(subList_.rowRect(sel));
@@ -326,10 +327,16 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
         }
         if (ws && rows.totalRows() > 0u) {
             const gfx::IFontSource* fallback = readerFallbackSource(font);
-            const gfx::FontRenderer tocFont(
-                ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
-                                          : fallback,
-                fallback);
+            const gfx::FontRenderer tocFont =
+                viewport.w < 360
+                    ? readerChromeFont(ws->externalFont.isOpen()
+                                           ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
+                                           : nullptr,
+                                       font, 12u)
+                    : gfx::FontRenderer(ws->externalFont.isOpen()
+                                            ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
+                                            : fallback,
+                                        fallback);
             char pctBuf[8]{};
             subList_.render(canvas, tocFont, damage, [&](uint16_t row) -> uikit::ListItemView {
                 if (rows.isScanHereRow(row)) {
@@ -383,10 +390,16 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
         uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderBookmarksTitle), countTag);
         if (ws && cnt > 0u) {
             const gfx::IFontSource* fallback = readerFallbackSource(font);
-            const gfx::FontRenderer bmFont(
-                ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
-                                          : fallback,
-                fallback);
+            const gfx::FontRenderer bmFont =
+                viewport.w < 360
+                    ? readerChromeFont(ws->externalFont.isOpen()
+                                           ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
+                                           : nullptr,
+                                       font, 12u)
+                    : gfx::FontRenderer(ws->externalFont.isOpen()
+                                            ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
+                                            : fallback,
+                                        fallback);
             char pctBuf[8]{};
             char labelBuf[16]{};
             subList_.render(canvas, bmFont, damage, [&](uint16_t idx) -> uikit::ListItemView {
@@ -708,12 +721,10 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
             canvas.drawVLine(leftX + 4, textY + 2, 8, true);
             leftX = static_cast<int16_t>(leftX + 10);
             const int16_t idx = chapterAt(ws.chapters, currentOffset_);
-            const gfx::IFontSource* fallback = readerFallbackSource(font);
-            const gfx::FontRenderer titleFont(
+            const gfx::FontRenderer titleFont = readerChromeFont(
                 ws.externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws.externalFont)
-                                         : fallback,
-                fallback);
-            titleFont.setTargetPixelSize(12);
+                                         : nullptr,
+                font, 12u);
             titleFont.drawTextEllipsis(canvas, leftX, textY, rightEdge - leftX,
                                        idx >= 0 ? ws.chapters.entry(idx).title : ws.doc.title(), true);
         }

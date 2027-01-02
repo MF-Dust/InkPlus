@@ -188,7 +188,10 @@ void startArticle(RssWorkspace& ws, ScreenContext& ctx, bool wantPortrait, bool 
         ws.article = {ws.index.offsets[row - 1], ws.index.offsets[row]};
     }
     if (!ws.font.isOpen()) {
-        const char* paths[]{ctx.config.readingFontPath, vfs::kSystemDefaultFont};
+        const bool preferSarasa = ctx.config.readingFontSizePx >= 16u;
+        const char* paths[]{ctx.config.readingFontPath,
+                            preferSarasa ? vfs::kSystemReadingFont : vfs::kSystemDefaultFont,
+                            preferSarasa ? vfs::kSystemDefaultFont : vfs::kSystemReadingFont};
         for (const auto* path : paths) {
             if (*path && ws.fontStream.open(ctx.vfs, path) && ws.font.open(&ws.fontStream)) break;
             ws.fontStream.close();

@@ -469,20 +469,51 @@ void Canvas::drawBitmap1BppScaled(int16_t x, int16_t y, const uint8_t* bitmap,
     // The clip limits writes, never the origin of the sampling grid.
     const int16_t first = x < clip_.x ? static_cast<int16_t>(clip_.x - x) : 0;
     const int16_t end = x + dstW > clip_.right() ? static_cast<int16_t>(clip_.right() - x) : dstW;
+    if (dstW >= static_cast<int16_t>(srcW) && dstH >= static_cast<int16_t>(srcH)) {
+        for (int16_t dy = 0; dy < dstH; ++dy) {
+            const int16_t py = static_cast<int16_t>(y + dy);
+            if (py < clip_.y || py >= clip_.bottom()) continue;
+            const uint16_t sy = static_cast<uint16_t>((static_cast<uint32_t>(dy) * srcH) / static_cast<uint32_t>(dstH));
+            const uint8_t* src = bitmap + static_cast<size_t>(sy) * rb;
+            uint16_t cached = UINT16_MAX;
+            uint8_t bits = 0;
+            for (int16_t dx = first; dx < end; ++dx) {
+                const uint16_t sx = static_cast<uint16_t>((static_cast<uint32_t>(dx) * srcW) / static_cast<uint32_t>(dstW));
+                if (cached != (sx >> 3)) {
+                    cached = sx >> 3;
+                    bits = fromProgmem ? INKSLIP_PGM_READ_U8(src + cached) : src[cached];
+                }
+                if (bits & (0x80u >> (sx & 7u))) {
+                    setPixel(static_cast<int16_t>(x + dx), py, black);
+                }
+            }
+        }
+        return;
+    }
+
+    // Box-coverage downscaling preserves 1-px strokes that nearest-neighbor drops.
     for (int16_t dy = 0; dy < dstH; ++dy) {
         const int16_t py = static_cast<int16_t>(y + dy);
         if (py < clip_.y || py >= clip_.bottom()) continue;
-        const uint16_t sy = static_cast<uint16_t>((static_cast<uint32_t>(dy) * srcH) / static_cast<uint32_t>(dstH));
-        const uint8_t* src = bitmap + static_cast<size_t>(sy) * rb;
-        uint16_t cached = UINT16_MAX;
-        uint8_t bits = 0;
+        const uint16_t sy0 = static_cast<uint16_t>((static_cast<uint32_t>(dy) * srcH) / static_cast<uint32_t>(dstH));
+        uint16_t sy1 = static_cast<uint16_t>((static_cast<uint32_t>(dy + 1) * srcH) / static_cast<uint32_t>(dstH));
+        if (sy1 <= sy0) sy1 = static_cast<uint16_t>(sy0 + 1u);
+        if (sy1 > srcH) sy1 = srcH;
         for (int16_t dx = first; dx < end; ++dx) {
-            const uint16_t sx = static_cast<uint16_t>((static_cast<uint32_t>(dx) * srcW) / static_cast<uint32_t>(dstW));
-            if (cached != (sx >> 3)) {
-                cached = sx >> 3;
-                bits = fromProgmem ? INKSLIP_PGM_READ_U8(src + cached) : src[cached];
+            const uint16_t sx0 = static_cast<uint16_t>((static_cast<uint32_t>(dx) * srcW) / static_cast<uint32_t>(dstW));
+            uint16_t sx1 = static_cast<uint16_t>((static_cast<uint32_t>(dx + 1) * srcW) / static_cast<uint32_t>(dstW));
+            if (sx1 <= sx0) sx1 = static_cast<uint16_t>(sx0 + 1u);
+            if (sx1 > srcW) sx1 = srcW;
+            uint32_t ink = 0u;
+            const uint32_t total = static_cast<uint32_t>(sy1 - sy0) * static_cast<uint32_t>(sx1 - sx0);
+            for (uint16_t sy = sy0; sy < sy1; ++sy) {
+                const uint8_t* src = bitmap + static_cast<size_t>(sy) * rb;
+                for (uint16_t sx = sx0; sx < sx1; ++sx) {
+                    const uint8_t b = fromProgmem ? INKSLIP_PGM_READ_U8(src + (sx >> 3)) : src[sx >> 3];
+                    if (b & (0x80u >> (sx & 7u))) ++ink;
+                }
             }
-            if (bits & (0x80u >> (sx & 7u))) {
+            if (ink * 2u >= total) {
                 setPixel(static_cast<int16_t>(x + dx), py, black);
             }
         }

@@ -977,9 +977,63 @@ void test_font_renderer_clip_culling_and_blue_noise_dither() {
     TEST_ASSERT_EQUAL_UINT32(32u, midInk);
 }
 
+void test_canvas_downscale_preserves_thin_strokes() {
+    // 16x15 '上'-like glyph: 1-px vertical stem at col 7 (y=0..13),
+    // 1-px mid bar at y=5 (x=7..13), and 1-px bottom bar at y=13 (x=1..14).
+    constexpr uint16_t kSrcW = 16u;
+    constexpr uint16_t kSrcH = 15u;
+    constexpr int16_t kDstW = 12;
+    constexpr int16_t kDstH = 11;
+    uint8_t bmp[2u * kSrcH]{};
+    auto setBit = [&](uint16_t sx, uint16_t sy) {
+        bmp[sy * 2u + (sx >> 3)] |= static_cast<uint8_t>(0x80u >> (sx & 7u));
+    };
+    for (uint16_t sy = 0u; sy <= 13u; ++sy) setBit(7u, sy);
+    for (uint16_t sx = 7u; sx <= 13u; ++sx) setBit(sx, 5u);
+    for (uint16_t sx = 1u; sx <= 14u; ++sx) setBit(sx, 13u);
+
+    gfx::StaticFramebuffer<32, 32> fullFb;
+    gfx::StaticFramebuffer<32, 32> tiledFb;
+    auto full = fullFb.makeCanvas();
+    auto tiled = tiledFb.makeCanvas();
+    full.clear(true);
+    tiled.clear(true);
+    full.drawBitmap1BppScaled(4, 3, bmp, kSrcW, kSrcH, kDstW, kDstH, true);
+    for (int16_t cy = 0; cy < 32; cy += 3) {
+        for (int16_t cx = 0; cx < 32; cx += 5) {
+            tiled.setClip({cx, cy, 5, 3});
+            tiled.drawBitmap1BppScaled(4, 3, bmp, kSrcW, kSrcH, kDstW, kDstH, true);
+        }
+    }
+    tiled.resetClip();
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(full.data(), tiled.data(), full.bufferBytes());
+
+    // Every row 0..10 must retain stem ink, and both horizontal bars must remain visible.
+    for (int16_t dy = 0; dy < kDstH; ++dy) {
+        bool rowHasStem = false;
+        for (int16_t dx = 4; dx <= 6; ++dx) {
+            if (full.getPixel(static_cast<int16_t>(4 + dx), static_cast<int16_t>(3 + dy))) {
+                rowHasStem = true;
+            }
+        }
+        TEST_ASSERT_TRUE(rowHasStem);
+    }
+    unsigned midBarInk = 0u;
+    for (int16_t dx = 5; dx < kDstW; ++dx) {
+        if (full.getPixel(static_cast<int16_t>(4 + dx), static_cast<int16_t>(3 + 4))) ++midBarInk;
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(5u, midBarInk);
+    unsigned botBarInk = 0u;
+    for (int16_t dx = 0; dx < kDstW; ++dx) {
+        if (full.getPixel(static_cast<int16_t>(4 + dx), static_cast<int16_t>(3 + 10))) ++botBarInk;
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT(8u, botBarInk);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_canvas_dual_viewports_and_clipping);
+    RUN_TEST(test_canvas_downscale_preserves_thin_strokes);
     RUN_TEST(test_bmp_padded_rows_palette_bitfields_and_orientation);
     RUN_TEST(test_bmp_invalid_headers_short_row_and_retry);
     RUN_TEST(test_bmp_large_image_is_bounded_and_clipped);

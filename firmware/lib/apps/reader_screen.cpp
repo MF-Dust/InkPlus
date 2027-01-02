@@ -149,12 +149,12 @@ void ReaderScreen::loadExternalFont(runtime::ScreenContext& ctx, runtime::Reader
     ws->fontStream.close();
     ws->fontId = 0u;
 
-    const char* candidates[2] = {
-        ctx.config.readingFontPath[0] ? ctx.config.readingFontPath : nullptr,
-        vfs::kSystemDefaultFont,
-    };
+    const bool preferSarasa = ctx.config.readingFontSizePx >= 16u;
+    const char* candidates[]{ctx.config.readingFontPath,
+                             preferSarasa ? vfs::kSystemReadingFont : vfs::kSystemDefaultFont,
+                             preferSarasa ? vfs::kSystemDefaultFont : vfs::kSystemReadingFont};
     for (const char* path : candidates) {
-        if (!path || !path[0]) continue;
+        if (!path[0]) continue;
         if (ws->fontStream.open(ctx.vfs, path) && ws->externalFont.open(&ws->fontStream)) {
             ws->fontId = core::fnv1a32(path);
             return;

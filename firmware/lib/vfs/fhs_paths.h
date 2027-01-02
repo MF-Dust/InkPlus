@@ -15,6 +15,7 @@ inline constexpr char kConfigPath[] = "/etc/config.cfg";
 inline constexpr char kConfigTmpPath[] = "/etc/config.cfg.tmp";
 inline constexpr char kConfigBackupPath[] = "/etc/config.cfg.bak";
 inline constexpr char kSystemFontsDir[] = "/usr/fonts";
+inline constexpr char kSystemReadingFont[] = "/usr/fonts/sarasa16.rfnt";
 inline constexpr char kSystemDefaultFont[] = "/usr/fonts/fusion12.rfnt";
 inline constexpr char kSystemDefaultFontTmp[] = "/usr/fonts/.fusion12.tmp";
 inline constexpr char kStateDir[] = "/var/state";

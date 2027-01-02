@@ -519,8 +519,14 @@ void checkRssReading(uint8_t locale, services::FileManagerMode mode) {
     act(Action::kNext);
     TEST_ASSERT_EQUAL_UINT(2, active.list.selected());
     TEST_ASSERT_EQUAL_STRING("Second", active.index.title(1));
+    uint8_t bundled[256]{};
+    const size_t bundledLen = buildTestRfnt(bundled, sizeof(bundled));
+    TEST_ASSERT_TRUE(fs.mkdir("/usr/fonts"));
+    TEST_ASSERT_TRUE(fs.writeAll(vfs::kSystemReadingFont, bundled, bundledLen));
     act(Action::kConfirm);
     TEST_ASSERT_TRUE(active.reading);
+    TEST_ASSERT_TRUE(active.font.isOpen());
+    TEST_ASSERT_EQUAL_UINT8(16u, active.font.pixelSize());
     TEST_ASSERT_TRUE(active.phase == runtime::RssPhase::kIdle);
     TEST_ASSERT_FALSE(fs.exists(vfs::kRssTempPath));
     TEST_ASSERT_EQUAL_UINT32(selected2, act(Action::kBack));
@@ -3629,6 +3635,79 @@ void test_ui_font_and_reading_font_are_independent_with_fallbacks() {
     TEST_ASSERT_NULL(rt.uiFontSource());
 }
 
+void test_bundled_sarasa_is_a_reading_default_not_a_ui_override() {
+    SimBackend flash;
+    vfs::MountTable vfs;
+    TEST_ASSERT_TRUE(vfs.mount("/", &flash, false));
+    TEST_ASSERT_TRUE(vfs.mkdir("/usr/fonts"));
+    TEST_ASSERT_TRUE(vfs.mkdir("/fonts"));
+    uint8_t rfnt[256]{};
+    const size_t len = buildTestRfnt(rfnt, sizeof(rfnt));
+    TEST_ASSERT_GREATER_THAN_UINT(0u, len);
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kSystemReadingFont, rfnt, len));
+    TEST_ASSERT_TRUE(vfs.writeAll("/fonts/user.rfnt", rfnt, len));
+    const uint8_t book[] = "Chapter 1\nHello";
+    TEST_ASSERT_TRUE(vfs.writeAll("/books/test.txt", book, sizeof(book) - 1));
+
+    auto check = [&](const char* selected, uint8_t sizePx, const char* expected, bool uiOpen) {
+        runtime::AppRuntime rt;
+        rt.init(&vfs, core::kCapNone);
+        apps::registerAllApps(rt);
+        rt.start({0, 0, 296, 128}, 1000u);
+        std::snprintf(rt.config().readingFontPath, sizeof(rt.config().readingFontPath), "%s", selected);
+        rt.config().readingFontSizePx = sizePx;
+        rt.commands().push(core::Command::openBook("/books/test.txt"));
+        rt.processCommands();
+        const auto* ws = rt.arena().reader();
+        TEST_ASSERT_NOT_NULL(ws);
+        TEST_ASSERT_TRUE(ws->externalFont.isOpen());
+        TEST_ASSERT_EQUAL_UINT32(core::fnv1a32(expected), ws->fontId);
+        TEST_ASSERT_EQUAL_STRING(selected, rt.config().readingFontPath);
+        TEST_ASSERT_EQUAL(uiOpen, rt.uiFontSource() != nullptr);
+    };
+    // Only sarasa16 present: used at both 12 px and 16 px; UI font stays null.
+    check("", 12u, vfs::kSystemReadingFont, false);
+    check("", 16u, vfs::kSystemReadingFont, false);
+
+    // Both fusion12 and sarasa16 present: size-matched selection for empty readingFontPath.
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kSystemDefaultFont, rfnt, len));
+    check("", 12u, vfs::kSystemDefaultFont, true);
+    check("", 14u, vfs::kSystemDefaultFont, true);
+    check("", 16u, vfs::kSystemReadingFont, true);
+    check("", 20u, vfs::kSystemReadingFont, true);
+
+    // Explicit readingFontPath overrides both system defaults at every size.
+    check("/fonts/user.rfnt", 12u, "/fonts/user.rfnt", true);
+    check("/fonts/user.rfnt", 16u, "/fonts/user.rfnt", true);
+
+    // Cycling font size inside Reader Layout panel across 14 -> 16 reloads the matched font.
+    {
+        runtime::AppRuntime rt;
+        rt.init(&vfs, core::kCapNone);
+        apps::registerAllApps(rt);
+        rt.start({0, 0, 296, 128}, 1000u);
+        rt.config().readingFontSizePx = 14u;
+        rt.commands().push(core::Command::openBook("/books/test.txt"));
+        rt.processCommands();
+        TEST_ASSERT_EQUAL_UINT32(core::fnv1a32(vfs::kSystemDefaultFont), rt.arena().reader()->fontId);
+        // Menu -> row 2 (Layout) -> row 0 (Font Size: 14 -> 16).
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm, 1050u));
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, 1100u));
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kNext, 1150u));
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm, 1200u));
+        rt.dispatchEvent(core::Event::makeAction(core::Action::kConfirm, 1250u));
+        TEST_ASSERT_EQUAL_UINT8(16u, rt.config().readingFontSizePx);
+        TEST_ASSERT_EQUAL_UINT32(core::fnv1a32(vfs::kSystemReadingFont), rt.arena().reader()->fontId);
+    }
+
+    // Corrupt preferred font falls back cleanly to the other system font.
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kSystemReadingFont, rfnt, 4u));
+    check("", 16u, vfs::kSystemDefaultFont, true);
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kSystemReadingFont, rfnt, len));
+    TEST_ASSERT_TRUE(vfs.writeAll(vfs::kSystemDefaultFont, rfnt, 4u));
+    check("", 12u, vfs::kSystemReadingFont, false);
+}
+
 void test_ui_font_default_uses_system_external_and_falls_back() {
     SimBackend flash;
     vfs::MountTable vfs;
@@ -6450,6 +6529,7 @@ int main() {
     RUN_TEST(test_sleep_from_settings_and_battery_values);
     RUN_TEST(test_ui_font_and_reading_font_are_independent_with_fallbacks);
     RUN_TEST(test_sd_book_and_fonts_load_only_on_demand);
+    RUN_TEST(test_bundled_sarasa_is_a_reading_default_not_a_ui_override);
     RUN_TEST(test_ui_font_default_uses_system_external_and_falls_back);
     RUN_TEST(test_files_screen_assigns_reading_and_ui_fonts_independently);
     RUN_TEST(test_sd_program_validation_and_bounded_execution);

@@ -54,15 +54,9 @@ void ReaderScreen::drawMenuSummary(gfx::Canvas& canvas, const gfx::FontRenderer&
 
     // User text may need glyphs outside the Emergency Font. Use the Reading External Font when
     // available, otherwise the active UI font chain, with Emergency Font as the final fallback.
-    const gfx::IFontSource* titlePrimary =
-        ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont)
-                                  : font.primarySource();
-    const gfx::IFontSource* titleFallback =
-        ws->externalFont.isOpen()
-            ? readerFallbackSource(font)
-            : (font.fallbackSource() ? font.fallbackSource() : font.primarySource());
-    const gfx::FontRenderer textFont(titlePrimary, titleFallback);
-    textFont.setTargetPixelSize(12);
+    const gfx::FontRenderer textFont = readerChromeFont(
+        ws->externalFont.isOpen() ? static_cast<const gfx::IFontSource*>(&ws->externalFont) : nullptr,
+        font, 12u);
     const int16_t titleW = static_cast<int16_t>((narrow ? right : timeX - 8) - x);
     if (titleW > 0) {
         textFont.drawTextEllipsis(canvas, x, y, static_cast<uint16_t>(titleW), barTitle(), true);

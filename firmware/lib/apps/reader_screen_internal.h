@@ -115,4 +115,19 @@ inline const gfx::IFontSource* readerFallbackSource(const gfx::FontRenderer& fon
     return fallback ? fallback : font.primarySource();
 }
 
+inline gfx::FontRenderer readerChromeFont(const gfx::IFontSource* readingExt,
+                                          const gfx::FontRenderer& uiFont,
+                                          uint8_t targetPx = 12u) {
+    const gfx::IFontSource* fallback = readerFallbackSource(uiFont);
+    const gfx::IFontSource* uiPrimary = uiFont.primarySource();
+    gfx::FontRenderer out(nullptr, nullptr);
+    if (uiPrimary && uiPrimary != fallback && uiPrimary->pixelSize() == targetPx) {
+        out.setChain(uiPrimary, (readingExt && readingExt != uiPrimary) ? readingExt : fallback);
+    } else {
+        out.setChain(readingExt ? readingExt : (uiPrimary ? uiPrimary : fallback), fallback);
+    }
+    out.setTargetPixelSize(targetPx);
+    return out;
+}
+
 }  // namespace apps::reader_detail
