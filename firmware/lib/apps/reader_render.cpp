@@ -1,4 +1,5 @@
 #include "reader_screen.h"
+#include "progmem.h"
 #include "display_time.h"
 #include "book_repository.h"
 #include "emergency_font.h"
@@ -82,7 +83,7 @@ void ReaderScreen::showBookInfo(runtime::ScreenContext& ctx, reader::TextEncodin
                                       services::i18n::durationMinutesFmt(lang),
                                       services::i18n::durationHoursMinutesFmt(lang));
     char body[116]{};
-    std::snprintf(body, sizeof(body), "%s: %s\n%s: %s  P:%lu",
+    INKSLIP_SNPRINTF_P(body, sizeof(body), INKSLIP_PSTR("%s: %s\n%s: %s  P:%lu"),
                   tr(lang, StrId::kReaderEncoding),
                   encodingLabel(encoding, lang),
                   tr(lang, StrId::kReaderReadingTimeLabel), dur,
@@ -306,18 +307,18 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
             size_t pos = 0u;
             if (ws->chapters.count() > 0u) {
                 if (selCh >= 0) {
-                    pos = static_cast<size_t>(std::snprintf(
-                        countTag, sizeof(countTag), "%u/%u%s",
+                    pos = static_cast<size_t>(INKSLIP_SNPRINTF_P(
+                        countTag, sizeof(countTag), INKSLIP_PSTR("%u/%u%s"),
                         static_cast<unsigned>(selCh + 1),
                         static_cast<unsigned>(ws->chapters.count()), limited ? "+" : ""));
                 } else {
-                    pos = static_cast<size_t>(std::snprintf(
-                        countTag, sizeof(countTag), "%u%s",
+                    pos = static_cast<size_t>(INKSLIP_SNPRINTF_P(
+                        countTag, sizeof(countTag), INKSLIP_PSTR("%u%s"),
                         static_cast<unsigned>(ws->chapters.count()), limited ? "+" : ""));
                 }
             }
             if (tocPageMode_ && pos + 4u < sizeof(countTag)) {
-                std::snprintf(countTag + pos, sizeof(countTag) - pos, " x%u",
+                INKSLIP_SNPRINTF_P(countTag + pos, sizeof(countTag) - pos, INKSLIP_PSTR(" x%u"),
                               static_cast<unsigned>(subList_.visibleRows() > 0u ? subList_.visibleRows() : 1u));
             }
         }
@@ -349,7 +350,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                     if (ws->doc.size() > 0u) {
                         const unsigned pct = static_cast<unsigned>(
                             (static_cast<uint64_t>(currentOffset_) * 100u) / ws->doc.size());
-                        std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
+                        INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), pct);
                     }
                     return uikit::ListItemView::navigation(tr(lang, StrId::kReaderTocScanHere),
                                                            pctBuf[0] ? pctBuf : nullptr,
@@ -369,7 +370,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                 if (ws->doc.size() > 0u) {
                     const unsigned pct = static_cast<unsigned>(
                         (static_cast<uint64_t>(ch.byteOffset) * 100u) / ws->doc.size());
-                    std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
+                    INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), pct);
                 }
                 const bool isCurrent = activeChap >= 0 && chIdx == activeChap;
                 if (isCurrent) {
@@ -389,7 +390,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
     if (subView_ == SubView::kBookmarks) {
         const uint8_t cnt = ws ? ws->state.bookmarkCount() : 0u;
         char countTag[16]{};
-        std::snprintf(countTag, sizeof(countTag), "%u/%u",
+        INKSLIP_SNPRINTF_P(countTag, sizeof(countTag), INKSLIP_PSTR("%u/%u"),
                       static_cast<unsigned>(cnt),
                       static_cast<unsigned>(reader::BookState::kMaxBookmarks));
         uikit::drawHeaderBar(canvas, font, viewport, tr(lang, StrId::kReaderBookmarksTitle), countTag);
@@ -413,14 +414,14 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                 if (ws->doc.size() > 0u) {
                     const unsigned pct = static_cast<unsigned>(
                         (static_cast<uint64_t>(off) * 100u) / ws->doc.size());
-                    std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
+                    INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), pct);
                 }
                 const int16_t chIdx = chapterAt(ws->chapters, off);
                 const char* label = nullptr;
                 if (chIdx >= 0) {
                     label = ws->chapters.entry(chIdx).title;
                 } else {
-                    std::snprintf(labelBuf, sizeof(labelBuf), "#%u", static_cast<unsigned>(idx + 1u));
+                    INKSLIP_SNPRINTF_P(labelBuf, sizeof(labelBuf), INKSLIP_PSTR("#%u"), static_cast<unsigned>(idx + 1u));
                     label = labelBuf;
                 }
                 if (off == currentOffset_) {
@@ -441,7 +442,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
             valBuf[0] = '\0';
             switch (idx) {
                 case 0:
-                    std::snprintf(valBuf, sizeof(valBuf), "%upx",
+                    INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%upx"),
                                   static_cast<unsigned>(cfgRef_ ? cfgRef_->readingFontSizePx : 12u));
                     return uikit::ListItemView::selector(tr(lang, StrId::kSettingsFontSize), valBuf,
                                                          gfx::icons::kType16);
@@ -461,7 +462,7 @@ void ReaderScreen::renderSubView(gfx::Canvas& canvas, const gfx::FontRenderer& f
                 case 4: {
                     const uint16_t sec = autoTurnRef_ ? autoTurnRef_->intervalSeconds() : 0u;
                     if (sec == 0u) {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kCommonOff));
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), tr(lang, StrId::kCommonOff));
                     } else {
                         std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonSecondsFmt),
                                       static_cast<unsigned>(sec));
@@ -686,7 +687,7 @@ void ReaderScreen::drawReaderStatusBar(runtime::ReaderWorkspace& ws, gfx::Canvas
         }
     }
     char pctBuf[8];
-    std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", pct);
+    INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), pct);
     const uint16_t pw = font.measureText(pctBuf);
     const int16_t px = static_cast<int16_t>(rightEdge - static_cast<int16_t>(pw));
     if (px > leftX + 16) {

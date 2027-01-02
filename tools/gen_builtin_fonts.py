@@ -414,48 +414,169 @@ def pack_variable_bitmaps(bitmaps: list[bytes]) -> bytes:
     return bytes(packed)
 
 
-def encode_columns(name: str, glyphs: list[tuple[int, ...]], shift: int, width: int) -> tuple[list[str], int]:
-    """Store first occurrences in order. Only repeated patterns need a reference."""
+def pack_refs(words_in: list[int], width: int) -> list[int]:
+    """Pack unsigned integers of `width` bits into uint16_t words with a trailing zero word."""
+    words = [0] * ((len(words_in) * width + 15) // 16 + 1)
+    for i, val in enumerate(words_in):
+        bit = i * width
+        remaining = width
+        v = val
+        while remaining > 0:
+            word, shift = divmod(bit, 16)
+            take = min(16 - shift, remaining)
+            mask = (1 << take) - 1
+            words[word] |= (v & mask) << shift
+            v >>= take
+            bit += take
+            remaining -= take
+    return words
+
+
+def emit_u16_array(name: str, words: list[int]) -> list[str]:
+    lines = [f"static const uint16_t {name}[] INKSLIP_PROGMEM = {{"]
+    for i in range(0, len(words), 12):
+        lines.append("    " + ", ".join(f"{v}u" for v in words[i:i + 12]) + ",")
+    return lines + ["};", ""]
+
+
+def build_canonical_huffman(symbols: list[int]) -> tuple[list[int], list[int], dict[int, tuple[int, int]]]:
+    """Return (counts_by_len, sorted_syms, code_map[sym] -> (code, length))."""
+    import heapq
+    from collections import Counter
+
+    freq = Counter(symbols)
+    if not freq:
+        return [0], [], {}
+    if len(freq) == 1:
+        sym = next(iter(freq))
+        return [0, 1], [sym], {sym: (0, 1)}
+
+    heap: list[list] = [[w, [s, 0]] for s, w in sorted(freq.items())]
+    heapq.heapify(heap)
+    while len(heap) > 1:
+        lo = heapq.heappop(heap)
+        hi = heapq.heappop(heap)
+        for pair in lo[1:]:
+            pair[1] += 1
+        for pair in hi[1:]:
+            pair[1] += 1
+        heapq.heappush(heap, [lo[0] + hi[0]] + lo[1:] + hi[1:])
+
+    lengths = sorted((depth, sym) for sym, depth in heap[0][1:])
+    max_len = lengths[-1][0]
+    if max_len > 15:
+        raise ValueError(f"Canonical Huffman code length {max_len} exceeds 15-bit limit")
+
+    counts = [0] * (max_len + 1)
+    sorted_syms = []
+    code_map: dict[int, tuple[int, int]] = {}
+    code = 0
+    prev_len = 0
+    for length, sym in lengths:
+        if length > prev_len:
+            code <<= (length - prev_len)
+            prev_len = length
+        counts[length] += 1
+        sorted_syms.append(sym)
+        code_map[sym] = (code, length)
+        code += 1
+    return counts, sorted_syms, code_map
+
+
+def encode_column_groups(name: str, glyphs: list[tuple[int, ...]], shift: int, width: int) -> tuple[list[str], list[tuple[int, ...]], int]:
+    """Store first occurrences in order using 64-glyph groups and parallel arrays."""
     patterns: dict[tuple[int, ...], int] = {}
+    unique_pats: list[tuple[int, ...]] = []
     refs: list[int] = []
-    groups: list[str] = []
-    data = bytearray()
-    pending = bits = 0
-    for start in range(0, len(glyphs), 16):
+    mask_lines: list[str] = []
+    first_vals: list[int] = []
+    for start in range(0, len(glyphs), 64):
         first_ref = len(refs)
         mask = 0
-        for bit, rows in enumerate(glyphs[start:start + 16]):
+        for bit, rows in enumerate(glyphs[start:start + 64]):
             pattern = tuple((row >> shift) & ((1 << width) - 1) for row in rows)
             if pattern in patterns:
                 mask |= 1 << bit
                 refs.append(patterns[pattern])
                 continue
             patterns[pattern] = len(patterns)
-            for value in pattern:
-                pending = (pending << width) | value
-                bits += width
-                if bits >= 8:
-                    bits -= 8
-                    data.append(pending >> bits)
-                    pending &= (1 << bits) - 1
-        groups.append(f"    {{0x{mask:04X}u, {first_ref}u}},")
+            unique_pats.append(pattern)
+        mask_lines.append(f"    {{0x{mask & 0xFFFFFFFF:08X}u, 0x{mask >> 32:08X}u}},")
+        first_vals.append(first_ref)
+
+    ref_bits = max(1, max(refs, default=0).bit_length())
+    words = pack_refs(refs, ref_bits)
+    lines = [
+        f"static const uint32_t {name}GroupMasks[][2] INKSLIP_PROGMEM = {{",
+        *mask_lines,
+        "};",
+        "",
+        *emit_u16_array(name + "GroupFirst", first_vals),
+        f"constexpr unsigned {name}RefBits = {ref_bits}u;",
+        *emit_u16_array(name + "Refs", words),
+    ]
+    meta_bytes = 8 * len(mask_lines) + 2 * len(first_vals) + 2 * len(words)
+    return lines, unique_pats, meta_bytes
+
+
+def encode_columns(name: str, glyphs: list[tuple[int, ...]], shift: int, width: int) -> tuple[list[str], int]:
+    lines, unique_pats, meta_bytes = encode_column_groups(name, glyphs, shift, width)
+    data = bytearray()
+    pending = bits = 0
+    for pattern in unique_pats:
+        for value in pattern:
+            pending = (pending << width) | value
+            bits += width
+            if bits >= 8:
+                bits -= 8
+                data.append(pending >> bits)
+                pending &= (1 << bits) - 1
     if bits:
         data.append(pending << (8 - bits))
     data.append(0)  # The last row is always read through a two-byte window.
-    # Each reference fits in a two-word window, even across a word boundary.
-    ref_bits = max(1, max(refs, default=0).bit_length())
-    words = [0] * ((len(refs) * ref_bits + 15) // 16 + 1)
-    for i, ref in enumerate(refs):
-        word, shift = divmod(i * ref_bits, 16)
-        words[word] |= (ref << shift) & 0xFFFF
-        words[word + 1] |= (ref << shift) >> 16
-    lines = [f"static const ColumnGroup {name}Groups[] INKSLIP_PROGMEM = {{", *groups, "};", ""]
-    lines.append(f"constexpr unsigned {name}RefBits = {ref_bits}u;")
-    lines.append(f"static const uint16_t {name}Refs[] INKSLIP_PROGMEM = {{")
-    for i in range(0, len(words), 12):
-        lines.append("    " + ", ".join(f"{v}u" for v in words[i:i + 12]) + ",")
-    lines += ["};", ""] + bitmap_lines(name + "Bits", data)
-    return lines, 4 * len(groups) + 2 * len(words) + len(data)
+    lines += bitmap_lines(name + "Bits", data)
+    return lines, meta_bytes + len(data)
+
+
+def encode_columns_huffman(name: str, glyphs: list[tuple[int, ...]], shift: int, width: int) -> tuple[list[str], int]:
+    lines, unique_pats, meta_bytes = encode_column_groups(name, glyphs, shift, width)
+    all_syms = [value for pattern in unique_pats for value in pattern]
+    counts, sorted_syms, code_map = build_canonical_huffman(all_syms)
+    max_len = len(counts) - 1
+
+    data = bytearray()
+    pending = bits = 0
+    bit_pos = 0
+    pat_offsets: list[int] = []
+    for idx, pattern in enumerate(unique_pats):
+        if (idx & 7) == 0:
+            pat_offsets.append(bit_pos)
+        for value in pattern:
+            code, clen = code_map[value]
+            pending = (pending << clen) | code
+            bits += clen
+            bit_pos += clen
+            while bits >= 8:
+                bits -= 8
+                data.append((pending >> bits) & 0xFF)
+                pending &= (1 << bits) - 1
+    if bits:
+        data.append((pending << (8 - bits)) & 0xFF)
+    data.extend((0, 0))  # Guard bytes for safe lookahead reads.
+
+    off_bits = max(1, max(pat_offsets, default=0).bit_length())
+    if off_bits > 32:
+        raise ValueError(f"Huffman offset width {off_bits} exceeds 32 bits")
+    off_words = pack_refs(pat_offsets, off_bits)
+
+    lines.append(f"constexpr unsigned {name}HuffMaxLen = {max_len}u;")
+    lines += bitmap_lines(name + "HuffCounts", bytes(counts))
+    lines += bitmap_lines(name + "HuffSyms", bytes(sorted_syms))
+    lines.append(f"constexpr unsigned {name}OffBits = {off_bits}u;")
+    lines += emit_u16_array(name + "PatOffsets", off_words)
+    lines += bitmap_lines(name + "HuffBits", bytes(data))
+    huff_bytes = len(counts) + len(sorted_syms) + 2 * len(off_words) + len(data)
+    return lines, meta_bytes + huff_bytes
 
 
 def generate_emergency_font(
@@ -549,8 +670,8 @@ def generate_emergency_font(
             and y + h <= 12
             and not any(v & 0x1F for v in bitmap[1::2])
         ):
-            block = blocks.setdefault(cp >> 5, [len(fixed), 0])
-            block[1] |= 1 << (cp & 31)
+            block = blocks.setdefault(cp >> 6, [len(fixed), 0])
+            block[1] |= 1 << (cp & 63)
             fixed.append(tuple(
                 struct.unpack_from(">H", bitmap, 2 * (row - y))[0] >> 5 if y <= row < y + h else 0
                 for row in range(1, 12)
@@ -575,20 +696,23 @@ def generate_emergency_font(
     ]
     for cp, bitmap, w, h, advance, y in entries:
         # index() checks every original byte string is present before emitting offsets.
+        if not (0 <= w <= 15 and 0 <= h <= 15 and advance in (6, 12) and -16 <= y <= 15):
+            raise ValueError(f"Variable glyph metrics out of packed range for U+{cp:04X}: w={w}, h={h}, adv={advance}, y={y}")
+        metrics = (w & 0xF) | ((h & 0xF) << 4) | (0x100 if advance == 12 else 0) | (((y + 16) & 0x1F) << 9)
         off = variable.index(bitmap)
-        lines.append(f"    {{0x{cp:X}u, {off}u, {w}u, {h}u, {advance}u, {y}}},")
+        lines.append(f"    {{0x{cp:X}u, {off}u, 0x{metrics:04X}u}},")
     lines += ["};", ""] + bitmap_lines("kEmergencyVariableBits", variable)
     lines += ["static const GlyphBlock kEmergencyBlocks[] INKSLIP_PROGMEM = {"]
     for block, (index, mask) in blocks.items():
-        lines.append(f"    {{{block}u, {index}u, 0x{mask:08X}u}},")
+        lines.append(f"    {{{block}u, {index}u, 0x{mask & 0xFFFFFFFF:08X}u, 0x{mask >> 32:08X}u}},")
     left, left_size = encode_columns("kLeft", fixed, 7, 4)
-    right, right_size = encode_columns("kRight", fixed, 0, 7)
+    right, right_size = encode_columns_huffman("kRight", fixed, 0, 7)
     lines += ["};", ""] + left + right
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    entry_size = 8 if key_bits == 16 else 12
-    size = left_size + right_size + len(variable) + 8 * len(blocks) + entry_size * len(entries)
+    entry_size = 6 if key_bits == 16 else 8
+    size = left_size + right_size + len(variable) + 12 * len(blocks) + entry_size * len(entries)
     extra_msg = f", fallback {fb_used}" if fb_used else ""
     skip_msg = f", skipped {skipped}" if skipped else ""
     print(f"[FONT] Embedded ROM Font 12px ({charset}): {count} glyphs ({len(fixed)} packed{extra_msg}{skip_msg}), {size} B Flash")

@@ -1,4 +1,5 @@
 #include "system_bar.h"
+#include "progmem.h"
 
 #include <cstdio>
 #include <cstring>
@@ -95,9 +96,9 @@ int16_t BatteryIndicator::draw(gfx::Canvas& canvas, const gfx::FontRenderer& fon
     const bool icon = style == BatteryDisplay::kIcon || style == BatteryDisplay::kIconPercent;
     char label[8]{};
     if (style == BatteryDisplay::kVoltage) {
-        std::snprintf(label, sizeof(label), "%u.%02uV", value / 100u, value % 100u);
+        INKSLIP_SNPRINTF_P(label, sizeof(label), INKSLIP_PSTR("%u.%02uV"), value / 100u, value % 100u);
     } else if (style != BatteryDisplay::kIcon) {
-        std::snprintf(label, sizeof(label), "%u%%", static_cast<unsigned>(value));
+        INKSLIP_SNPRINTF_P(label, sizeof(label), INKSLIP_PSTR("%u%%"), static_cast<unsigned>(value));
     }
     const int16_t x = static_cast<int16_t>(right - (icon ? 18 : 0) -
                                             (icon && label[0] ? 3 : 0) - font.measureText(label));

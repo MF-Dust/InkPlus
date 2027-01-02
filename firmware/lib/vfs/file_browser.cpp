@@ -28,11 +28,11 @@ bool entryLess(const core::VfsDirEntry& a, const core::VfsDirEntry& b) {
 bool isFoundRecoveryDir(const char* name) {
     // Windows CHKDSK recovery folders: FOUND.000 .. FOUND.999
     if (!name) return false;
-    static constexpr char kPrefix[] = "found.";
+    static const char kPrefix[6] INKSLIP_PROGMEM = {'f', 'o', 'u', 'n', 'd', '.'};
     for (size_t i = 0u; i < 6u; ++i) {
         char c = name[i];
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        if (c != kPrefix[i]) return false;
+        if (static_cast<uint8_t>(c) != INKSLIP_PGM_READ_U8(&kPrefix[i])) return false;
     }
     return name[6] >= '0' && name[6] <= '9' &&
            name[7] >= '0' && name[7] <= '9' &&

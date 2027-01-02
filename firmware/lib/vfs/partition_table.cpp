@@ -25,7 +25,12 @@ bool hasMbrSignature(const uint8_t* s) { return s[510] == 0x55u && s[511] == 0xA
 bool isExtendedType(uint8_t t) { return t == 0x05u || t == 0x0Fu || t == 0x85u; }
 
 bool isExFatBoot(const uint8_t* s) {
-    return hasMbrSignature(s) && std::memcmp(s + 3, "EXFAT   ", 8) == 0;
+    static const char kSig[8] INKSLIP_PROGMEM = {'E', 'X', 'F', 'A', 'T', ' ', ' ', ' '};
+    if (!hasMbrSignature(s)) return false;
+    for (size_t i = 0u; i < 8u; ++i) {
+        if (s[3u + i] != INKSLIP_PGM_READ_U8(&kSig[i])) return false;
+    }
+    return true;
 }
 
 struct FatBpb {
@@ -96,12 +101,12 @@ bool parseFatBpb(const uint8_t* s, FatBpb& out) {
 }
 
 bool isNoNameLabel(const uint8_t* raw, size_t len) {
-    static constexpr char kNoName[] = "NO NAME";
+    static const char kNoName[7] INKSLIP_PROGMEM = {'N', 'O', ' ', 'N', 'A', 'M', 'E'};
     if (len != 7u) return false;
     for (size_t i = 0u; i < 7u; ++i) {
         uint8_t c = raw[i];
         if (c >= 'a' && c <= 'z') c = static_cast<uint8_t>(c - ('a' - 'A'));
-        if (c != static_cast<uint8_t>(kNoName[i])) return false;
+        if (c != INKSLIP_PGM_READ_U8(&kNoName[i])) return false;
     }
     return true;
 }

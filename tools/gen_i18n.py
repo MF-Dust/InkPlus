@@ -573,19 +573,83 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
     )
     lines.append("")
 
-    # Store each null-terminated translation once. Offsets are UTF-8 bytes,
-    # independent of the host's pointer width and the number of Unicode scalars.
-    offsets: dict[str, int] = {}
-    pool_bytes = 0
+    # Store each null-terminated translation once, sharing exact UTF-8 suffixes.
+    # Offsets are byte offsets into kTextPool, independent of pointer width.
+    unique_values: list[str] = []
+    seen_values: set[str] = set()
+    table_entries: list[tuple[str, str, list[list[str]]]] = []
+    table_1d_entries: dict[str, list[str]] = {}
 
-    def offset_row(values: list[str]) -> str:
-        nonlocal pool_bytes
+    def register_values(values: list[str]) -> None:
         for value in values:
             if "\0" in value:
                 raise ValueError("Firmware translations cannot contain embedded NULs")
-            if value not in offsets:
-                offsets[value] = pool_bytes
-                pool_bytes += len(value.encode("utf-8")) + 1
+            if value not in seen_values:
+                seen_values.add(value)
+                unique_values.append(value)
+
+    def register_2d(rows: list[list[str]], table_name: str, row_dim: str) -> None:
+        for row in rows:
+            register_values(row)
+        table_entries.append((table_name, row_dim, rows))
+
+    def register_1d(vals: list[str], table_name: str) -> None:
+        register_values(vals)
+        table_1d_entries[table_name] = vals
+
+    register_1d([d["_meta"]["nativeName"] for _, d in locales], "kLocaleNativeNames")
+
+    # Main StrId table
+    str_rows = [
+        [d["firmware"]["strings"][group][key] for _, d in locales]
+        for group, key, _, _ in fw_entries
+    ]
+    register_2d(str_rows, "kStrings", "kStrCount")
+
+    # Weekdays
+    register_2d([[d["firmware"]["weekdays"][i] for _, d in locales] for i in range(7)], "kWeekdays", "7")
+
+    # Weather conditions
+    register_2d([[d["shared"]["weather"]["cond"][k] for _, d in locales] for k in WEATHER_COND_KEYS], "kWeatherConds", "kWeatherCondCount")
+
+    # Weather day slots
+    register_2d([[d["shared"]["weather"]["day"][k] for _, d in locales] for k in WEATHER_DAY_KEYS], "kWeatherDays", "kWeatherDayCount")
+
+    # Duration formats
+    register_1d([d["firmware"]["duration"]["minutesFmt"] for _, d in locales], "kDurMinFmts")
+    register_1d([d["firmware"]["duration"]["hoursMinutesFmt"] for _, d in locales], "kDurHourMinFmts")
+
+    # Lunar
+    register_1d([d["firmware"]["lunar"]["leapPrefix"] for _, d in locales], "kLunarLeapPrefixes")
+    register_2d([[d["firmware"]["lunar"]["festivals"][k] for _, d in locales] for k in LUNAR_FESTIVAL_KEYS], "kLunarFestivals", "kLunarFestCount")
+    register_2d([[d["firmware"]["lunar"]["months"][i] for _, d in locales] for i in range(12)], "kLunarMonths", "12")
+    register_2d([[d["firmware"]["lunar"]["days"][i] for _, d in locales] for i in range(30)], "kLunarDays", "30")
+
+    # Sample book title, fallback lines, and PROGMEM body
+    register_1d([d["firmware"]["sampleBook"]["title"] for _, d in locales], "kSampleTitles")
+    register_2d([[d["firmware"]["sampleBook"]["fallbackLines"][i] for _, d in locales] for i in range(5)], "kSampleFallbackLines", "5")
+
+    # Build suffix-shared pool: longest strings first so shorter exact suffixes reuse tail bytes.
+    encoded_map = {v: v.encode("utf-8") for v in unique_values}
+    ordered_values = sorted(unique_values, key=lambda v: (-len(encoded_map[v]), encoded_map[v]))
+    pool_items: list[str] = []
+    offsets: dict[str, int] = {}
+    pool_bytes = 0
+    for val in ordered_values:
+        vb = encoded_map[val]
+        reused = False
+        for existing in pool_items:
+            eb = encoded_map[existing]
+            if eb.endswith(vb):
+                offsets[val] = offsets[existing] + (len(eb) - len(vb))
+                reused = True
+                break
+        if not reused:
+            offsets[val] = pool_bytes
+            pool_items.append(val)
+            pool_bytes += len(vb) + 1
+
+    def offset_row(values: list[str]) -> str:
         return "{" + ", ".join(f"{offsets[value]}u" for value in values) + "}"
 
     def emit_string_table(rows: list[list[str]], table_name: str, row_dim: str) -> None:
@@ -599,55 +663,27 @@ def generate_fw_source(locales: list[tuple[pathlib.Path, dict[str, Any]]]) -> st
         lines.append(f"const uint16_t {table_name}[kLangCount] I18N_PROGMEM = {offset_row(vals)};")
         lines.append("")
 
-    emit_1d_lang_table([d["_meta"]["nativeName"] for _, d in locales], "kLocaleNativeNames")
-
-    # Main StrId table
-    str_rows = [
-        [d["firmware"]["strings"][group][key] for _, d in locales]
-        for group, key, _, _ in fw_entries
-    ]
-    emit_string_table(str_rows, "kStrings", "kStrCount")
-
-    # Weekdays
-    wd_rows = [[d["firmware"]["weekdays"][i] for _, d in locales] for i in range(7)]
-    emit_string_table(wd_rows, "kWeekdays", "7")
-
-    # Weather conditions
-    wc_rows = [[d["shared"]["weather"]["cond"][k] for _, d in locales] for k in WEATHER_COND_KEYS]
-    emit_string_table(wc_rows, "kWeatherConds", "kWeatherCondCount")
-
-    # Weather day slots
-    wday_rows = [[d["shared"]["weather"]["day"][k] for _, d in locales] for k in WEATHER_DAY_KEYS]
-    emit_string_table(wday_rows, "kWeatherDays", "kWeatherDayCount")
-
-    # Duration formats
-    emit_1d_lang_table([d["firmware"]["duration"]["minutesFmt"] for _, d in locales], "kDurMinFmts")
-    emit_1d_lang_table([d["firmware"]["duration"]["hoursMinutesFmt"] for _, d in locales], "kDurHourMinFmts")
-
-    # Lunar
-    emit_1d_lang_table([d["firmware"]["lunar"]["leapPrefix"] for _, d in locales], "kLunarLeapPrefixes")
-    lf_rows = [[d["firmware"]["lunar"]["festivals"][k] for _, d in locales] for k in LUNAR_FESTIVAL_KEYS]
-    emit_string_table(lf_rows, "kLunarFestivals", "kLunarFestCount")
-    lm_rows = [[d["firmware"]["lunar"]["months"][i] for _, d in locales] for i in range(12)]
-    emit_string_table(lm_rows, "kLunarMonths", "12")
-    ld_rows = [[d["firmware"]["lunar"]["days"][i] for _, d in locales] for i in range(30)]
-    emit_string_table(ld_rows, "kLunarDays", "30")
-
-    # Sample book title, fallback lines, and PROGMEM body
-    emit_1d_lang_table([d["firmware"]["sampleBook"]["title"] for _, d in locales], "kSampleTitles")
-    sb_fb_rows = [[d["firmware"]["sampleBook"]["fallbackLines"][i] for _, d in locales] for i in range(5)]
-    emit_string_table(sb_fb_rows, "kSampleFallbackLines", "5")
+    # Preserve original table emission order.
+    emit_1d_lang_table(table_1d_entries["kLocaleNativeNames"], "kLocaleNativeNames")
+    for table_name, row_dim, rows in table_entries:
+        emit_string_table(rows, table_name, row_dim)
+        if table_name == "kWeatherDays":
+            emit_1d_lang_table(table_1d_entries["kDurMinFmts"], "kDurMinFmts")
+            emit_1d_lang_table(table_1d_entries["kDurHourMinFmts"], "kDurHourMinFmts")
+            emit_1d_lang_table(table_1d_entries["kLunarLeapPrefixes"], "kLunarLeapPrefixes")
+        elif table_name == "kLunarDays":
+            emit_1d_lang_table(table_1d_entries["kSampleTitles"], "kSampleTitles")
 
     if pool_bytes > 65536:
         raise ValueError(f"Firmware translation pool exceeds 16-bit offsets ({pool_bytes} bytes)")
     # Size all eight simultaneous translations for the actual UTF-8 maximum,
     # including NUL. Keep TR_SLOT_BYTES as the validation ceiling for future text.
-    slot_bytes = max(len(value.encode("utf-8")) for value in offsets) + 1
+    slot_bytes = max(len(encoded_map[v]) for v in unique_values) + 1
     if slot_bytes > TR_SLOT_BYTES:
         raise ValueError(f"Firmware translation needs {slot_bytes} bytes per slot")
     lines.append("const char kTextPool[] I18N_PROGMEM =")
     # The final literal gets its terminator from the compiler.
-    lines.append(' "\\0"\n'.join(f"    {c_escape(value)}" for value in offsets) + ";")
+    lines.append(' "\\0"\n'.join(f"    {c_escape(value)}" for value in pool_items) + ";")
     lines.extend([
         f'static_assert(sizeof(kTextPool) == {pool_bytes}u, "Expected UTF-8 translation bytes");',
         "",

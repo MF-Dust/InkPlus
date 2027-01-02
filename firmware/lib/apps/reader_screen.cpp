@@ -1,4 +1,5 @@
 #include "reader_screen.h"
+#include "progmem.h"
 #include "display_time.h"
 #include "book_repository.h"
 #include "emergency_font.h"
@@ -32,9 +33,9 @@ void ReaderScreen::formatPage(const runtime::ReaderWorkspace& ws, char* out, siz
         std::snprintf(out, size, services::i18n::tr(activeLang(cfgRef_), services::i18n::StrId::kReaderIndexingFmt),
                       progressPercent(ws));
     } else if (index.isComplete() && index.indexedPages()) {
-        std::snprintf(out, size, "%lu/%lu", number, static_cast<unsigned long>(index.indexedPages()));
+        INKSLIP_SNPRINTF_P(out, size, INKSLIP_PSTR("%lu/%lu"), number, static_cast<unsigned long>(index.indexedPages()));
     } else {
-        std::snprintf(out, size, "P.%lu", number);
+        INKSLIP_SNPRINTF_P(out, size, INKSLIP_PSTR("P.%lu"), number);
     }
 }
 
@@ -196,7 +197,7 @@ void ReaderScreen::mountWorkspaceAndBook(runtime::ScreenContext& ctx, const char
     using services::i18n::tr;
 
     if (ws && bookPath && bookPath[0]) {
-        if (bookPath != bookPath_) std::snprintf(bookPath_, sizeof(bookPath_), "%s", bookPath);
+        if (bookPath != bookPath_) INKSLIP_SNPRINTF_P(bookPath_, sizeof(bookPath_), INKSLIP_PSTR("%s"), bookPath);
         reader::BookRepository repo(ctx.vfs);
         if (repo.openBook(bookPath_, ws->doc, ws->state)) {
             const auto detection = ws->doc.detection();
@@ -717,7 +718,7 @@ void ReaderScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                         ws->doc.size() > 0u) {
                         const unsigned pct = static_cast<unsigned>(
                             (static_cast<uint64_t>(returnOffset_) * 100u) / ws->doc.size());
-                        std::snprintf(retPct, sizeof(retPct), "%u%%", pct);
+                        INKSLIP_SNPRINTF_P(retPct, sizeof(retPct), INKSLIP_PSTR("%u%%"), pct);
                         hints[5] = retPct;
                         itemCount = 6u;
                     }

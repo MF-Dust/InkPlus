@@ -152,7 +152,7 @@ void ClockScreen::refreshCalendar() {
     lunar_[0] = '\0';
     lastDay_ = 0;
     if (!state_->timeValid) {
-        std::snprintf(headerTitle_, sizeof(headerTitle_), "%s", tr(lang, StrId::kClockTitle));
+        INKSLIP_SNPRINTF_P(headerTitle_, sizeof(headerTitle_), INKSLIP_PSTR("%s"), tr(lang, StrId::kClockTitle));
         return;
     }
     const auto utc = telemetry::DateTime::fromSeconds(state_->utcSeconds);

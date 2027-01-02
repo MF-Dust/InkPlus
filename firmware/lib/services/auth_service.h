@@ -130,12 +130,12 @@ private:
     }
 
     void generateToken() {
-        static const char kHex[] = "0123456789abcdef";
         size_t o = 0u;
         for (int word = 0; word < 2; ++word) {
             uint32_t v = rnd_(ctx_);
             for (int i = 0; i < 8; ++i) {
-                token_[o++] = kHex[(v >> 28u) & 0xFu];
+                const unsigned nib = (v >> 28u) & 0xFu;
+                token_[o++] = static_cast<char>(nib < 10u ? ('0' + nib) : ('a' + (nib - 10u)));
                 v <<= 4u;
             }
         }

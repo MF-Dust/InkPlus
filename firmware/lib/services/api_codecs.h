@@ -285,14 +285,14 @@ inline bool applyConfigPatchJson(const char* json, Config& scratch, bool* suppli
             case ConfigType::kU32: {
                 uint32_t u = 0;
                 if (!cur.readUint32(u)) return false;
-                std::snprintf(val, sizeof(val), "%lu", static_cast<unsigned long>(u));
+                INKSLIP_SNPRINTF_P(val, sizeof(val), INKSLIP_PSTR("%lu"), static_cast<unsigned long>(u));
                 if (!configParseField(scratch, idx, val)) return false;
                 break;
             }
             case ConfigType::kI16: {
                 int32_t s = 0;
                 if (!cur.readInt32(s)) return false;
-                std::snprintf(val, sizeof(val), "%ld", static_cast<long>(s));
+                INKSLIP_SNPRINTF_P(val, sizeof(val), INKSLIP_PSTR("%ld"), static_cast<long>(s));
                 if (!configParseField(scratch, idx, val)) return false;
                 break;
             }

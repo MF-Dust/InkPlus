@@ -1,4 +1,5 @@
 #include "net/transfer_server_internal.h"
+#include "progmem.h"
 
 namespace net {
 
@@ -119,7 +120,7 @@ void TransferServer::handleSystemScreen() {
         return;
     }
     char header[32];
-    const int headerLen = std::snprintf(header, sizeof(header), "P4\n%u %u\n",
+    const int headerLen = INKSLIP_SNPRINTF_P(header, sizeof(header), INKSLIP_PSTR("P4\n%u %u\n"),
                                         static_cast<unsigned>(width), static_cast<unsigned>(height));
     if (headerLen <= 0 || static_cast<size_t>(headerLen) >= sizeof(header)) {
         sendError(api::kErrInternal, api::kErrInternalStatus);

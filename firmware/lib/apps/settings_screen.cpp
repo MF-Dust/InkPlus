@@ -202,7 +202,7 @@ const char* resetReasonLabel(services::i18n::Lang lang, uint8_t code) {
 
 void formatMbSize(char* out, size_t cap, uint64_t bytes) {
     const uint32_t mb = static_cast<uint32_t>(bytes / (1024u * 1024u));
-    std::snprintf(out, cap, "%lu MB", static_cast<unsigned long>(mb));
+    INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%lu MB"), static_cast<unsigned long>(mb));
 }
 
 void openWifiPicker(runtime::ScreenContext& ctx, uint16_t dialogId, int direction = 0) {
@@ -263,7 +263,7 @@ void visitExternalFontCandidates(const vfs::MountTable& vfs, const core::ISdStor
             core::PartitionInfo info{};
             if (!sdStorage->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
             char sdFonts[48]{};
-            if (std::snprintf(sdFonts, sizeof(sdFonts), "%s/fonts", info.path) > 0) scanDir(sdFonts);
+            if (INKSLIP_SNPRINTF_P(sdFonts, sizeof(sdFonts), INKSLIP_PSTR("%s/fonts"), info.path) > 0) scanDir(sdFonts);
         }
     }
     if (!activeSeen && idx < uikit::OptionPicker::kMaxOptions) {
@@ -691,11 +691,11 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                         [](void* u, uint8_t idx, const char* path) {
                             auto* pc = static_cast<PickCtx*>(u);
                             if (static_cast<int16_t>(idx) == pc->target) {
-                                std::snprintf(pc->out, pc->cap, "%s", path);
+                                INKSLIP_SNPRINTF_P(pc->out, pc->cap, INKSLIP_PSTR("%s"), path);
                             }
                         }, &pctx);
                     if (picked[0] != '\0' && std::strcmp(targetPath, picked) != 0) {
-                        std::snprintf(targetPath, targetCap, "%s", picked);
+                        INKSLIP_SNPRINTF_P(targetPath, targetCap, INKSLIP_PSTR("%s"), picked);
                         save();
                     }
                 }
@@ -730,9 +730,10 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                 }
                 break;
             case kDlgWeatherInterval: {
-                static constexpr uint16_t kIntervals[4] = {30u, 60u, 180u, 360u};
-                if (v >= 0 && v < 4 && kIntervals[v] != ctx.config.weatherSyncMinutes) {
-                    ctx.config.weatherSyncMinutes = kIntervals[v];
+                static const uint16_t kIntervals[4] INKSLIP_PROGMEM = {30u, 60u, 180u, 360u};
+                const uint16_t chosen = v >= 0 && v < 4 ? INKSLIP_PGM_READ_U16(&kIntervals[v]) : 0u;
+                if (chosen != 0u && chosen != ctx.config.weatherSyncMinutes) {
+                    ctx.config.weatherSyncMinutes = chosen;
                     save();
                 }
                 break;
@@ -837,12 +838,17 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     break;
                 }
                 case SettingId::kFontSize: {
-                    const char* sizes[] = {"12px", "14px", "16px", "18px", "20px", "24px"};
+                    char sizeBuf[services::kReaderFontSizeCount][6];
+                    const char* sizes[services::kReaderFontSizeCount];
                     uint8_t cur = 0;
                     for (uint8_t i = 0; i < services::kReaderFontSizeCount; ++i) {
+                        INKSLIP_SNPRINTF_P(sizeBuf[i], sizeof(sizeBuf[i]), INKSLIP_PSTR("%upx"),
+                                           static_cast<unsigned>(services::kReaderFontSizes[i]));
+                        sizes[i] = sizeBuf[i];
                         if (services::kReaderFontSizes[i] == ctx.config.readingFontSizePx) cur = i;
                     }
-                    openPickerDlg(ctx, lang, kDlgFontSize, StrId::kSettingsFontSize, sizes, 6u, cur);
+                    openPickerDlg(ctx, lang, kDlgFontSize, StrId::kSettingsFontSize, sizes,
+                                  services::kReaderFontSizeCount, cur);
                     break;
                 }
                 case SettingId::kExternalFont:
@@ -978,19 +984,19 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     char msg[64]{};
                     if (ctx.state.wifiConnected) {
                         if (ctx.state.wifiIp[0]) {
-                            std::snprintf(msg, sizeof(msg), "%s %s (%ddBm)",
+                            INKSLIP_SNPRINTF_P(msg, sizeof(msg), INKSLIP_PSTR("%s %s (%ddBm)"),
                                           ctx.config.wifiSsid[0] ? ctx.config.wifiSsid
                                                                  : tr(lang, StrId::kSettingsWifiConnected),
                                           ctx.state.wifiIp, static_cast<int>(ctx.state.wifiRssi));
                         } else {
-                            std::snprintf(msg, sizeof(msg), "%s",
+                            INKSLIP_SNPRINTF_P(msg, sizeof(msg), INKSLIP_PSTR("%s"),
                                           ctx.config.wifiSsid[0] ? ctx.config.wifiSsid
                                                                  : tr(lang, StrId::kSettingsWifiConnected));
                         }
                     } else if (ctx.state.wifiConnecting) {
-                        std::snprintf(msg, sizeof(msg), "%s", tr(lang, StrId::kSettingsWifiConnecting));
+                        INKSLIP_SNPRINTF_P(msg, sizeof(msg), INKSLIP_PSTR("%s"), tr(lang, StrId::kSettingsWifiConnecting));
                     } else {
-                        std::snprintf(msg, sizeof(msg), "%s", tr(lang, StrId::kSettingsWifiNotConnected));
+                        INKSLIP_SNPRINTF_P(msg, sizeof(msg), INKSLIP_PSTR("%s"), tr(lang, StrId::kSettingsWifiNotConnected));
                     }
                     ctx.compositor.showToast(msg, ctx.state.nowMs, 2400u);
                     break;
@@ -1055,7 +1061,14 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     break;
                 }
                 case SettingId::kWeatherInterval: {
-                    const char* opts[4] = {"30m", "60m", "180m", "360m"};
+                    static const uint16_t kMins[4] INKSLIP_PROGMEM = {30u, 60u, 180u, 360u};
+                    char optBuf[4][6];
+                    const char* opts[4];
+                    for (uint8_t i = 0; i < 4u; ++i) {
+                        INKSLIP_SNPRINTF_P(optBuf[i], sizeof(optBuf[i]), INKSLIP_PSTR("%um"),
+                                           static_cast<unsigned>(INKSLIP_PGM_READ_U16(&kMins[i])));
+                        opts[i] = optBuf[i];
+                    }
                     uint8_t cur = ctx.config.weatherSyncMinutes <= 30u ? 0u
                                   : (ctx.config.weatherSyncMinutes <= 60u ? 1u
                                      : (ctx.config.weatherSyncMinutes <= 180u ? 2u : 3u));
@@ -1109,7 +1122,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
                     for (size_t i = 0; i < services::AutoTurnController::kPresetCount; ++i) {
                         const uint16_t sec = services::AutoTurnController::kPresets[i];
                         if (sec == 0u) {
-                            std::snprintf(optBuf[i], sizeof(optBuf[i]), "%s", tr(lang, StrId::kCommonOff));
+                            INKSLIP_SNPRINTF_P(optBuf[i], sizeof(optBuf[i]), INKSLIP_PSTR("%s"), tr(lang, StrId::kCommonOff));
                         } else {
                             std::snprintf(optBuf[i], sizeof(optBuf[i]), tr(lang, StrId::kCommonSecondsFmt),
                                           static_cast<unsigned>(sec));
@@ -1213,7 +1226,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             valBuf[0] = '\0';
             switch (idx) {
                 case 0:
-                    std::snprintf(valBuf, sizeof(valBuf), "%upx / %s",
+                    INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%upx / %s"),
                                   static_cast<unsigned>(cfg_ ? cfg_->readingFontSizePx : 12u),
                                   settingsLayoutLabel(cfg_ ? cfg_->readingLayout : 0u, lang));
                     break;
@@ -1224,7 +1237,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 case 2:
                     if (cfg_ && cfg_->timeRegion != static_cast<uint8_t>(services::TimeRegion::kFixed)) {
                         const bool shanghai = cfg_->timeRegion == static_cast<uint8_t>(services::TimeRegion::kShanghai);
-                        std::snprintf(valBuf, sizeof(valBuf), "%s",
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"),
                                       tr(lang, shanghai ? StrId::kSettingsShanghai : StrId::kSettingsBerlin));
                     } else {
                         formatUtcZone(valBuf, sizeof(valBuf), cfg_ ? cfg_->utcOffsetMinutes : 0);
@@ -1233,7 +1246,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                 case 3: {
                     const uint16_t mins = cfg_ ? cfg_->autoSleepMinutes : 10u;
                     if (mins == 0u) {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kCommonOff));
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), tr(lang, StrId::kCommonOff));
                     } else {
                         std::snprintf(valBuf, sizeof(valBuf), tr(lang, StrId::kCommonMinutesFmt),
                                       static_cast<unsigned>(mins));
@@ -1241,18 +1254,18 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     break;
                 }
                 case 4:
-                    std::snprintf(valBuf, sizeof(valBuf), "%s", services::i18n::localeNativeName(lang));
+                    INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), services::i18n::localeNativeName(lang));
                     break;
                 case 5:
                 default:
                     if (state_ && state_->wifiConnected) {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s",
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"),
                                       cfg_ && cfg_->wifiSsid[0] ? cfg_->wifiSsid
                                                                 : tr(lang, StrId::kSettingsWifiConnected));
                     } else if (state_ && state_->wifiConnecting) {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsWifiConnecting));
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), tr(lang, StrId::kSettingsWifiConnecting));
                     } else {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsWifiNotConnected));
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), tr(lang, StrId::kSettingsWifiNotConnected));
                     }
                     break;
             }
@@ -1385,9 +1398,9 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
             case SettingId::kWifiStatus:
                 if (state_ && state_->wifiConnected) {
                     if (state_->wifiIp[0]) {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s", state_->wifiIp);
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), state_->wifiIp);
                     } else {
-                        std::snprintf(valBuf, sizeof(valBuf), "%s", tr(lang, StrId::kSettingsWifiConnected));
+                        INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf), INKSLIP_PSTR("%s"), tr(lang, StrId::kSettingsWifiConnected));
                     }
                     return uikit::ListItemView::statusBadge(tr(lang, StrId::kSettingsWifiStatus),
                                                             valBuf, gfx::icons::kWifi16);
@@ -1427,7 +1440,9 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                     gfx::icons::kFolder16);
             case SettingId::kBatteryCal: {
                 const int16_t mv = cfg_ ? cfg_->batteryCalibrationMv : 0;
-                std::snprintf(valBuf, sizeof(valBuf), mv > 0 ? "+%d mV" : "%d mV", static_cast<int>(mv));
+                INKSLIP_SNPRINTF_P(valBuf, sizeof(valBuf),
+                                   mv > 0 ? INKSLIP_PSTR("+%d mV") : INKSLIP_PSTR("%d mV"),
+                                   static_cast<int>(mv));
                 return uikit::ListItemView::stepper(tr(lang, StrId::kSettingsBatteryCal), valBuf,
                                                     gfx::icons::kBattery16);
             }
@@ -1526,7 +1541,7 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
     const auto lang = activeLang(cfg_);
     using services::i18n::StrId;
     using services::i18n::tr;
-    std::snprintf(valBuf, valCap, "--");
+    INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("--"));
     auxBuf[0] = '\0';
 
     auto copyPgm = [&](const char* pgmSrc, const char* fallback) -> const char* {
@@ -1698,7 +1713,7 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
                                                              : StrId::kDeviceCardAbsent),
                         nullptr, false, false};
             case 14:
-                std::snprintf(valBuf, valCap, "%u", static_cast<unsigned>(partCount_));
+                INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%u"), static_cast<unsigned>(partCount_));
                 return {tr(lang, StrId::kDeviceSdParts), valBuf, nullptr, false, false};
             case 15:
                 detail::formatTenthsMb(valBuf, valCap, lfsTotalKb_);
@@ -1726,10 +1741,10 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
             return {tr(lang, StrId::kDeviceBuildTime),
                     state_ ? copyPgm(state_->boardInfo.buildTime, "--") : "--", nullptr, false, false};
         case 2:
-            std::snprintf(valBuf, valCap, "v%u", static_cast<unsigned>(api::kApiVersion));
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("v%u"), static_cast<unsigned>(api::kApiVersion));
             return {tr(lang, StrId::kDeviceApiVersion), valBuf, nullptr, false, false};
         case 3:
-            std::snprintf(valBuf, valCap, "v%u", static_cast<unsigned>(services::kConfigSchemaVersion));
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("v%u"), static_cast<unsigned>(services::kConfigSchemaVersion));
             return {tr(lang, StrId::kDeviceSchemaVersion), valBuf, nullptr, false, false};
         case 4:
             return {tr(lang, StrId::kDeviceResetReason),
@@ -1760,16 +1775,16 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
             if (stackValid_) INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%lu KB"), static_cast<unsigned long>(stackKb_));
             return {tr(lang, StrId::kDeviceStackFree), valBuf, nullptr, false, false};
         case 10:
-            std::snprintf(valBuf, valCap, "%lu", static_cast<unsigned long>(partialRefreshes_));
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%lu"), static_cast<unsigned long>(partialRefreshes_));
             return {tr(lang, StrId::kDevicePartialRef), valBuf, nullptr, false, false};
         case 11:
-            std::snprintf(valBuf, valCap, "%lu", static_cast<unsigned long>(fullRefreshes_));
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%lu"), static_cast<unsigned long>(fullRefreshes_));
             return {tr(lang, StrId::kDeviceFullRef), valBuf, nullptr, false, false};
         case 12:
-            std::snprintf(valBuf, valCap, "%lu", static_cast<unsigned long>(panelFailures_));
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%lu"), static_cast<unsigned long>(panelFailures_));
             return {tr(lang, StrId::kDevicePanelFail), valBuf, nullptr, false, false};
         case 13:
-            std::snprintf(valBuf, valCap, "%lu", static_cast<unsigned long>(cmdOverflows_));
+            INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%lu"), static_cast<unsigned long>(cmdOverflows_));
             return {tr(lang, StrId::kDeviceCmdOverflow), valBuf, nullptr, false, false};
         case 14:
             return {tr(lang, StrId::kDeviceFontReading),

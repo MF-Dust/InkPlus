@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "progmem.h"
 #include <cstring>
 #include "display_numerals.h"
 #include "utf8.h"
@@ -176,7 +177,7 @@ ModalListLayout prepareModalList(gfx::Canvas& canvas, const gfx::FontRenderer& f
     if (!insideRowsOnly) {
         char countTag[12]{};
         if (ml.showScroll) {
-            std::snprintf(countTag, sizeof(countTag), "%u/%u",
+            INKSLIP_SNPRINTF_P(countTag, sizeof(countTag), INKSLIP_PSTR("%u/%u"),
                           static_cast<unsigned>(selected + 1u), static_cast<unsigned>(count));
         }
         ml.frame = drawDialogFrame(canvas, font, outer, title, titleIcon,
@@ -504,14 +505,14 @@ void formatStepperValue(char* out, size_t cap, int16_t v, StepperFormat fmt, boo
         const unsigned mag = v < 0 ? static_cast<unsigned>(-v) : static_cast<unsigned>(v);
         const char sign = v < 0 ? '-' : '+';
         if (utcPrefix) {
-            std::snprintf(out, cap, "UTC%c%02u:%02u", sign, mag / 60u, mag % 60u);
+            INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("UTC%c%02u:%02u"), sign, mag / 60u, mag % 60u);
         } else {
-            std::snprintf(out, cap, "%c%02u:%02u", sign, mag / 60u, mag % 60u);
+            INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%c%02u:%02u"), sign, mag / 60u, mag % 60u);
         }
     } else if (fmt == StepperFormat::kSigned && v > 0) {
-        std::snprintf(out, cap, "+%d", static_cast<int>(v));
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("+%d"), static_cast<int>(v));
     } else {
-        std::snprintf(out, cap, "%d", static_cast<int>(v));
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%d"), static_cast<int>(v));
     }
 }
 }  // namespace
@@ -560,7 +561,7 @@ void StepperDialog::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
     if (!bodyOnly) {
         char stepLabel[8]{};
         if (format_ == StepperFormat::kPageNumber || step_ != baseStep_) {
-            std::snprintf(stepLabel, sizeof(stepLabel), "x%d", static_cast<int>(step_));
+            INKSLIP_SNPRINTF_P(stepLabel, sizeof(stepLabel), INKSLIP_PSTR("x%d"), static_cast<int>(step_));
         }
         drawDialogFrame(canvas, font, outer, title_, nullptr, stepLabel);
     } else {

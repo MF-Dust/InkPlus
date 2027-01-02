@@ -345,7 +345,7 @@ void drawForecast(gfx::Canvas& canvas, const gfx::FontRenderer& font, core::Rect
         int16_t condRight = rightRail;
         if (w.dayPopPct[i] <= 100u) {
             char popBuf[8];
-            std::snprintf(popBuf, sizeof(popBuf), "%u%%", static_cast<unsigned>(w.dayPopPct[i]));
+            INKSLIP_SNPRINTF_P(popBuf, sizeof(popBuf), INKSLIP_PSTR("%u%%"), static_cast<unsigned>(w.dayPopPct[i]));
             const int16_t popTextW = static_cast<int16_t>(font.measureText(popBuf));
             font.drawText(canvas, static_cast<int16_t>(rightRail - popTextW), l1Y, popBuf, true);
             canvas.drawBitmap1BppProgmem(popIconX, static_cast<int16_t>(l1Mid - 8),

@@ -39,7 +39,7 @@ inline constexpr uint8_t kMaxSdPartitions = 4u;
 
 inline bool formatSdPartitionPath(uint8_t number, char* out, size_t cap) {
     if (!out || cap == 0u || number == 0u) return false;
-    const int written = std::snprintf(out, cap, "%s%u", kSdMountPrefix, static_cast<unsigned>(number));
+    const int written = INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s%u"), kSdMountPrefix, static_cast<unsigned>(number));
     return written > 0 && static_cast<size_t>(written) < cap;
 }
 
@@ -163,10 +163,10 @@ inline bool joinPath(const char* dir, const char* name, char* out, size_t cap) {
     if (!dir || !name || !name[0] || !out || cap < 2u) return false;
     char raw[MountTable::kMaxPathLen];
     if (std::strcmp(dir, "/") == 0) {
-        const int n = std::snprintf(raw, sizeof(raw), "/%s", name);
+        const int n = INKSLIP_SNPRINTF_P(raw, sizeof(raw), INKSLIP_PSTR("/%s"), name);
         if (n <= 0 || static_cast<size_t>(n) >= sizeof(raw)) return false;
     } else {
-        const int n = std::snprintf(raw, sizeof(raw), "%s/%s", dir, name);
+        const int n = INKSLIP_SNPRINTF_P(raw, sizeof(raw), INKSLIP_PSTR("%s/%s"), dir, name);
         if (n <= 0 || static_cast<size_t>(n) >= sizeof(raw)) return false;
     }
     return normalizePath(raw, out, cap);

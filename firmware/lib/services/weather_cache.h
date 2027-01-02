@@ -67,21 +67,7 @@ struct WeatherSnapshot {
     uint8_t dayPopPct[3] = {0, 0, 0};          // 0..100 (0xFF = unknown)
     uint32_t checksum = 0;
 
-    static WeatherSnapshot empty() {
-        WeatherSnapshot s{};
-        s.magic[0] = 'R';
-        s.magic[1] = 'W';
-        s.magic[2] = 'T';
-        s.magic[3] = 'H';
-        s.version = kVersion;
-        s.tempTenths = kTempUnset;
-        s.minTenths = kTempUnset;
-        s.maxTenths = kTempUnset;
-        s.humidityPct = kMetricUnknown;
-        s.windScale = kMetricUnknown;
-        for (uint8_t i = 0; i < 3u; ++i) s.dayPopPct[i] = kMetricUnknown;
-        return s;
-    }
+    static WeatherSnapshot empty();
 
     bool hasData() const {
         return tempTenths != kTempUnset && (condition[0] != '\0' || condCode != 0u);

@@ -145,7 +145,7 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (showWifiQr_ && ws->isApMode) {
             gfx::QrCode::formatWifiPayload(ws->apSsid, ws->apPass, payload, sizeof(payload));
         } else {
-            std::snprintf(payload, sizeof(payload), "%s", ws->url);
+            INKSLIP_SNPRINTF_P(payload, sizeof(payload), INKSLIP_PSTR("%s"), ws->url);
         }
         const bool invertQr = config_ && config_->invertDisplayEnabled;
         const char* qrCaption = ws->isApMode
@@ -181,9 +181,9 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         // Grouped 6-digit Pairing PIN rendered in bold display numerals for instant scanning.
         char pinFmt[16]{};
         if (std::strlen(ws->pairingPin) == 6u) {
-            std::snprintf(pinFmt, sizeof(pinFmt), "%.3s %.3s", ws->pairingPin, ws->pairingPin + 3);
+            INKSLIP_SNPRINTF_P(pinFmt, sizeof(pinFmt), INKSLIP_PSTR("%.3s %.3s"), ws->pairingPin, ws->pairingPin + 3);
         } else {
-            std::snprintf(pinFmt, sizeof(pinFmt), "%s", ws->pairingPin);
+            INKSLIP_SNPRINTF_P(pinFmt, sizeof(pinFmt), INKSLIP_PSTR("%s"), ws->pairingPin);
         }
         const char* pinLbl = tr(lang, StrId::kTransferPinLabel);
         const uint16_t lblW = font.measureText(pinLbl);
@@ -199,7 +199,7 @@ void TransferScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
                                      cy, pinFmt, lay.pinSize, true);
             cy = static_cast<int16_t>(cy + lay.pinH);
         } else {
-            std::snprintf(line, sizeof(line), "%s: %s", pinLbl, pinFmt);
+            INKSLIP_SNPRINTF_P(line, sizeof(line), INKSLIP_PSTR("%s: %s"), pinLbl, pinFmt);
             font.drawTextEllipsis(canvas, lay.infoX, cy, lay.infoW, line, true);
             cy = static_cast<int16_t>(cy + 14);
         }

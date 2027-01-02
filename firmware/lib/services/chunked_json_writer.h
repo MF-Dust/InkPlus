@@ -204,13 +204,13 @@ private:
     }
 
     void hex4(unsigned v) {
-        static const char kHex[] = "0123456789abcdef";
+        auto nibble = [](unsigned x) { return static_cast<char>(x < 10u ? ('0' + x) : ('a' + (x - 10u))); };
         put('\\');
         put('u');
-        put(kHex[(v >> 12u) & 0xFu]);
-        put(kHex[(v >> 8u) & 0xFu]);
-        put(kHex[(v >> 4u) & 0xFu]);
-        put(kHex[v & 0xFu]);
+        put(nibble((v >> 12u) & 0xFu));
+        put(nibble((v >> 8u) & 0xFu));
+        put(nibble((v >> 4u) & 0xFu));
+        put(nibble(v & 0xFu));
     }
 
     void string(const char* s) {

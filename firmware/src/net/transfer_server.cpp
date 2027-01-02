@@ -1,4 +1,5 @@
 #include "net/transfer_server_internal.h"
+#include "progmem.h"
 #include "net/web_ui_html.h"
 
 namespace net {
@@ -144,11 +145,11 @@ void TransferServer::publishWorkspace() {
 
     const bool ap = wifi_.mode() == WifiManager::Mode::kAp;
     const bool connecting = wifi_.mode() == WifiManager::Mode::kStaConnecting;
-    std::snprintf(ws->pairingPin, sizeof(ws->pairingPin), "%s", auth_.pin());
-    std::snprintf(ws->apSsid, sizeof(ws->apSsid), "%s", wifi_.apSsid());
-    std::snprintf(ws->apPass, sizeof(ws->apPass), "%s", wifi_.apPass());
-    std::snprintf(ws->staSsid, sizeof(ws->staSsid), "%s", wifi_.staSsid());
-    std::snprintf(ws->staIp, sizeof(ws->staIp), "%s", ap ? "" : wifi_.ip());
+    INKSLIP_SNPRINTF_P(ws->pairingPin, sizeof(ws->pairingPin), INKSLIP_PSTR("%s"), auth_.pin());
+    INKSLIP_SNPRINTF_P(ws->apSsid, sizeof(ws->apSsid), INKSLIP_PSTR("%s"), wifi_.apSsid());
+    INKSLIP_SNPRINTF_P(ws->apPass, sizeof(ws->apPass), INKSLIP_PSTR("%s"), wifi_.apPass());
+    INKSLIP_SNPRINTF_P(ws->staSsid, sizeof(ws->staSsid), INKSLIP_PSTR("%s"), wifi_.staSsid());
+    INKSLIP_SNPRINTF_P(ws->staIp, sizeof(ws->staIp), INKSLIP_PSTR("%s"), ap ? "" : wifi_.ip());
     if (connecting || wifi_.ip()[0] == '\0') {
         ws->url[0] = '\0';
     } else {
@@ -257,7 +258,7 @@ void TransferServer::sendPortalRedirect() {
 #if defined(INKSLIP_A7_SIM)
     snprintf_P(location, sizeof(location), PSTR("http://%s:8080/"), wifi_.ip());
 #else
-    std::snprintf(location, sizeof(location), "http://%s/", wifi_.ip());
+    INKSLIP_SNPRINTF_P(location, sizeof(location), INKSLIP_PSTR("http://%s/"), wifi_.ip());
 #endif
     server_.sendHeader(String(FPSTR(kHeaderCacheControlName)), api::kHeaderCacheControl);
     server_.sendHeader(String(F("Location")), String(location));

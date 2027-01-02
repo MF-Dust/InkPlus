@@ -1,4 +1,5 @@
 #include <new>
+#include "progmem.h"
 #include "net/network_transport.h"
 #include "net/transfer_server_internal.h"
 #include "net/weather_sync.h"
@@ -44,7 +45,7 @@ void TransferServer::handleFontsList() {
             core::PartitionInfo info{};
             if (!sd->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
             char dir[48]{};
-            if (std::snprintf(dir, sizeof(dir), "%s/fonts", info.path) > 0) {
+            if (INKSLIP_SNPRINTF_P(dir, sizeof(dir), INKSLIP_PSTR("%s/fonts"), info.path) > 0) {
                 appendFonts(dir, entries);
             }
         }
@@ -83,14 +84,16 @@ void TransferServer::handleFontsSetActive() {
     String body = server_.arg(String(FPSTR(kArgPlain)));
     char raw[vfs::MountTable::kMaxPathLen];
     char path[vfs::MountTable::kMaxPathLen];
-    char target[12] = "reading";
-    if (std::strstr(body.c_str(), "\"target\"") != nullptr &&
+    char target[12];
+    INKSLIP_PGM_STRNCPY(target, INKSLIP_PSTR("reading"), sizeof(target));
+    target[sizeof(target) - 1] = '\0';
+    if (INKSLIP_PGM_STRSTR(body.c_str(), INKSLIP_PSTR("\"target\"")) != nullptr &&
         !services::jsonFindString(body.c_str(), "target", target, sizeof(target))) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
-    const bool uiFont = std::strcmp(target, "ui") == 0;
-    if (!uiFont && std::strcmp(target, "reading") != 0) {
+    const bool uiFont = INKSLIP_PGM_STRCMP(target, INKSLIP_PSTR("ui")) == 0;
+    if (!uiFont && INKSLIP_PGM_STRCMP(target, INKSLIP_PSTR("reading")) != 0) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
     }
@@ -133,9 +136,9 @@ void TransferServer::handleFontsInstallSystem() {
             core::PartitionInfo info{};
             if (!sd->partitionAt(i, info) || info.state != core::PartitionState::kMounted) continue;
             char candidate[64]{};
-            if (std::snprintf(candidate, sizeof(candidate), "%s/fonts/fusion12.rfnt", info.path) > 0 &&
+            if (INKSLIP_SNPRINTF_P(candidate, sizeof(candidate), INKSLIP_PSTR("%s/fonts/fusion12.rfnt"), info.path) > 0 &&
                 rt_.vfs()->exists(candidate)) {
-                std::snprintf(sdFontPath, sizeof(sdFontPath), "%s", candidate);
+                INKSLIP_SNPRINTF_P(sdFontPath, sizeof(sdFontPath), INKSLIP_PSTR("%s"), candidate);
                 haveSdFont = true;
                 break;
             }

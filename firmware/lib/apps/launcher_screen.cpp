@@ -1,4 +1,5 @@
 #include "launcher_screen.h"
+#include "progmem.h"
 #include "book_repository.h"
 #include "fhs_paths.h"
 #include "i18n_generated.h"
@@ -182,18 +183,18 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
                 char runBuf[32]{};
                 const uint32_t mins = lastRunSeconds_ / 60u;
                 if (mins >= 60u && lastRunPages_ > 0u) {
-                    std::snprintf(runBuf, sizeof(runBuf), "%luh%02lum / P:%lu",
+                    INKSLIP_SNPRINTF_P(runBuf, sizeof(runBuf), INKSLIP_PSTR("%luh%02lum / P:%lu"),
                                   static_cast<unsigned long>(mins / 60u),
                                   static_cast<unsigned long>(mins % 60u),
                                   static_cast<unsigned long>(lastRunPages_));
                 } else if (mins > 0u && lastRunPages_ > 0u) {
-                    std::snprintf(runBuf, sizeof(runBuf), "%lum / P:%lu",
+                    INKSLIP_SNPRINTF_P(runBuf, sizeof(runBuf), INKSLIP_PSTR("%lum / P:%lu"),
                                   static_cast<unsigned long>(mins),
                                   static_cast<unsigned long>(lastRunPages_));
                 } else if (mins > 0u) {
-                    std::snprintf(runBuf, sizeof(runBuf), "%lum", static_cast<unsigned long>(mins));
+                    INKSLIP_SNPRINTF_P(runBuf, sizeof(runBuf), INKSLIP_PSTR("%lum"), static_cast<unsigned long>(mins));
                 } else {
-                    std::snprintf(runBuf, sizeof(runBuf), "P:%lu", static_cast<unsigned long>(lastRunPages_));
+                    INKSLIP_SNPRINTF_P(runBuf, sizeof(runBuf), INKSLIP_PSTR("P:%lu"), static_cast<unsigned long>(lastRunPages_));
                 }
                 const uint16_t rw = font.measureText(runBuf);
                 const int16_t rx = static_cast<int16_t>(rightPad - static_cast<int16_t>(rw));
@@ -207,7 +208,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
                                       static_cast<uint16_t>(titleRight - titleX), bookTitle, fgBlack);
             }
             char pctBuf[16];
-            std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(lastBookPct_));
+            INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), static_cast<unsigned>(lastBookPct_));
             const uint16_t pw = font.measureText(pctBuf);
             const int16_t pxPos = static_cast<int16_t>(rightPad - static_cast<int16_t>(pw));
             font.drawText(canvas, pxPos, line2Y, pctBuf, fgBlack);
@@ -232,7 +233,7 @@ void LauncherScreen::renderResumeBar(gfx::Canvas& canvas, const gfx::FontRendere
         int16_t rightEdge = rightPad;
         if (progressKnown_) {
             char pctBuf[8];
-            std::snprintf(pctBuf, sizeof(pctBuf), "%u%%", static_cast<unsigned>(lastBookPct_));
+            INKSLIP_SNPRINTF_P(pctBuf, sizeof(pctBuf), INKSLIP_PSTR("%u%%"), static_cast<unsigned>(lastBookPct_));
             const uint16_t pw = font.measureText(pctBuf);
             const int16_t px = static_cast<int16_t>(rightEdge - static_cast<int16_t>(pw));
             font.drawText(canvas, px, textY, pctBuf, fgBlack);

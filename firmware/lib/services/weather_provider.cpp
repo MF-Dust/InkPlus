@@ -750,7 +750,17 @@ uint8_t beaufortFromKmhTenths(int kmhTenths) {
 
 // --- Zero-heap Xiaomi Weather streaming JSON filter ---
 void XiaomiWeatherFilter::reset(const char* location) {
-    *this = XiaomiWeatherFilter{};
+    std::memset(static_cast<void*>(this), 0, sizeof(*this));
+    curTempTenths_ = WeatherSnapshot::kTempUnset;
+    curHumiPct_ = WeatherSnapshot::kMetricUnknown;
+    curWeatherCode_ = -1;
+    curWindScale_ = WeatherSnapshot::kMetricUnknown;
+    for (uint8_t i = 0u; i < 3u; ++i) {
+        dayFromTemp_[i] = WeatherSnapshot::kTempUnset;
+        dayToTemp_[i] = WeatherSnapshot::kTempUnset;
+        dayFromCode_[i] = -1;
+        dayPop_[i] = -1;
+    }
     if (location) {
         const char* bar = std::strchr(location, '|');
         if (bar && bar[1] != '\0') {
@@ -1215,7 +1225,7 @@ bool XiaomiWeatherFilter::finish(WeatherSnapshot& inout) {
 
 // --- Zero-heap Xiaomi Weather city search / hots streaming parser ---
 void XiaomiCityFilter::reset() {
-    *this = XiaomiCityFilter{};
+    std::memset(static_cast<void*>(this), 0, sizeof(*this));
 }
 
 bool XiaomiCityFilter::feed(const char* data, size_t len) {

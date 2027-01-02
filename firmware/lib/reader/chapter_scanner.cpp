@@ -9,16 +9,6 @@ namespace reader {
 
 namespace {
 
-bool startsWith(const char* s, size_t len, const char* prefix) {
-    const size_t plen = std::strlen(prefix);
-    return len >= plen && std::memcmp(s, prefix, plen) == 0;
-}
-
-bool endsWith(const char* s, size_t len, const char* suffix) {
-    const size_t slen = std::strlen(suffix);
-    return len >= slen && std::memcmp(s + len - slen, suffix, slen) == 0;
-}
-
 size_t pgmStrLen(const char* p) {
     size_t n = 0;
     while (INKSLIP_PGM_READ_U8(p + n) != 0) ++n;
@@ -32,6 +22,16 @@ bool matchMemP(const char* s, const char* pgmTok, size_t tlen) {
         }
     }
     return true;
+}
+
+bool startsWithP(const char* s, size_t len, const char* pgmPrefix) {
+    const size_t plen = pgmStrLen(pgmPrefix);
+    return len >= plen && matchMemP(s, pgmPrefix, plen);
+}
+
+bool endsWithP(const char* s, size_t len, const char* pgmSuffix) {
+    const size_t slen = pgmStrLen(pgmSuffix);
+    return len >= slen && matchMemP(s + len - slen, pgmSuffix, slen);
 }
 
 bool containsTokenP(const char* s, size_t len, const char* pgmTok, size_t tlen) {
@@ -179,10 +179,10 @@ bool isValidHeadingBoundary(const char* rest, size_t restLen) {
     if (restLen == 0) return true;
     if (rest[0] == ' ' || rest[0] == '\t' || rest[0] == ':' || rest[0] == '-') return true;
     // Full-width space (E3 80 80), full-width colon (EF BC 9A), em-dash (E2 80 94), "之" (E4 B9 8B)
-    return startsWith(rest, restLen, "\xE3\x80\x80") ||
-           startsWith(rest, restLen, "\xEF\xBC\x9A") ||
-           startsWith(rest, restLen, "\xE2\x80\x94") ||
-           startsWith(rest, restLen, "\xE4\xB9\x8B");
+    return startsWithP(rest, restLen, INKSLIP_PSTR("\xE3\x80\x80")) ||
+           startsWithP(rest, restLen, INKSLIP_PSTR("\xEF\xBC\x9A")) ||
+           startsWithP(rest, restLen, INKSLIP_PSTR("\xE2\x80\x94")) ||
+           startsWithP(rest, restLen, INKSLIP_PSTR("\xE4\xB9\x8B"));
 }
 
 bool isChapterHeadingTrimmed(const char* line, size_t len) {
@@ -191,19 +191,21 @@ bool isChapterHeadingTrimmed(const char* line, size_t len) {
     }
 
     // English: "Chapter ", "CHAPTER ", "Part ", "PART ", "Prologue", "Epilogue"
-    if (startsWith(line, len, "Chapter ") || startsWith(line, len, "CHAPTER ") ||
-        startsWith(line, len, "Part ") || startsWith(line, len, "PART ")) {
+    if (startsWithP(line, len, INKSLIP_PSTR("Chapter ")) ||
+        startsWithP(line, len, INKSLIP_PSTR("CHAPTER ")) ||
+        startsWithP(line, len, INKSLIP_PSTR("Part ")) ||
+        startsWithP(line, len, INKSLIP_PSTR("PART "))) {
         return true;
     }
-    if (startsWith(line, len, "Prologue") && isValidHeadingBoundary(line + 8, len - 8)) {
+    if (startsWithP(line, len, INKSLIP_PSTR("Prologue")) && isValidHeadingBoundary(line + 8, len - 8)) {
         return true;
     }
-    if (startsWith(line, len, "Epilogue") && isValidHeadingBoundary(line + 8, len - 8)) {
+    if (startsWithP(line, len, INKSLIP_PSTR("Epilogue")) && isValidHeadingBoundary(line + 8, len - 8)) {
         return true;
     }
 
     // Chinese: starts with "第" (E7 AC AC) and contains 章/节/回/卷/篇/部/集 within first 36 bytes
-    if (startsWith(line, len, "\xE7\xAC\xAC")) {
+    if (startsWithP(line, len, INKSLIP_PSTR("\xE7\xAC\xAC"))) {
         const size_t searchLen = std::min<size_t>(len, 36);
         if (containsAnyP(line + 3, searchLen - 3, kUnitTokensP)) {
             return true;
@@ -211,7 +213,7 @@ bool isChapterHeadingTrimmed(const char* line, size_t len) {
     }
 
     // Special Chinese structural headings (exact match or followed by heading separator, not narrative sentence)
-    if (!endsWith(line, len, "\xE3\x80\x82")) {  // Exclude lines ending with '。'
+    if (!endsWithP(line, len, INKSLIP_PSTR("\xE3\x80\x82"))) {  // Exclude lines ending with '。'
         for (const char* p = kSpecialPrefixesP; INKSLIP_PGM_READ_U8(p) != 0;) {
             const size_t plen = pgmStrLen(p);
             if (len >= plen && matchMemP(line, p, plen) &&
@@ -233,15 +235,15 @@ bool isChapterHeadingTrimmed(const char* line, size_t len) {
 
     // Bracketed scene/era headings: "【...】" containing time/era/chapter markers (avoiding dialogue in 【】)
     if (len >= 12 &&
-        startsWith(line, len, "\xE3\x80\x90") &&  // 【
-        endsWith(line, len, "\xE3\x80\x91")) {    // 】
+        startsWithP(line, len, INKSLIP_PSTR("\xE3\x80\x90")) &&  // 【
+        endsWithP(line, len, INKSLIP_PSTR("\xE3\x80\x91"))) {    // 】
         const char* inner = line + 3;
         const size_t innerLen = len - 6;
         if (!containsAnyP(inner, innerLen, kDialogueRejectsP)) {
             if (containsAnyP(inner, innerLen, kSceneTokensP)) {
                 return true;
             }
-            if (startsWith(inner, innerLen, "\xE7\xAC\xAC") &&
+            if (startsWithP(inner, innerLen, INKSLIP_PSTR("\xE7\xAC\xAC")) &&
                 containsAnyP(inner + 3, std::min<size_t>(innerLen - 3, 33), kUnitTokensP, 6)) {
                 return true;
             }

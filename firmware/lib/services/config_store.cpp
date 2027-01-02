@@ -1,4 +1,5 @@
 #include "config_store.h"
+#include "progmem.h"
 #include "fhs_paths.h"
 
 #include <cstdio>
@@ -163,7 +164,7 @@ bool writeTempConfig(vfs::MountTable& vfs, const char* tmpPath, const Config& cf
     uint32_t crc = 2166136261u;
     // Single reusable 240 B value buffer keeps ESP8266 stack usage <= 256 B (ADR-0011).
     char buf[sizeof(Config::lastBookPath)];
-    std::snprintf(buf, sizeof(buf), "# version=%u\n", static_cast<unsigned>(kConfigSchemaVersion));
+    INKSLIP_SNPRINTF_P(buf, sizeof(buf), INKSLIP_PSTR("# version=%u\n"), static_cast<unsigned>(kConfigSchemaVersion));
     if (!writeText(writer, &crc, buf)) {
         writer->abort();
         return false;
@@ -186,7 +187,7 @@ bool writeTempConfig(vfs::MountTable& vfs, const char* tmpPath, const Config& cf
         }
     }
 
-    std::snprintf(buf, sizeof(buf), "# crc=%08lx\n", static_cast<unsigned long>(crc));
+    INKSLIP_SNPRINTF_P(buf, sizeof(buf), INKSLIP_PSTR("# crc=%08lx\n"), static_cast<unsigned long>(crc));
     if (!writeText(writer, nullptr, buf) || !writer->commit()) {
         writer->abort();
         return false;

@@ -1,4 +1,5 @@
 #include "files_screen.h"
+#include "progmem.h"
 #include "book_repository.h"
 #include "config_store.h"
 #include "fhs_paths.h"
@@ -376,7 +377,7 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
     using services::i18n::StrId;
     using services::i18n::tr;
     simpleView_ = kSimpleRoot;
-    std::snprintf(ws->currentDir, sizeof(ws->currentDir), "/");
+    INKSLIP_SNPRINTF_P(ws->currentDir, sizeof(ws->currentDir), INKSLIP_PSTR("/"));
     ws->entries.clear();
     (void)ws->entries.append(tr(lang, StrId::kFilesInternalStorage), 0u, true, false);
     simpleRootNumbers_[0] = 0u;
@@ -431,10 +432,10 @@ void FilesScreen::reloadSimpleRoot(runtime::ScreenContext& ctx) {
             std::snprintf(base, sizeof(base), tr(lang, StrId::kFilesSdPartitionFmt),
                           static_cast<unsigned>(parts[i].number));
             if (parts[i].mounted && parts[i].label[0] != '\0') {
-                std::snprintf(labelBuf, sizeof(labelBuf),
-                              "%s - %s", base, parts[i].label);
+                INKSLIP_SNPRINTF_P(labelBuf, sizeof(labelBuf),
+                              INKSLIP_PSTR("%s - %s"), base, parts[i].label);
             } else {
-                std::snprintf(labelBuf, sizeof(labelBuf), "%s", base);
+                INKSLIP_SNPRINTF_P(labelBuf, sizeof(labelBuf), INKSLIP_PSTR("%s"), base);
             }
             (void)ws->entries.append(labelBuf, 0u, parts[i].mounted, false);
             simpleRootNumbers_[row] = parts[i].number;
@@ -456,7 +457,7 @@ void FilesScreen::reloadSimpleInternal(runtime::ScreenContext& ctx) {
     using services::i18n::StrId;
     using services::i18n::tr;
     simpleView_ = kSimpleInternal;
-    std::snprintf(ws->currentDir, sizeof(ws->currentDir), "/");
+    INKSLIP_SNPRINTF_P(ws->currentDir, sizeof(ws->currentDir), INKSLIP_PSTR("/"));
     ws->entries.clear();
     (void)ws->entries.append(tr(lang, StrId::kFilesBooksDir), 0u, true, false);
     (void)ws->entries.append(tr(lang, StrId::kFilesFontsDir), 0u, true, false);
@@ -843,12 +844,12 @@ void FilesScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx) {
                     return;
                 }
                 if (value == 0) {
-                    std::snprintf(ctx.config.readingFontPath, sizeof(ctx.config.readingFontPath), "%.95s", fullPath);
+                    INKSLIP_SNPRINTF_P(ctx.config.readingFontPath, sizeof(ctx.config.readingFontPath), INKSLIP_PSTR("%.95s"), fullPath);
                     ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
                     ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesFontActivated)));
                     ctx.compositor.invalidate(ctx.compositor.contentRect());
                 } else if (value == 1) {
-                    std::snprintf(ctx.config.uiFontPath, sizeof(ctx.config.uiFontPath), "%.95s", fullPath);
+                    INKSLIP_SNPRINTF_P(ctx.config.uiFontPath, sizeof(ctx.config.uiFontPath), INKSLIP_PSTR("%.95s"), fullPath);
                     ctx.commands.push(core::Command::simple(core::CommandType::kSaveConfig));
                     ctx.commands.push(core::Command::toast(tr(lang, StrId::kFilesUiFontActivated)));
                     ctx.compositor.invalidate(ctx.compositor.contentRect());
@@ -1157,14 +1158,14 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (e.isDir) {
             if (std::strcmp(ws->currentDir, "/") == 0 && std::strncmp(eName, "mnt/", 4) == 0) {
                 char mountPath[32]{};
-                std::snprintf(mountPath, sizeof(mountPath), "/%s", eName);
+                INKSLIP_SNPRINTF_P(mountPath, sizeof(mountPath), INKSLIP_PSTR("/%s"), eName);
                 uint8_t partNum = 0u;
                 if (vfs::parseSdPartitionPath(mountPath, &partNum)) {
                     core::PartitionInfo info{};
                     if (findSimplePartition(partNum, info) &&
                         info.state == core::PartitionState::kMounted &&
                         info.label[0] != '\0') {
-                        std::snprintf(detail, sizeof(detail), "%s", info.label);
+                        INKSLIP_SNPRINTF_P(detail, sizeof(detail), INKSLIP_PSTR("%s"), info.label);
                         return {displayName, detail, gfx::icons::kHardDrive16, false, true};
                     }
                     return {displayName, tr(lang, StrId::kFilesDirTag), gfx::icons::kHardDrive16, false, true};
@@ -1194,14 +1195,14 @@ void FilesScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         }
         if (e.size >= 1024u * 1024u) {
             const uint32_t tenths = static_cast<uint32_t>((static_cast<uint64_t>(e.size) * 10u) / (1024u * 1024u));
-            std::snprintf(detail, sizeof(detail), "%lu.%lu MB",
+            INKSLIP_SNPRINTF_P(detail, sizeof(detail), INKSLIP_PSTR("%lu.%lu MB"),
                           static_cast<unsigned long>(tenths / 10u),
                           static_cast<unsigned long>(tenths % 10u));
         } else if (e.size >= 1024u) {
-            std::snprintf(detail, sizeof(detail), "%lu KB",
+            INKSLIP_SNPRINTF_P(detail, sizeof(detail), INKSLIP_PSTR("%lu KB"),
                           static_cast<unsigned long>((e.size + 512u) / 1024u));
         } else {
-            std::snprintf(detail, sizeof(detail), "%lu B", static_cast<unsigned long>(e.size));
+            INKSLIP_SNPRINTF_P(detail, sizeof(detail), INKSLIP_PSTR("%lu B"), static_cast<unsigned long>(e.size));
         }
         return uikit::ListItemView::plain(displayName, detail, icon, true);
     });

@@ -3,8 +3,31 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include "progmem.h"
 
 namespace services {
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+WeatherSnapshot WeatherSnapshot::empty() {
+    WeatherSnapshot s;
+    std::memset(static_cast<void*>(&s), 0, sizeof(s));
+    s.magic[0] = 'R';
+    s.magic[1] = 'W';
+    s.magic[2] = 'T';
+    s.magic[3] = 'H';
+    s.version = kVersion;
+    s.tempTenths = kTempUnset;
+    s.minTenths = kTempUnset;
+    s.maxTenths = kTempUnset;
+    s.humidityPct = kMetricUnknown;
+    s.windScale = kMetricUnknown;
+    s.dayPopPct[0] = kMetricUnknown;
+    s.dayPopPct[1] = kMetricUnknown;
+    s.dayPopPct[2] = kMetricUnknown;
+    return s;
+}
 
 uint32_t WeatherStore::computeChecksum(const WeatherSnapshot& snap) {
     return core::checksum32(reinterpret_cast<const uint8_t*>(&snap),
@@ -105,8 +128,8 @@ void WeatherStore::formatTenths(int16_t tenths, char* out, size_t cap, const cha
     if (!out || cap == 0) return;
     const bool neg = tenths < 0;
     const int absVal = neg ? -static_cast<int>(tenths) : static_cast<int>(tenths);
-    std::snprintf(out, cap, "%s%d.%d%s", neg ? "-" : "", absVal / 10, absVal % 10,
-                  suffix ? suffix : "");
+    INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s%d.%d%s"), neg ? "-" : "", absVal / 10, absVal % 10,
+                       suffix ? suffix : "");
 }
 
 bool WeatherStore::save(core::IRecordStore& store, WeatherSnapshot snap) {
@@ -135,19 +158,19 @@ void WeatherStore::formatSummary(const WeatherSnapshot& snap, char* out, size_t 
                                  bool stale, const char* condOverride) {
     if (!out || cap == 0) return;
     if (!snap.hasData()) {
-        std::snprintf(out, cap, "--");
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("--"));
         return;
     }
     const char* cond = (condOverride && condOverride[0] != '\0') ? condOverride : snap.condition;
     const int whole = roundTenths(snap.tempTenths);
-    std::snprintf(out, cap, "%s %d" "\xC2\xB0" "C%s", cond, whole, stale ? "!" : "");
+    INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %d" "\xC2\xB0" "C%s"), cond, whole, stale ? "!" : "");
 }
 
 void WeatherStore::formatDetail(const WeatherSnapshot& snap, char* out, size_t cap,
                                 bool stale, const char* condOverride) {
     if (!out || cap == 0) return;
     if (!snap.hasData()) {
-        std::snprintf(out, cap, "--");
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("--"));
         return;
     }
     const char* cond = (condOverride && condOverride[0] != '\0') ? condOverride : snap.condition;
@@ -157,17 +180,17 @@ void WeatherStore::formatDetail(const WeatherSnapshot& snap, char* out, size_t c
         const int lo = roundTenths(snap.minTenths);
         const int hi = roundTenths(snap.maxTenths);
         if (snap.city[0]) {
-            std::snprintf(out, cap, "%s %s %d" "\xC2\xB0" "C (%d~%d" "\xC2\xB0" "C)%s",
-                          snap.city, cond, tWhole, lo, hi, stale ? " *" : "");
+            INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %s %d" "\xC2\xB0" "C (%d~%d" "\xC2\xB0" "C)%s"),
+                               snap.city, cond, tWhole, lo, hi, stale ? " *" : "");
         } else {
-            std::snprintf(out, cap, "%s %d" "\xC2\xB0" "C (%d~%d" "\xC2\xB0" "C)%s",
-                          cond, tWhole, lo, hi, stale ? " *" : "");
+            INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %d" "\xC2\xB0" "C (%d~%d" "\xC2\xB0" "C)%s"),
+                               cond, tWhole, lo, hi, stale ? " *" : "");
         }
     } else if (snap.city[0]) {
-        std::snprintf(out, cap, "%s %s %d" "\xC2\xB0" "C%s",
-                      snap.city, cond, tWhole, stale ? " *" : "");
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %s %d" "\xC2\xB0" "C%s"),
+                           snap.city, cond, tWhole, stale ? " *" : "");
     } else {
-        std::snprintf(out, cap, "%s %d" "\xC2\xB0" "C%s", cond, tWhole, stale ? " *" : "");
+        INKSLIP_SNPRINTF_P(out, cap, INKSLIP_PSTR("%s %d" "\xC2\xB0" "C%s"), cond, tWhole, stale ? " *" : "");
     }
 }
 
