@@ -169,6 +169,7 @@ bool writeTempConfig(vfs::MountTable& vfs, const char* tmpPath, const Config& cf
         return false;
     }
 
+    char idBuf[24];
     const size_t count = configFieldCount();
     for (size_t i = 0; i < count; ++i) {
         const ConfigFieldMeta meta = configFieldAt(i);
@@ -176,7 +177,7 @@ bool writeTempConfig(vfs::MountTable& vfs, const char* tmpPath, const Config& cf
             writer->abort();
             return false;
         }
-        if (!writeText(writer, &crc, meta.id) ||
+        if (!writeText(writer, &crc, configFieldId(meta, idBuf, sizeof(idBuf))) ||
             !writeText(writer, &crc, "=") ||
             !writeText(writer, &crc, buf) ||
             !writeText(writer, &crc, "\n")) {

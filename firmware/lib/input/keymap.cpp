@@ -1,10 +1,11 @@
 #include "keymap.h"
+#include "progmem.h"
 
 namespace input {
 
 namespace {
 
-constexpr KeymapEntry kDualKeyEntries[] = {
+constexpr KeymapEntry kDualKeyEntries[] INKSLIP_PROGMEM = {
     {RawKeyId::kMid, RawPressKind::kShort, core::Action::kPrev},
     {RawKeyId::kMid, RawPressKind::kLong, core::Action::kBack},
     {RawKeyId::kMid, RawPressKind::kHold2s, core::Action::kHome},
@@ -13,7 +14,7 @@ constexpr KeymapEntry kDualKeyEntries[] = {
     {RawKeyId::kRight, RawPressKind::kHold2s, core::Action::kQuickHold},
 };
 
-constexpr KeymapEntry kFourKeyEntries[] = {
+constexpr KeymapEntry kFourKeyEntries[] INKSLIP_PROGMEM = {
     {RawKeyId::kMid, RawPressKind::kShort, core::Action::kNext},
     {RawKeyId::kMid, RawPressKind::kLong, core::Action::kPageNext},
     {RawKeyId::kRight, RawPressKind::kShort, core::Action::kPrev},
@@ -31,8 +32,10 @@ core::Action Keymap::translate(const RawKeyEvent& raw) const {
     const RawPressKind kind =
         (raw.kind == RawPressKind::kRepeat) ? RawPressKind::kShort : raw.kind;
     for (size_t i = 0; i < count_; ++i) {
-        if (entries_[i].key == raw.key && entries_[i].kind == kind) {
-            return entries_[i].action;
+        KeymapEntry entry{};
+        INKSLIP_PGM_MEMCPY(&entry, &entries_[i], sizeof(entry));
+        if (entry.key == raw.key && entry.kind == kind) {
+            return entry.action;
         }
     }
     return core::Action::kNone;

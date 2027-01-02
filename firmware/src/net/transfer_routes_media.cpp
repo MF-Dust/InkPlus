@@ -6,6 +6,10 @@
 
 namespace net {
 
+namespace {
+static const char kArgPlain[] INKSLIP_PROGMEM = "plain";
+}  // namespace
+
 void TransferServer::appendFonts(const char* dir, runtime::TransferWorkspace::Directory& entries) {
     if (entries.count >= entries.kMaxItems) return;
     struct Collector {
@@ -76,7 +80,7 @@ void TransferServer::handleFontsList() {
 
 void TransferServer::handleFontsSetActive() {
     if (!authorize(services::AuthLevel::kToken, true)) return;
-    String body = server_.arg(String(F("plain")));
+    String body = server_.arg(String(FPSTR(kArgPlain)));
     char raw[vfs::MountTable::kMaxPathLen];
     char path[vfs::MountTable::kMaxPathLen];
     char target[12] = "reading";
@@ -261,7 +265,7 @@ void TransferServer::handleWeatherPut() {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
-    String body = server_.arg(String(F("plain")));
+    String body = server_.arg(String(FPSTR(kArgPlain)));
     if (body.length() == 0u || body.length() > 900u) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;
@@ -420,7 +424,7 @@ void TransferServer::handleRss(bool write) {
     } else {
         static_assert(sizeof(cfg) <= sizeof(ws->ioBuf));
         if (loaded) std::memcpy(ws->ioBuf, &cfg, sizeof(cfg));
-        const String body = server_.arg(String(F("plain")));
+        const String body = server_.arg(String(FPSTR(kArgPlain)));
         if (body.length() > 2304u || std::strlen(body.c_str()) != body.length() ||
             !services::parseRssJson(body.c_str(), cfg)) {
             sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
@@ -460,7 +464,7 @@ void TransferServer::handleMemoPut() {
         sendError(api::kErrInternal, api::kErrInternalStatus);
         return;
     }
-    String body = server_.arg(String(F("plain")));
+    String body = server_.arg(String(FPSTR(kArgPlain)));
     if (body.length() == 0u || body.length() > 420u) {
         sendError(api::kErrBadRequest, api::kErrBadRequestStatus);
         return;

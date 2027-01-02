@@ -377,8 +377,8 @@ const char* SettingsScreen::barTitle() const {
     if (infoPage_ == 1u) return services::i18n::tr(lang, services::i18n::StrId::kDeviceHwTitle);
     if (infoPage_ == 2u) return services::i18n::tr(lang, services::i18n::StrId::kDeviceSwTitle);
     if (infoPage_ == 3u) return services::i18n::tr(lang, services::i18n::StrId::kDeviceDiagTitle);
-    if (activeGroup_ >= 0 && activeGroup_ < static_cast<int8_t>(kGroupCount)) {
-        return services::i18n::tr(lang, readSettingsGroup(static_cast<uint8_t>(activeGroup_)).titleId);
+    if (activeGroup() >= 0 && activeGroup() < static_cast<int8_t>(kGroupCount)) {
+        return services::i18n::tr(lang, readSettingsGroup(static_cast<uint8_t>(activeGroup())).titleId);
     }
     return services::i18n::tr(lang, services::i18n::StrId::kSettingsTitle);
 }
@@ -388,17 +388,17 @@ uint16_t SettingsScreen::activeItemCount() const {
     if (infoPage_ == 2u) return 17u;
     if (infoPage_ == 3u) return 19u;
     if (infoPage_ != 0u) return 0u;
-    if (activeGroup_ >= 0 && activeGroup_ < static_cast<int8_t>(kGroupCount)) {
-        return readSettingsGroup(static_cast<uint8_t>(activeGroup_)).count;
+    if (activeGroup() >= 0 && activeGroup() < static_cast<int8_t>(kGroupCount)) {
+        return readSettingsGroup(static_cast<uint8_t>(activeGroup())).count;
     }
     return kGroupCount;
 }
 
 SettingsScreen::SettingId SettingsScreen::settingAt(uint16_t index) const {
-    if (infoPage_ != 0u || activeGroup_ < 0 || activeGroup_ >= static_cast<int8_t>(kGroupCount)) {
+    if (infoPage_ != 0u || activeGroup() < 0 || activeGroup() >= static_cast<int8_t>(kGroupCount)) {
         return SettingId::kLanguage;
     }
-    const auto grp = readSettingsGroup(static_cast<uint8_t>(activeGroup_));
+    const auto grp = readSettingsGroup(static_cast<uint8_t>(activeGroup()));
     return readSettingsGroupItem(grp, index);
 }
 
@@ -407,7 +407,7 @@ void SettingsScreen::onEnter(runtime::ScreenContext& ctx) {
     autoTurn_ = &ctx.autoTurn;
     state_ = &ctx.state;
     sdStorage_ = ctx.sdStorage;
-    activeGroup_ = -1;
+    setActiveGroup(-1);
     infoPage_ = 0u;
     savedGroupFocus_ = 0u;
     syncList(ctx.compositor.viewport());
@@ -432,10 +432,10 @@ void SettingsScreen::refreshInfoStats(runtime::ScreenContext& ctx) {
     services::DiagnosticsSnapshot snap{};
     if (ctx.updateDiagnostics(snap, infoPage_ == 3u)) {
         resetReason_ = static_cast<uint8_t>(snap.resetReason);
-        freeHeapKb_ = snap.memory.freeHeapBytes / 1024u;
-        maxBlockKb_ = snap.memory.largestFreeBlockBytes / 1024u;
-        minHeapKb_ = snap.memory.minFreeHeapBytes / 1024u;
-        stackKb_ = snap.memory.stackHeadroomBytes / 1024u;
+        freeHeapKb_ = static_cast<uint16_t>(snap.memory.freeHeapBytes / 1024u);
+        maxBlockKb_ = static_cast<uint16_t>(snap.memory.largestFreeBlockBytes / 1024u);
+        minHeapKb_ = static_cast<uint16_t>(snap.memory.minFreeHeapBytes / 1024u);
+        stackKb_ = static_cast<uint16_t>(snap.memory.stackHeadroomBytes / 1024u);
         heapValid_ = snap.memory.heapValid;
         stackValid_ = snap.memory.stackValid;
         partialRefreshes_ = snap.partialRefreshes;
@@ -479,9 +479,11 @@ void SettingsScreen::refreshInfoStats(runtime::ScreenContext& ctx) {
     sdTotalMb_ = static_cast<uint32_t>(sdTotalBytes / (1024u * 1024u));
     sdFreeMb_ = static_cast<uint32_t>(sdFreeBytes / (1024u * 1024u));
     const core::StorageStats lfs = ctx.vfs.storageStats("/");
-    lfsTotalKb_ = lfs.mounted ? static_cast<uint32_t>(lfs.totalBytes / 1024u) : 0u;
-    lfsFreeKb_ = (lfs.mounted && lfs.totalBytes >= lfs.usedBytes)
-                     ? static_cast<uint32_t>((lfs.totalBytes - lfs.usedBytes) / 1024u) : 0u;
+    const uint32_t lfsTotal = lfs.mounted ? static_cast<uint32_t>(lfs.totalBytes / 1024u) : 0u;
+    const uint32_t lfsFree = (lfs.mounted && lfs.totalBytes >= lfs.usedBytes)
+                                 ? static_cast<uint32_t>((lfs.totalBytes - lfs.usedBytes) / 1024u) : 0u;
+    lfsTotalKb_ = static_cast<uint16_t>(lfsTotal > 65535u ? 65535u : lfsTotal);
+    lfsFreeKb_ = static_cast<uint16_t>(lfsFree > 65535u ? 65535u : lfsFree);
 }
 
 void SettingsScreen::enterInfoPage(uint8_t page, runtime::ScreenContext& ctx) {
@@ -496,7 +498,7 @@ void SettingsScreen::enterInfoPage(uint8_t page, runtime::ScreenContext& ctx) {
 void SettingsScreen::syncList(core::Rect viewport) {
     lastViewport_ = viewport;
     const int16_t top = compositor::SystemBar::heightFor(viewport);
-    const bool detail = activeGroup_ >= 0 || infoPage_ != 0u;
+    const bool detail = activeGroup() >= 0 || infoPage_ != 0u;
     const int16_t split = detail ? (viewport.w >= 360 ? 112 : 80) : 0;
     // Keep all six groups visible. A wrap then changes only the focus strip.
     const int16_t rowH = detail ? uikit::ListView::defaultRowHeightFor(viewport)
@@ -526,7 +528,7 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
         } else if (ev.data.action == core::Action::kBack) {
             const uint8_t closedPage = infoPage_;
             infoPage_ = 0u;
-            activeGroup_ = static_cast<int8_t>(savedGroupFocus_ < kGroupCount ? savedGroupFocus_ : 4u);
+            setActiveGroup(static_cast<int8_t>(savedGroupFocus_ < kGroupCount ? savedGroupFocus_ : 4u));
             syncList(ctx.compositor.viewport());
             uint16_t target = 0u;
             for (uint16_t i = 0u; i < activeItemCount(); ++i) {
@@ -805,9 +807,9 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             break;
         }
         case core::Action::kConfirm:
-            if (activeGroup_ < 0) {
+            if (activeGroup() < 0) {
                 savedGroupFocus_ = list_.selected();
-                activeGroup_ = static_cast<int8_t>(savedGroupFocus_ < kGroupCount ? savedGroupFocus_ : 0u);
+                setActiveGroup(static_cast<int8_t>(savedGroupFocus_ < kGroupCount ? savedGroupFocus_ : 0u));
                 syncList(ctx.compositor.viewport());
                 list_.setSelected(0u);
                 ctx.compositor.invalidateFull(false);
@@ -1149,8 +1151,8 @@ void SettingsScreen::onEvent(const core::Event& ev, runtime::ScreenContext& ctx)
             }
             break;
         case core::Action::kBack:
-            if (activeGroup_ >= 0) {
-                activeGroup_ = -1;
+            if (activeGroup() >= 0) {
+                setActiveGroup(-1);
                 syncList(ctx.compositor.viewport());
                 list_.setSelected(savedGroupFocus_);
                 ctx.compositor.invalidateFull(false);
@@ -1177,7 +1179,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         const uint8_t* icon = infoPage_ == 1u ? gfx::icons::kCpu16 :
                               infoPage_ == 2u ? gfx::icons::kInfo16 :
                               infoPage_ == 3u ? gfx::icons::kGauge16 :
-                              readSettingsGroup(static_cast<uint8_t>(activeGroup_)).icon16;
+                              readSettingsGroup(static_cast<uint8_t>(activeGroup())).icon16;
         canvas.drawVLine(area.x - 2, area.y + 5, area.h - 10, true);
         canvas.drawBitmap1BppProgmem(viewport.x + width / 2 - 8, mid - 30, icon, 16, 16, true);
         const uint8_t prev = font.pixelSize();
@@ -1187,7 +1189,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
         if (!infoPage_) {
             char count[12];
             INKSLIP_SNPRINTF_P(count, sizeof(count), INKSLIP_PSTR("%02u / %02u"),
-                               static_cast<unsigned>(activeGroup_ + 1), static_cast<unsigned>(kGroupCount));
+                               static_cast<unsigned>(activeGroup() + 1), static_cast<unsigned>(kGroupCount));
             font.drawTextCentered(canvas, viewport.x, mid + 16, width, count, true);
         }
         font.setTargetPixelSize(prev);
@@ -1205,7 +1207,7 @@ void SettingsScreen::render(gfx::Canvas& canvas, const gfx::FontRenderer& font,
 
     char valBuf[36] = {};
 
-    if (activeGroup_ < 0) {
+    if (activeGroup() < 0) {
         list_.render(canvas, font, damage, [&](uint16_t idx) -> uikit::ListItemView {
             const auto grp = readSettingsGroup(static_cast<uint8_t>(idx < kGroupCount ? idx : 0u));
             valBuf[0] = '\0';
@@ -1545,16 +1547,13 @@ uikit::ListItemView SettingsScreen::infoItem(uint16_t index, char* valBuf, size_
         };
         switch (index) {
             case 0: {
-                const char* st = "INV";
-                switch (static_cast<telemetry::RtcStatus>(rtcStatus_)) {
-                    case telemetry::RtcStatus::Ok: st = "OK"; break;
-                    case telemetry::RtcStatus::Io: st = "IO"; break;
-                    case telemetry::RtcStatus::LostPower: st = "VLF"; break;
-                    case telemetry::RtcStatus::Stopped: st = "STOP"; break;
-                    case telemetry::RtcStatus::NoMarker: st = "NOMK"; break;
-                    case telemetry::RtcStatus::BusBusy: st = "BUSY"; break;
-                    default: break;
-                }
+                // Keep labels in Flash (PROGMEM) to avoid emitting a DRAM CSWTCH table.
+                static constexpr char kRtcLabels[7][5] INKSLIP_PROGMEM = {
+                    "OK", "IO", "VLF", "STOP", "INV", "NOMK", "BUSY",
+                };
+                const uint8_t idx = rtcStatus_ < 7u ? rtcStatus_ : 4u;
+                char st[6]{};
+                INKSLIP_PGM_STRNCPY(st, kRtcLabels[idx], sizeof(st) - 1u);
                 INKSLIP_SNPRINTF_P(valBuf, valCap, INKSLIP_PSTR("%s e=%u"), st, static_cast<unsigned>(rtcI2cErr_));
                 return {tr(lang, StrId::kDeviceDiagRtcStat), valBuf, nullptr, false, false};
             }

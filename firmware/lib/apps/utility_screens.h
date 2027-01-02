@@ -205,26 +205,29 @@ private:
     uikit::ListItemView infoItem(uint16_t index, char* valBuf, size_t valCap,
                                  char* auxBuf, size_t auxCap) const;
 
+    int8_t activeGroup() const { return static_cast<int8_t>(activeGroupSlot_) - 1; }
+    void setActiveGroup(int8_t g) { activeGroupSlot_ = static_cast<uint8_t>(g + 1); }
+
     const services::Config* cfg_ = nullptr;
     const services::AutoTurnController* autoTurn_ = nullptr;
     const runtime::AppState* state_ = nullptr;
     core::ISdStorage* sdStorage_ = nullptr;
-    int8_t activeGroup_ = -1;       // -1 = category root, 0..kGroupCount-1 = inside group
+    uint8_t activeGroupSlot_ = 0u;  // 0 = category root, 1..kGroupCount = inside group (keeps gSettings in .bss)
     uint8_t infoPage_ = 0u;         // 0 = settings list, 1 = Hardware Info, 2 = Software Info, 3 = Diagnostics
     uint16_t savedGroupFocus_ = 0u;
-    uint32_t lfsTotalKb_ = 0u;
-    uint32_t lfsFreeKb_ = 0u;
     uint32_t sdTotalMb_ = 0u;
     uint32_t sdFreeMb_ = 0u;
-    uint32_t freeHeapKb_ = 0u;
-    uint32_t maxBlockKb_ = 0u;
-    uint32_t minHeapKb_ = 0u;
-    uint32_t stackKb_ = 0u;
     uint32_t partialRefreshes_ = 0u;
     uint32_t fullRefreshes_ = 0u;
     uint32_t panelFailures_ = 0u;
     uint32_t cmdOverflows_ = 0u;
     uint32_t uptimeSecs_ = 0u;
+    uint16_t lfsTotalKb_ = 0u;
+    uint16_t lfsFreeKb_ = 0u;
+    uint16_t freeHeapKb_ = 0u;
+    uint16_t maxBlockKb_ = 0u;
+    uint16_t minHeapKb_ = 0u;
+    uint16_t stackKb_ = 0u;
     uint16_t sdMountKhz_ = 0u;
     uint16_t panelTimeouts_ = 0u;
     uint16_t batMv_ = 0u;

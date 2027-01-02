@@ -196,11 +196,12 @@ template <size_t N>
 inline bool writePublicConfigJson(const Config& cfg, ChunkedJsonWriter<N>& w) {
     w.objectStart();
     char val[100];
+    char idBuf[24];
     const size_t count = configFieldCount();
     for (size_t i = 0; i < count; ++i) {
         const ConfigFieldMeta meta = configFieldAt(i);
         if (meta.access != ConfigAccess::kPublic) continue;
-        w.key(meta.id);
+        w.key(configFieldId(meta, idBuf, sizeof(idBuf)));
         const auto* base = reinterpret_cast<const uint8_t*>(&cfg) + meta.offset;
         switch (meta.type) {
             case ConfigType::kText:

@@ -34,7 +34,6 @@
       "common": {
         "ok": "OK",
         "cancel": "Cancel",
-        "on": "On",
         "off": "Off",
         "auto": "Auto",
         "run": "Run",
@@ -69,7 +68,6 @@
         "tocShort": "TOC",
         "chaptersTitle": "Chapters",
         "noChapters": "No chapter headings found",
-        "scanningChaptersFmt": "Scanning TOC %u%%",
         "jumpPercent": "Jump by Progress",
         "jumpPage": "Jump to Page",
         "bookmarksTitle": "Bookmarks",
@@ -91,8 +89,6 @@
         "emptyBook": "Book is empty",
         "firstPage": "Already at first page",
         "endOfBook": "Already at last page",
-        "indexingPrev": "Indexing previous pages",
-        "rebuildingPrev": "Rebuilding previous index",
         "indexingFmt": "Indexing  %u%%",
         "autoTurnStopped": "Auto turn off",
         "autoTurnCapReached": "Auto turn paused after 30 min",
@@ -104,7 +100,6 @@
         "turnFmt": "Auto turn: %u s/page",
         "prevChapter": "Prev Chapter",
         "nextChapter": "Next Chapter",
-        "chapterScanBusy": "Scanning TOC, retry soon",
         "returnPrev": "Return to Previous",
         "tocPrevGroup": "Previous Chapters",
         "tocNextGroup": "Next Chapters",
@@ -149,7 +144,6 @@
         "timerAwake": "Timer / awake 30 min",
         "timerOnly": "Allow timer only",
         "sdUnsupportedFs": "Unsupported SD file system",
-        "sdExfat": "exFAT is not supported",
         "sdMountFailed": "Failed to mount SD card",
         "sdLimitExceeded": "Too many SD partitions",
         "sdIgnoredExtra": "Only first 4 partitions used",
@@ -157,7 +151,6 @@
         "recentImage": "Recent Image",
         "noRecentImage": "No recent image",
         "openFailed": "Cannot open file (unsupported or unreadable)",
-        "openDirFailed": "Folder unavailable (SD removed?)",
         "singleImage": "No other images"
       },
       "clock": {
@@ -188,8 +181,7 @@
         "windFmt": "%s  W%d",
         "updatedFmt": "Upd %s",
         "staleTag": "Stale",
-        "syncingTag": "Syncing",
-        "popFmt": "Rain %u%%"
+        "syncingTag": "Syncing"
       },
       "transfer": {
         "title": "TransferMode",
@@ -218,7 +210,6 @@
         "font": "Reading Font",
         "uiFont": "UI Font",
         "fontDefault": "Default",
-        "fontEmergency": "Emergency Font",
         "layout": "Layout Preset",
         "orientation": "Orientation",
         "systemBar": "Reader Status Bar",
@@ -320,7 +311,6 @@
         "wifiUseAndConnect": "Select & connect",
         "wifiForget": "Forget Wi-Fi",
         "wifiForgetTitle": "Forget Wi-Fi",
-        "wifiForgetConfirm": "Remove saved credentials?",
         "wifiForgot": "Wi-Fi forgotten",
         "wifiForgetFail": "Failed to forget Wi-Fi",
         "wifiTransfer": "Transfer & Setup",
@@ -391,7 +381,6 @@
         "fontReading": "Read Font",
         "fontUi": "UI Font",
         "defaultFont": "Default Font",
-        "customFont": "External Font",
         "lang": "Language",
         "rstPower": "Power on",
         "rstDeep": "Deep sleep wake",
@@ -400,9 +389,7 @@
         "rstExc": "Exception",
         "rstExt": "External reset",
         "rstUnknown": "Unknown",
-        "fmtMb": "%u MB",
         "fmtMhz": "%u MHz",
-        "fmtBytesMb": "%.1f / %.1f MB",
         "fmtDurHms": "%uh %02um",
         "fmtDurMs": "%um %02us",
         "panelFail": "Panel Failures"

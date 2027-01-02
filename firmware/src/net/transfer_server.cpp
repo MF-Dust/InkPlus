@@ -4,6 +4,9 @@
 namespace net {
 
 namespace {
+static const char kHeaderCacheControlName[] INKSLIP_PROGMEM = "Cache-Control";
+static const char kContentTypeHtmlUtf8[] INKSLIP_PROGMEM = "text/html; charset=utf-8";
+
 uint32_t randomForAuth(void*) { return platform::randomU32(); }
 
 // Surfaces a failed start / SoftAP fallback: toast and leave TransferMode via the command queue.
@@ -163,7 +166,7 @@ void TransferServer::publishWorkspace() {
 }
 
 void TransferServer::beginJson(uint16_t status, JsonWriter& w) {
-    server_.sendHeader(String(F("Cache-Control")), api::kHeaderCacheControl);
+    server_.sendHeader(String(FPSTR(kHeaderCacheControlName)), api::kHeaderCacheControl);
     server_.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server_.send(status, String(F("application/json")), String());
     w.begin(sink, &server_);
@@ -256,9 +259,9 @@ void TransferServer::sendPortalRedirect() {
 #else
     std::snprintf(location, sizeof(location), "http://%s/", wifi_.ip());
 #endif
-    server_.sendHeader(String(F("Cache-Control")), api::kHeaderCacheControl);
+    server_.sendHeader(String(FPSTR(kHeaderCacheControlName)), api::kHeaderCacheControl);
     server_.sendHeader(String(F("Location")), String(location));
-    server_.send_P(302, PSTR("text/html; charset=utf-8"),
+    server_.send_P(302, kContentTypeHtmlUtf8,
                    PSTR("<!doctype html><a href=\"/\">InkSlip</a>"));
 }
 
@@ -274,9 +277,9 @@ bool TransferServer::redirectPortalHost(const char* path) {
 
 void TransferServer::handleRoot() {
     if (redirectPortalHost("/")) return;
-    server_.sendHeader(String(F("Cache-Control")), api::kHeaderCacheControl);
+    server_.sendHeader(String(FPSTR(kHeaderCacheControlName)), api::kHeaderCacheControl);
     server_.sendHeader(String(F("Content-Encoding")), String(F("gzip")));
-    server_.send_P(200, PSTR("text/html; charset=utf-8"),
+    server_.send_P(200, kContentTypeHtmlUtf8,
                    reinterpret_cast<const char*>(kWebUiHtmlGzip), kWebUiHtmlGzipLen);
 }
 

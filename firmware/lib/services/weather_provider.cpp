@@ -11,6 +11,22 @@ namespace {
 
 constexpr uint8_t kMaxJsonDepth = 8u;
 
+// Deduplicated PROGMEM string literals reused across weather_provider.cpp.
+static const char kKeyValue[] INKSLIP_PROGMEM = "value";
+static const char kKeyTemperature[] INKSLIP_PROGMEM = "temperature";
+static const char kKeyHumidity[] INKSLIP_PROGMEM = "humidity";
+static const char kKeyWeather[] INKSLIP_PROGMEM = "weather";
+static const char kKeyFrom[] INKSLIP_PROGMEM = "from";
+static const char kKeyTo[] INKSLIP_PROGMEM = "to";
+static const char kKeyWindScale[] INKSLIP_PROGMEM = "wind_scale";
+static const char kKeyName[] INKSLIP_PROGMEM = "name";
+static const char kKeyResults[] INKSLIP_PROGMEM = "results";
+static const char kKeyPop[] INKSLIP_PROGMEM = "pop";
+static const char kKeyStatus[] INKSLIP_PROGMEM = "status";
+static const char kKeyNull[] INKSLIP_PROGMEM = "null";
+static const char kKeyIdle[] INKSLIP_PROGMEM = "idle";
+static const char kKeyError[] INKSLIP_PROGMEM = "error";
+
 bool isUnreservedUrlChar(unsigned char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
            c == '-' || c == '_' || c == '.' || c == '~' || c == ':' || c == ',';
@@ -216,7 +232,7 @@ public:
     bool readOptionalScalarText(char* dst, size_t cap, bool& isNull) {
         isNull = false;
         skipWs();
-        if (startsWithNoCasePgm(p_, INKSLIP_PSTR("null"))) {
+        if (startsWithNoCasePgm(p_, kKeyNull)) {
             const char after = p_[4];
             if (after == '\0' || after == ',' || after == '}' || after == ']' ||
                 after == ' ' || after == '\t' || after == '\r' || after == '\n') {
@@ -273,7 +289,7 @@ public:
             p_ += 5;
             return true;
         }
-        if (startsWithNoCasePgm(p_, INKSLIP_PSTR("null"))) {
+        if (startsWithNoCasePgm(p_, kKeyNull)) {
             p_ += 4;
             return true;
         }
@@ -345,12 +361,12 @@ const char* copyTagFromPgm(const char* pgmStr) {
 
 const char* weatherSyncStateTag(WeatherSyncState state) {
     switch (state) {
-        case WeatherSyncState::kIdle: return copyTagFromPgm(INKSLIP_PSTR("idle"));
+        case WeatherSyncState::kIdle: return copyTagFromPgm(kKeyIdle);
         case WeatherSyncState::kSyncing: return copyTagFromPgm(INKSLIP_PSTR("syncing"));
         case WeatherSyncState::kOk: return copyTagFromPgm(INKSLIP_PSTR("ok"));
-        case WeatherSyncState::kError: return copyTagFromPgm(INKSLIP_PSTR("error"));
+        case WeatherSyncState::kError: return copyTagFromPgm(kKeyError);
     }
-    return copyTagFromPgm(INKSLIP_PSTR("idle"));
+    return copyTagFromPgm(kKeyIdle);
 }
 
 const char* weatherSyncErrorTag(WeatherSyncError error) {
@@ -369,7 +385,7 @@ const char* weatherSyncErrorTag(WeatherSyncError error) {
         case WeatherSyncError::kStorageFailed: return copyTagFromPgm(INKSLIP_PSTR("storage_failed"));
         case WeatherSyncError::kCanceled: return copyTagFromPgm(INKSLIP_PSTR("canceled"));
     }
-    return copyTagFromPgm(INKSLIP_PSTR("error"));
+    return copyTagFromPgm(kKeyError);
 }
 
 uint8_t weatherProviderStepCount(WeatherProvider provider) {
@@ -575,84 +591,140 @@ WeatherCondCode mapSeniverseCode(int code) {
 
 namespace {
 
-// Compact PROGMEM table aligned with ClassIsland's Assets/XiaomiWeather/xiaomi_weather_status.json.
-// Avoids GCC emitting a 303-entry dense CSWTCH table in ESP8266 DRAM for sparse codes 301/302.
-struct XiaomiCodeEntry {
-    uint16_t code;
-    uint8_t cond;
-    char text[20];
+// Compact parallel PROGMEM tables aligned with ClassIsland's Assets/XiaomiWeather/xiaomi_weather_status.json.
+// Avoids GCC emitting a 303-entry dense CSWTCH table in ESP8266 DRAM for sparse codes 301/302
+// and replaces the padded 39 x 24 B = 936 B struct table with 527 B total (saving 409 B).
+constexpr size_t kXiaomiCodeCount = 39u;
+
+constexpr uint16_t kXiaomiCodeIds[kXiaomiCodeCount] INKSLIP_PROGMEM = {
+    0u,  1u,  2u,  3u,  4u,  5u,  6u,  7u,  8u,  9u,
+    10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u,
+    20u, 21u, 22u, 23u, 24u, 25u, 26u, 27u, 28u, 29u,
+    30u, 31u, 32u, 33u, 34u, 35u, 53u, 301u, 302u,
 };
 
-constexpr XiaomiCodeEntry kXiaomiCodes[] INKSLIP_PROGMEM = {
-    {0, static_cast<uint8_t>(WeatherCondCode::kClear), "晴"},
-    {1, static_cast<uint8_t>(WeatherCondCode::kCloudy), "多云"},
-    {2, static_cast<uint8_t>(WeatherCondCode::kOvercast), "阴"},
-    {3, static_cast<uint8_t>(WeatherCondCode::kShowers), "阵雨"},
-    {4, static_cast<uint8_t>(WeatherCondCode::kStorm), "雷阵雨"},
-    {5, static_cast<uint8_t>(WeatherCondCode::kStorm), "雷雨伴冰雹"},
-    {6, static_cast<uint8_t>(WeatherCondCode::kSnowShowers), "雨夹雪"},
-    {7, static_cast<uint8_t>(WeatherCondCode::kDrizzle), "小雨"},
-    {8, static_cast<uint8_t>(WeatherCondCode::kRain), "中雨"},
-    {9, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "大雨"},
-    {10, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "暴雨"},
-    {11, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "大暴雨"},
-    {12, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "特大暴雨"},
-    {13, static_cast<uint8_t>(WeatherCondCode::kSnowShowers), "阵雪"},
-    {14, static_cast<uint8_t>(WeatherCondCode::kSnow), "小雪"},
-    {15, static_cast<uint8_t>(WeatherCondCode::kSnow), "中雪"},
-    {16, static_cast<uint8_t>(WeatherCondCode::kSnow), "大雪"},
-    {17, static_cast<uint8_t>(WeatherCondCode::kSnow), "暴雪"},
-    {18, static_cast<uint8_t>(WeatherCondCode::kFog), "雾"},
-    {19, static_cast<uint8_t>(WeatherCondCode::kRain), "冻雨"},
-    {20, static_cast<uint8_t>(WeatherCondCode::kFog), "沙尘暴"},
-    {21, static_cast<uint8_t>(WeatherCondCode::kRain), "小到中雨"},
-    {22, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "中到大雨"},
-    {23, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "大到暴雨"},
-    {24, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "暴雨到大暴雨"},
-    {25, static_cast<uint8_t>(WeatherCondCode::kHeavyRain), "特大暴雨"},
-    {26, static_cast<uint8_t>(WeatherCondCode::kSnow), "小到中雪"},
-    {27, static_cast<uint8_t>(WeatherCondCode::kSnow), "中到大雪"},
-    {28, static_cast<uint8_t>(WeatherCondCode::kSnow), "大到暴雪"},
-    {29, static_cast<uint8_t>(WeatherCondCode::kFog), "浮尘"},
-    {30, static_cast<uint8_t>(WeatherCondCode::kFog), "扬沙"},
-    {31, static_cast<uint8_t>(WeatherCondCode::kFog), "强沙尘暴"},
-    {32, static_cast<uint8_t>(WeatherCondCode::kWindy), "飑"},
-    {33, static_cast<uint8_t>(WeatherCondCode::kStorm), "龙卷风"},
-    {34, static_cast<uint8_t>(WeatherCondCode::kSnowShowers), "高吹雪"},
-    {35, static_cast<uint8_t>(WeatherCondCode::kFog), "轻雾"},
-    {53, static_cast<uint8_t>(WeatherCondCode::kFog), "霾"},
-    {301, static_cast<uint8_t>(WeatherCondCode::kRain), "雨"},
-    {302, static_cast<uint8_t>(WeatherCondCode::kSnow), "雪"},
+constexpr uint8_t kXiaomiCodeConds[kXiaomiCodeCount] INKSLIP_PROGMEM = {
+    static_cast<uint8_t>(WeatherCondCode::kClear),
+    static_cast<uint8_t>(WeatherCondCode::kCloudy),
+    static_cast<uint8_t>(WeatherCondCode::kOvercast),
+    static_cast<uint8_t>(WeatherCondCode::kShowers),
+    static_cast<uint8_t>(WeatherCondCode::kStorm),
+    static_cast<uint8_t>(WeatherCondCode::kStorm),
+    static_cast<uint8_t>(WeatherCondCode::kSnowShowers),
+    static_cast<uint8_t>(WeatherCondCode::kDrizzle),
+    static_cast<uint8_t>(WeatherCondCode::kRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kSnowShowers),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kRain),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kHeavyRain),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kWindy),
+    static_cast<uint8_t>(WeatherCondCode::kStorm),
+    static_cast<uint8_t>(WeatherCondCode::kSnowShowers),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kFog),
+    static_cast<uint8_t>(WeatherCondCode::kRain),
+    static_cast<uint8_t>(WeatherCondCode::kSnow),
 };
 
-bool lookupXiaomiCode(int code, XiaomiCodeEntry& out) {
-    if (code < 0 || code > 0xFFFF) return false;
-    for (size_t i = 0u; i < sizeof(kXiaomiCodes) / sizeof(kXiaomiCodes[0]); ++i) {
-        XiaomiCodeEntry entry{};
-        INKSLIP_PGM_MEMCPY(&entry, &kXiaomiCodes[i], sizeof(entry));
-        if (entry.code == static_cast<uint16_t>(code)) {
-            out = entry;
-            return true;
+// Flat NUL-terminated UTF-8 pool; code 25 reuses "特大暴雨" at offset 96 (from code 12).
+static const char kXiaomiCodeTextPool[] INKSLIP_PROGMEM =
+    "晴\0"           //   0 (4 B)
+    "多云\0"         //   4 (7 B)
+    "阴\0"           //  11 (4 B)
+    "阵雨\0"         //  15 (7 B)
+    "雷阵雨\0"       //  22 (10 B)
+    "雷雨伴冰雹\0"   //  32 (16 B)
+    "雨夹雪\0"       //  48 (10 B)
+    "小雨\0"         //  58 (7 B)
+    "中雨\0"         //  65 (7 B)
+    "大雨\0"         //  72 (7 B)
+    "暴雨\0"         //  79 (7 B)
+    "大暴雨\0"       //  86 (10 B)
+    "特大暴雨\0"     //  96 (13 B, shared by codes 12 and 25)
+    "阵雪\0"         // 109 (7 B)
+    "小雪\0"         // 116 (7 B)
+    "中雪\0"         // 123 (7 B)
+    "大雪\0"         // 130 (7 B)
+    "暴雪\0"         // 137 (7 B)
+    "雾\0"           // 144 (4 B)
+    "冻雨\0"         // 148 (7 B)
+    "沙尘暴\0"       // 155 (10 B)
+    "小到中雨\0"     // 165 (13 B)
+    "中到大雨\0"     // 178 (13 B)
+    "大到暴雨\0"     // 191 (13 B)
+    "暴雨到大暴雨\0" // 204 (19 B)
+    "小到中雪\0"     // 223 (13 B)
+    "中到大雪\0"     // 236 (13 B)
+    "大到暴雪\0"     // 249 (13 B)
+    "浮尘\0"         // 262 (7 B)
+    "扬沙\0"         // 269 (7 B)
+    "强沙尘暴\0"     // 276 (13 B)
+    "飑\0"           // 289 (4 B)
+    "龙卷风\0"       // 293 (10 B)
+    "高吹雪\0"       // 303 (10 B)
+    "轻雾\0"         // 313 (7 B)
+    "霾\0"           // 320 (4 B)
+    "雨\0"           // 324 (4 B)
+    "雪";            // 328 (4 B, implicit trailing NUL)
+
+constexpr uint16_t kXiaomiCodeTextOff[kXiaomiCodeCount] INKSLIP_PROGMEM = {
+    0u,   4u,   11u,  15u,  22u,  32u,  48u,  58u,  65u,  72u,
+    79u,  86u,  96u,  109u, 116u, 123u, 130u, 137u, 144u, 148u,
+    155u, 165u, 178u, 191u, 204u, 96u,  223u, 236u, 249u, 262u,
+    269u, 276u, 289u, 293u, 303u, 313u, 320u, 324u, 328u,
+};
+
+static_assert(sizeof(kXiaomiCodeTextPool) == 332u, "kXiaomiCodeTextOff out of sync");
+
+int findXiaomiCodeIndex(int code) {
+    if (code < 0 || code > 0xFFFF) return -1;
+    const uint16_t target = static_cast<uint16_t>(code);
+    for (size_t i = 0u; i < kXiaomiCodeCount; ++i) {
+        if (INKSLIP_PGM_READ_U16(&kXiaomiCodeIds[i]) == target) {
+            return static_cast<int>(i);
         }
     }
-    return false;
+    return -1;
 }
 
 }  // namespace
 
 WeatherCondCode mapXiaomiCode(int code) {
-    XiaomiCodeEntry entry{};
-    if (lookupXiaomiCode(code, entry)) {
-        return static_cast<WeatherCondCode>(entry.cond);
+    const int idx = findXiaomiCodeIndex(code);
+    if (idx >= 0) {
+        return static_cast<WeatherCondCode>(INKSLIP_PGM_READ_U8(&kXiaomiCodeConds[idx]));
     }
     return WeatherCondCode::kCustom;
 }
 
 const char* xiaomiConditionText(int code, char* out, size_t cap) {
     if (!out || cap == 0u) return "";
-    XiaomiCodeEntry entry{};
-    if (lookupXiaomiCode(code, entry)) {
-        copyTruncUtf8(out, cap, entry.text);
+    const int idx = findXiaomiCodeIndex(code);
+    if (idx >= 0) {
+        const uint16_t off = INKSLIP_PGM_READ_U16(&kXiaomiCodeTextOff[idx]);
+        char buf[20];
+        INKSLIP_PGM_STRNCPY(buf, kXiaomiCodeTextPool + off, sizeof(buf) - 1u);
+        buf[sizeof(buf) - 1u] = '\0';
+        copyTruncUtf8(out, cap, buf);
         return out;
     }
     INKSLIP_PGM_STRNCPY(out, INKSLIP_PSTR("未知"), cap - 1u);
@@ -694,26 +766,26 @@ XiaomiWeatherFilter::Node XiaomiWeatherFilter::childNodeForKey(Node parent, cons
             if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("forecastDaily")) == 0) return Node::kDaily;
             return Node::kIgnore;
         case Node::kCurrent:
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("temperature")) == 0) return Node::kCurTemp;
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("humidity")) == 0) return Node::kCurHumi;
+            if (INKSLIP_PGM_STRCMP(key, kKeyTemperature) == 0) return Node::kCurTemp;
+            if (INKSLIP_PGM_STRCMP(key, kKeyHumidity) == 0) return Node::kCurHumi;
             if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("wind")) == 0) return Node::kCurWind;
             return Node::kIgnore;
         case Node::kCurWind:
             if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("speed")) == 0) return Node::kCurWindSpeed;
             return Node::kIgnore;
         case Node::kDaily:
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("temperature")) == 0) return Node::kDailyTemp;
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("weather")) == 0) return Node::kDailyWeather;
+            if (INKSLIP_PGM_STRCMP(key, kKeyTemperature) == 0) return Node::kDailyTemp;
+            if (INKSLIP_PGM_STRCMP(key, kKeyWeather) == 0) return Node::kDailyWeather;
             if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("precipitationProbability")) == 0) return Node::kDailyPop;
             return Node::kIgnore;
         case Node::kDailyTemp:
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("value")) == 0) return Node::kDailyTempArr;
+            if (INKSLIP_PGM_STRCMP(key, kKeyValue) == 0) return Node::kDailyTempArr;
             return Node::kIgnore;
         case Node::kDailyWeather:
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("value")) == 0) return Node::kDailyWeatherArr;
+            if (INKSLIP_PGM_STRCMP(key, kKeyValue) == 0) return Node::kDailyWeatherArr;
             return Node::kIgnore;
         case Node::kDailyPop:
-            if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("value")) == 0) return Node::kDailyPopArr;
+            if (INKSLIP_PGM_STRCMP(key, kKeyValue) == 0) return Node::kDailyPopArr;
             return Node::kIgnore;
         default:
             return Node::kIgnore;
@@ -725,16 +797,16 @@ bool XiaomiWeatherFilter::isTrackedLeaf() const {
     const Node parent = nodes_[depth_ - 1u];
     switch (parent) {
         case Node::kCurrent:
-            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("weather")) == 0;
+            return INKSLIP_PGM_STRCMP(key_, kKeyWeather) == 0;
         case Node::kCurTemp:
         case Node::kCurHumi:
         case Node::kCurWindSpeed:
-            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0;
+            return INKSLIP_PGM_STRCMP(key_, kKeyValue) == 0;
         case Node::kDailyTempItem:
-            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0 ||
-                   INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("to")) == 0;
+            return INKSLIP_PGM_STRCMP(key_, kKeyFrom) == 0 ||
+                   INKSLIP_PGM_STRCMP(key_, kKeyTo) == 0;
         case Node::kDailyWeatherItem:
-            return INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0;
+            return INKSLIP_PGM_STRCMP(key_, kKeyFrom) == 0;
         case Node::kDailyPopArr:
             return arrIdx_[2] < 3u;
         default:
@@ -749,27 +821,27 @@ void XiaomiWeatherFilter::applyLeaf(const char* text) {
     int16_t t = 0;
     switch (parent) {
         case Node::kCurrent:
-            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("weather")) == 0 &&
+            if (INKSLIP_PGM_STRCMP(key_, kKeyWeather) == 0 &&
                 parseIntRange(text, 0, 999, v)) {
                 curWeatherCode_ = static_cast<int16_t>(v);
                 hasCurWeather_ = true;
             }
             break;
         case Node::kCurTemp:
-            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0 &&
+            if (INKSLIP_PGM_STRCMP(key_, kKeyValue) == 0 &&
                 WeatherStore::parseTenths(text, t)) {
                 curTempTenths_ = t;
                 hasCurTemp_ = true;
             }
             break;
         case Node::kCurHumi:
-            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0 &&
+            if (INKSLIP_PGM_STRCMP(key_, kKeyValue) == 0 &&
                 parseIntRange(text, 0, 100, v)) {
                 curHumiPct_ = static_cast<uint8_t>(v);
             }
             break;
         case Node::kCurWindSpeed:
-            if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("value")) == 0) {
+            if (INKSLIP_PGM_STRCMP(key_, kKeyValue) == 0) {
                 int16_t kmh10 = 0;
                 if (WeatherStore::parseTenths(text, kmh10) && kmh10 >= 0) {
                     curWindScale_ = beaufortFromKmhTenths(kmh10);
@@ -779,14 +851,14 @@ void XiaomiWeatherFilter::applyLeaf(const char* text) {
         case Node::kDailyTempItem: {
             const uint8_t idx = arrIdx_[0];
             if (idx < 3u && WeatherStore::parseTenths(text, t)) {
-                if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0) dayFromTemp_[idx] = t;
-                else if (INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("to")) == 0) dayToTemp_[idx] = t;
+                if (INKSLIP_PGM_STRCMP(key_, kKeyFrom) == 0) dayFromTemp_[idx] = t;
+                else if (INKSLIP_PGM_STRCMP(key_, kKeyTo) == 0) dayToTemp_[idx] = t;
             }
             break;
         }
         case Node::kDailyWeatherItem: {
             const uint8_t idx = arrIdx_[1];
-            if (idx < 3u && INKSLIP_PGM_STRCMP(key_, INKSLIP_PSTR("from")) == 0 &&
+            if (idx < 3u && INKSLIP_PGM_STRCMP(key_, kKeyFrom) == 0 &&
                 parseIntRange(text, 0, 999, v)) {
                 dayFromCode_[idx] = static_cast<int16_t>(v);
             }
@@ -1164,7 +1236,7 @@ bool XiaomiCityFilter::feed(char ch) {
     };
     auto onLeaf = [](void* u, const char* text) -> bool {
         auto* f = static_cast<XiaomiCityFilter*>(u);
-        if (INKSLIP_PGM_STRCMP(f->key_, INKSLIP_PSTR("name")) == 0) {
+        if (INKSLIP_PGM_STRCMP(f->key_, kKeyName) == 0) {
             copyTruncUtf8(f->cur_.name, sizeof(f->cur_.name), text);
         } else if (INKSLIP_PGM_STRCMP(f->key_, INKSLIP_PSTR("affiliation")) == 0) {
             copyTruncUtf8(f->cur_.affiliation, sizeof(f->cur_.affiliation), text);
@@ -1323,7 +1395,7 @@ bool parseSeniverseNow(const char* json, WeatherSnapshot& inout) {
 
     auto onLoc = [](const char* lk, FlexJson& c, void* u) -> bool {
         auto* x = static_cast<Ctx*>(u);
-        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("name")) == 0) {
+        if (INKSLIP_PGM_STRCMP(lk, kKeyName) == 0) {
             char buf[32];
             if (!c.readString(buf, sizeof(buf))) return false;
             copyTruncUtf8(x->snap->city, sizeof(x->snap->city), buf);
@@ -1350,7 +1422,7 @@ bool parseSeniverseNow(const char* json, WeatherSnapshot& inout) {
             }
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("temperature")) == 0) {
+        if (INKSLIP_PGM_STRCMP(nk, kKeyTemperature) == 0) {
             if (!c.readScalarText(val, sizeof(val))) return false;
             int16_t t = 0;
             if (!WeatherStore::parseTenths(val, t)) return false;
@@ -1358,14 +1430,14 @@ bool parseSeniverseNow(const char* json, WeatherSnapshot& inout) {
             x->gotTemp = true;
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("humidity")) == 0) {
+        if (INKSLIP_PGM_STRCMP(nk, kKeyHumidity) == 0) {
             int h = 0;
             bool got = false;
             if (!readOptionalInt(c, 0, 100, h, got)) return false;
             if (got) x->snap->humidityPct = static_cast<uint8_t>(h);
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(nk, INKSLIP_PSTR("wind_scale")) == 0) {
+        if (INKSLIP_PGM_STRCMP(nk, kKeyWindScale) == 0) {
             int ws = -1;
             bool got = false;
             if (!readOptionalWind(c, ws, got)) return false;
@@ -1403,8 +1475,8 @@ bool parseSeniverseNow(const char* json, WeatherSnapshot& inout) {
     } rw{&aw, onArr};
     auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
         auto* r = static_cast<RootWrap*>(u);
-        return INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("results")) == 0 ? c.forEachArray(r->arrFn, r->aw)
-                                                                     : c.skipValue();
+        return INKSLIP_PGM_STRCMP(key, kKeyResults) == 0 ? c.forEachArray(r->arrFn, r->aw)
+                                                         : c.skipValue();
     };
 
     FlexJson cur(json);
@@ -1457,16 +1529,16 @@ bool parseSeniverseDaily(const char* json, WeatherSnapshot& inout) {
             else { d->day.highC = static_cast<int8_t>(v); d->hasHigh = true; }
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("humidity")) == 0) {
+        if (INKSLIP_PGM_STRCMP(dk, kKeyHumidity) == 0) {
             bool got = false;
             return readOptionalInt(c, 0, 100, d->dayHumi, got);
         }
-        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("wind_scale")) == 0) {
+        if (INKSLIP_PGM_STRCMP(dk, kKeyWindScale) == 0) {
             bool got = false;
             return readOptionalWind(c, d->dayWind, got);
         }
         if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("precip")) == 0 ||
-            INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("pop")) == 0) {
+            INKSLIP_PGM_STRCMP(dk, kKeyPop) == 0) {
             bool got = false;
             return readOptionalInt(c, 0, 100, d->dayPop, got);
         }
@@ -1519,8 +1591,8 @@ bool parseSeniverseDaily(const char* json, WeatherSnapshot& inout) {
     } rootW{&aw, onArr};
     auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
         auto* r = static_cast<RootWrap*>(u);
-        return INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("results")) == 0 ? c.forEachArray(r->arrFn, r->aw)
-                                                                     : c.skipValue();
+        return INKSLIP_PGM_STRCMP(key, kKeyResults) == 0 ? c.forEachArray(r->arrFn, r->aw)
+                                                         : c.skipValue();
     };
 
     FlexJson cur(json);
@@ -1547,7 +1619,7 @@ bool parseAmapLive(const char* json, WeatherSnapshot& inout) {
             copyTruncUtf8(x->snap->city, sizeof(x->snap->city), val);
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("weather")) == 0) {
+        if (INKSLIP_PGM_STRCMP(lk, kKeyWeather) == 0) {
             if (!c.readString(val, sizeof(val))) return false;
             copyTruncUtf8(x->snap->condition, sizeof(x->snap->condition), val);
             x->snap->condCode = static_cast<uint8_t>(mapChineseWeatherText(val));
@@ -1555,7 +1627,7 @@ bool parseAmapLive(const char* json, WeatherSnapshot& inout) {
             return true;
         }
         const bool isTempFloat = (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("temperature_float")) == 0);
-        if (isTempFloat || INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("temperature")) == 0) {
+        if (isTempFloat || INKSLIP_PGM_STRCMP(lk, kKeyTemperature) == 0) {
             if (!c.readScalarText(val, sizeof(val))) return false;
             int16_t t = 0;
             if (WeatherStore::parseTenths(val, t) && (!x->gotTemp || isTempFloat)) {
@@ -1565,7 +1637,7 @@ bool parseAmapLive(const char* json, WeatherSnapshot& inout) {
             return true;
         }
         if (INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("humidity_float")) == 0 ||
-            INKSLIP_PGM_STRCMP(lk, INKSLIP_PSTR("humidity")) == 0) {
+            INKSLIP_PGM_STRCMP(lk, kKeyHumidity) == 0) {
             int h = 0;
             bool got = false;
             if (!readOptionalInt(c, 0, 100, h, got)) return false;
@@ -1595,7 +1667,7 @@ bool parseAmapLive(const char* json, WeatherSnapshot& inout) {
     } rw{&aw, onArr};
     auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
         auto* r = static_cast<RootWrap*>(u);
-        if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("status")) == 0) {
+        if (INKSLIP_PGM_STRCMP(key, kKeyStatus) == 0) {
             char val[8];
             if (!c.readScalarText(val, sizeof(val))) return false;
             r->aw->ctx->statusOk = (val[0] == '1' && val[1] == '\0');
@@ -1632,7 +1704,7 @@ bool parseAmapForecast(const char* json, WeatherSnapshot& inout) {
             copyTruncUtf8(d->day.cond, sizeof(d->day.cond), val);
             return true;
         }
-        if (INKSLIP_PGM_STRCMP(dk, INKSLIP_PSTR("pop")) == 0) {
+        if (INKSLIP_PGM_STRCMP(dk, kKeyPop) == 0) {
             bool got = false;
             return readOptionalInt(c, 0, 100, d->dayPop, got);
         }
@@ -1686,7 +1758,7 @@ bool parseAmapForecast(const char* json, WeatherSnapshot& inout) {
     } rw{&aw, onArr};
     auto onRoot = [](const char* key, FlexJson& c, void* u) -> bool {
         auto* r = static_cast<RootWrap*>(u);
-        if (INKSLIP_PGM_STRCMP(key, INKSLIP_PSTR("status")) == 0) {
+        if (INKSLIP_PGM_STRCMP(key, kKeyStatus) == 0) {
             char val[8];
             if (!c.readScalarText(val, sizeof(val))) return false;
             r->aw->fw->cw->ctx->statusOk = (val[0] == '1' && val[1] == '\0');

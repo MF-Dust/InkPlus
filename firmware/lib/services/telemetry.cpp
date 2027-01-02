@@ -1,4 +1,5 @@
 #include "telemetry.h"
+#include "progmem.h"
 #include <cstdio>
 #include <cstring>
 
@@ -11,8 +12,8 @@ constexpr bool isLeapYear(uint16_t year) {
 }
 
 uint8_t monthLength(uint16_t year, uint8_t month) {
-    static constexpr uint8_t lengths[] = {31,28,31,30,31,30,31,31,30,31,30,31};
-    return month == 2 && isLeapYear(year) ? 29 : lengths[month - 1];
+    static constexpr uint8_t lengths[12] INKSLIP_PROGMEM = {31,28,31,30,31,30,31,31,30,31,30,31};
+    return month == 2 && isLeapYear(year) ? 29 : INKSLIP_PGM_READ_U8(&lengths[month - 1]);
 }
 
 uint8_t bcd(uint8_t v) { return (v / 10) * 16 + v % 10; }
@@ -45,10 +46,10 @@ uint64_t DateTime::seconds() const {
 
 uint8_t DateTime::weekday() const {
     // Gregorian weekday, including the display dates outside the RTC year range.
-    static constexpr uint8_t offsets[] = {0,3,2,5,0,3,5,1,4,6,2,4};
+    static constexpr uint8_t offsets[12] INKSLIP_PROGMEM = {0,3,2,5,0,3,5,1,4,6,2,4};
     if (month < 1 || month > 12) return 0;
     const int y = year - (month < 3);
-    return (y + y / 4 - y / 100 + y / 400 + offsets[month - 1] + day) % 7;
+    return (y + y / 4 - y / 100 + y / 400 + INKSLIP_PGM_READ_U8(&offsets[month - 1]) + day) % 7;
 }
 
 DateTime DateTime::fromSeconds(uint64_t s) {

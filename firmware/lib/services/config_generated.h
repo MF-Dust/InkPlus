@@ -157,24 +157,27 @@ struct ConfigChoice {
 };
 
 struct ConfigFieldMeta {
-    char id[24];
+    const ConfigChoice* choices;
+    const uint16_t* allowedValues;
+    int32_t minValue;
+    uint32_t maxValue;  // text capacity, integer upper bound, or choice count
+    uint16_t idOff;
+    uint16_t offset;
     ConfigAccess access;
     ConfigType type;
     uint8_t preserveOnReset;
-    uint16_t offset;
-    int32_t minValue;
-    uint32_t maxValue;  // text capacity, integer upper bound, or choice count
-    const ConfigChoice* choices;
-    const uint16_t* allowedValues;
     uint8_t allowedCount;
 
     bool isString() const { return type == ConfigType::kText || type == ConfigType::kChoice; }
 };
 
+static_assert(sizeof(ConfigFieldMeta) <= 32u, "ConfigFieldMeta must stay packed");
+
 inline constexpr size_t kConfigFieldCount = 48u;
 
 size_t configFieldCount();
 ConfigFieldMeta configFieldAt(size_t index);
+const char* configFieldId(const ConfigFieldMeta& meta, char* buf, size_t cap);
 size_t findConfigField(const char* id);
 size_t findLegacyConfigField(const char* id);
 void configInitDefaults(Config& cfg, bool preserveUserState = false);

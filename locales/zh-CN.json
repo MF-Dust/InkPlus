@@ -34,7 +34,6 @@
       "common": {
         "ok": "确定",
         "cancel": "取消",
-        "on": "开启",
         "off": "关闭",
         "auto": "自动",
         "run": "执行",
@@ -69,7 +68,6 @@
         "tocShort": "目录",
         "chaptersTitle": "目录",
         "noChapters": "未找到章节标题",
-        "scanningChaptersFmt": "目录扫描中 %u%%",
         "jumpPercent": "按进度跳转",
         "jumpPage": "按页码跳转",
         "bookmarksTitle": "书签列表",
@@ -91,8 +89,6 @@
         "emptyBook": "书籍内容为空",
         "firstPage": "已是第一页",
         "endOfBook": "已到最后一页",
-        "indexingPrev": "正在补建前页索引",
-        "rebuildingPrev": "正在重建前页索引",
         "indexingFmt": "索引中  %u%%",
         "autoTurnStopped": "自动翻页已关闭",
         "autoTurnCapReached": "自动翻页满 30 分钟，已暂停",
@@ -104,7 +100,6 @@
         "turnFmt": "自动翻页：%u 秒/页",
         "prevChapter": "上一章",
         "nextChapter": "下一章",
-        "chapterScanBusy": "目录仍在扫描，请稍候",
         "returnPrev": "返回上次位置",
         "tocPrevGroup": "加载前面章节",
         "tocNextGroup": "加载后续章节",
@@ -149,7 +144,6 @@
         "timerAwake": "计时 / 30分不休眠",
         "timerOnly": "仅允许计时",
         "sdUnsupportedFs": "SD 文件系统不受支持",
-        "sdExfat": "不支持 exFAT 格式",
         "sdMountFailed": "SD 卡挂载失败",
         "sdLimitExceeded": "SD 分区超出支持上限",
         "sdIgnoredExtra": "仅挂载前 4 个分区",
@@ -157,7 +151,6 @@
         "recentImage": "最近图片",
         "noRecentImage": "暂无最近图片",
         "openFailed": "打开失败：文件不可读或格式不支持",
-        "openDirFailed": "无法进入目录，可能已移除",
         "singleImage": "没有其他图片"
       },
       "clock": {
@@ -188,8 +181,7 @@
         "windFmt": "%s  %d级",
         "updatedFmt": "更新 %s",
         "staleTag": "已过期",
-        "syncingTag": "同步中",
-        "popFmt": "雨 %u%%"
+        "syncingTag": "同步中"
       },
       "transfer": {
         "title": "传书模式",
@@ -218,7 +210,6 @@
         "font": "阅读字库",
         "uiFont": "界面字库",
         "fontDefault": "默认字库",
-        "fontEmergency": "内置应急字库",
         "layout": "排版预设",
         "orientation": "阅读方向",
         "systemBar": "阅读状态栏",
@@ -320,7 +311,6 @@
         "wifiUseAndConnect": "选择并连接",
         "wifiForget": "忘记 Wi-Fi",
         "wifiForgetTitle": "忘记 Wi-Fi",
-        "wifiForgetConfirm": "确认删除已保存的网络？",
         "wifiForgot": "已忘记该 Wi-Fi",
         "wifiForgetFail": "忘记 Wi-Fi 失败",
         "wifiTransfer": "无线传书与配网",
@@ -391,7 +381,6 @@
         "fontReading": "阅读字库",
         "fontUi": "界面字库",
         "defaultFont": "默认字库",
-        "customFont": "外置字库",
         "lang": "界面语言",
         "rstPower": "上电复位",
         "rstDeep": "深睡唤醒",
@@ -400,9 +389,7 @@
         "rstExc": "异常复位",
         "rstExt": "外部复位",
         "rstUnknown": "未知",
-        "fmtMb": "%u MB",
         "fmtMhz": "%u MHz",
-        "fmtBytesMb": "%.1f / %.1f MB",
         "fmtDurHms": "%u 时 %02u 分",
         "fmtDurMs": "%u 分 %02u 秒",
         "panelFail": "刷屏失败次数"

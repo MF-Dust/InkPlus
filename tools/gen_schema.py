@@ -430,24 +430,27 @@ def generate_fw_config_h(cfg: dict[str, Any]) -> str:
         "};",
         "",
         "struct ConfigFieldMeta {",
-        "    char id[24];",
+        "    const ConfigChoice* choices;",
+        "    const uint16_t* allowedValues;",
+        "    int32_t minValue;",
+        "    uint32_t maxValue;  // text capacity, integer upper bound, or choice count",
+        "    uint16_t idOff;",
+        "    uint16_t offset;",
         "    ConfigAccess access;",
         "    ConfigType type;",
         "    uint8_t preserveOnReset;",
-        "    uint16_t offset;",
-        "    int32_t minValue;",
-        "    uint32_t maxValue;  // text capacity, integer upper bound, or choice count",
-        "    const ConfigChoice* choices;",
-        "    const uint16_t* allowedValues;",
         "    uint8_t allowedCount;",
         "",
         "    bool isString() const { return type == ConfigType::kText || type == ConfigType::kChoice; }",
         "};",
         "",
+        "static_assert(sizeof(ConfigFieldMeta) <= 32u, \"ConfigFieldMeta must stay packed\");",
+        "",
         f"inline constexpr size_t kConfigFieldCount = {len(fields)}u;",
         "",
         "size_t configFieldCount();",
         "ConfigFieldMeta configFieldAt(size_t index);",
+        "const char* configFieldId(const ConfigFieldMeta& meta, char* buf, size_t cap);",
         "size_t findConfigField(const char* id);",
         "size_t findLegacyConfigField(const char* id);",
         "void configInitDefaults(Config& cfg, bool preserveUserState = false);",
@@ -503,6 +506,20 @@ def generate_fw_config_cpp(cfg: dict[str, Any]) -> str:
             lines.append(f"static const uint16_t {tbl}[] INKSLIP_PROGMEM = {{{vals}}};")
             lines.append("")
 
+    # Packed NUL-terminated field ID pool in PROGMEM (shared by canonical & legacy IDs).
+    id_offsets: dict[str, int] = {}
+    id_pool_list: list[str] = []
+    for f in fields:
+        for s in (f["id"], f.get("legacyId")):
+            if s and s not in id_offsets:
+                id_offsets[s] = sum(len(item) + 1 for item in id_pool_list)
+                id_pool_list.append(s)
+    lines.append("static const char kFieldIdPool[] INKSLIP_PROGMEM =")
+    for s in id_pool_list:
+        lines.append(f'    {cpp_escape(s)} "\\0"')
+    lines[-1] = lines[-1] + ";"
+    lines.append("")
+
     # Field metadata table in PROGMEM
     lines.append("static const ConfigFieldMeta kFieldMeta[] INKSLIP_PROGMEM = {")
     for f in fields:
@@ -531,8 +548,8 @@ def generate_fw_config_cpp(cfg: dict[str, Any]) -> str:
             max_v = f"{f['max']}u"
 
         lines.append(
-            f"    {{{cpp_escape(fid)}, {access}, {ctype}, {preserve}u, {offset_expr}, "
-            f"{min_v}, {max_v}, {choices_ptr}, {allowed_ptr}, {allowed_cnt}u}},"
+            f"    {{{choices_ptr}, {allowed_ptr}, {min_v}, {max_v}, {id_offsets[fid]}u, "
+            f"{offset_expr}, {access}, {ctype}, {preserve}u, {allowed_cnt}u}},"
         )
     lines.append("};")
     lines.append("")
@@ -545,13 +562,13 @@ def generate_fw_config_cpp(cfg: dict[str, Any]) -> str:
     ]
     if legacy_fields:
         lines.append("struct ConfigLegacyField {")
-        lines.append("    char id[24];")
+        lines.append("    uint16_t idOff;")
         lines.append("    uint8_t fieldIndex;")
         lines.append("};")
         lines.append("")
         lines.append("static const ConfigLegacyField kLegacyFieldMeta[] INKSLIP_PROGMEM = {")
         for idx, f in legacy_fields:
-            lines.append(f"    {{{cpp_escape(f['legacyId'])}, {idx}u}},")
+            lines.append(f"    {{{id_offsets[f['legacyId']]}u, {idx}u}},")
         lines.append("};")
         lines.append(f"static constexpr size_t kLegacyFieldCount = {len(legacy_fields)}u;")
         lines.append("")
@@ -599,10 +616,18 @@ def generate_fw_config_cpp(cfg: dict[str, Any]) -> str:
         "    return meta;",
         "}",
         "",
+        "const char* configFieldId(const ConfigFieldMeta& meta, char* buf, size_t cap) {",
+        "    if (!buf || cap == 0u) return \"\";",
+        "    INKSLIP_PGM_STRNCPY(buf, kFieldIdPool + meta.idOff, cap - 1u);",
+        "    buf[cap - 1u] = '\\0';",
+        "    return buf;",
+        "}",
+        "",
         "size_t findConfigField(const char* id) {",
         "    if (!id || !id[0]) return kConfigFieldCount;",
         "    for (size_t i = 0; i < kConfigFieldCount; ++i) {",
-        "        if (INKSLIP_PGM_STRCMP(id, kFieldMeta[i].id) == 0) return i;",
+        "        const uint16_t off = INKSLIP_PGM_READ_U16(&kFieldMeta[i].idOff);",
+        "        if (INKSLIP_PGM_STRCMP(id, kFieldIdPool + off) == 0) return i;",
         "    }",
         "    return kConfigFieldCount;",
         "}",
@@ -613,9 +638,10 @@ def generate_fw_config_cpp(cfg: dict[str, Any]) -> str:
     if legacy_fields:
         lines.extend([
             "    for (size_t i = 0; i < kLegacyFieldCount; ++i) {",
-            "        ConfigLegacyField legacy{};",
-            "        INKSLIP_PGM_MEMCPY(&legacy, &kLegacyFieldMeta[i], sizeof(legacy));",
-            "        if (std::strcmp(id, legacy.id) == 0) return legacy.fieldIndex;",
+            "        const uint16_t off = INKSLIP_PGM_READ_U16(&kLegacyFieldMeta[i].idOff);",
+            "        if (INKSLIP_PGM_STRCMP(id, kFieldIdPool + off) == 0) {",
+            "            return INKSLIP_PGM_READ_U8(&kLegacyFieldMeta[i].fieldIndex);",
+            "        }",
             "    }",
         ])
     lines.extend([
