@@ -524,6 +524,28 @@
 - **PASS 模拟器专项（第 15/19 项）**：`native_sim` 与 `native_sim_net` 双视口（`296×128`/`400×300`）均通过翻转开关（`flipped=true/false` 均触发 `lastMode=3` 全刷）与诊断页（渲染、局部焦点滚动脏区 `[80,16,8,48]`/`[112,16,8,56]`、确认重探、返回）；使用独立临时 Flash 无头运行 A7 LX106 模拟器（`a7_sim` 与 `a7_sim_net`），驱动真实 GPIO 双键核验 IL3820 物理光栅帧：`raw_diff=6040`、`rot180_diff=128`（仅开关滑块状态变化）、`unflip_diff=0`（翻回逐像素一致），诊断页 `diag_ink=2582`、`scroll_diff=72`，均 `full=3 partial=19 failed=0 timeouts=0 overflow=0`（`a7_sim` `heap=28088 stack=1296`，`a7_sim_net` `heap=27992 stack=1488`，无 RTC 芯片环境准确上报 `rtcStatus=1 i2c=2`）。
 - **PENDING HARDWARE VALIDATION**：机内交互目视验收第 15 项（横/翻横/竖/翻竖四组合与竖屏待机）、第 16 项（BUSY 期连按翻页手感）、第 19 项（机内诊断页重探）；HW-07 手调 UTC / STA SNTP 与断电重启保持 `rtc=1`；HW-10 AP/STA/多 Wi-Fi 历史与 RSS 实机；缺件挂起项：MicroSD 多分区/热拔卡/`notes.inkapp` 实卡分片、纯电池 ADC 校准与 µA 深睡电流、V2.3x GPIO5 板仲裁。
 
+### 2027-01-02 纯软件收尾：右键重锁修复、Flash/RAM 瘦身与永久模拟器门禁
+
+不刷写真机，完成软件稳定性修复、零行为变更空间回收及回归门禁固化：
+
+- **`rightPin=0` 重锁修复**：`InputDriver::setRightKeyMode()` 新增 `configuredRightModePlusOne_` 判重，配置保存触发 `handleConfigChanged()` 时不再误清已自动锁定的 GPIO3/GPIO5 右键；`tools/driver_tests/main.cpp` 补充回归断言，`a7_sim` / `a7_sim_net` 连续 22 个动作零 `rightPin=0` 回退。
+- **零行为变更 Flash / 静态 RAM 回收**：
+  - `locales/{en,zh-CN}.json` 移除 13 个零引用固件 `StrId`（`381 -> 368`）。
+  - `tools/gen_schema.py` 将 `ConfigFieldMeta::id[24]` 与 `ConfigLegacyField::id[24]` 池化到 `kFieldIdPool[]`（`PROGMEM`），结构体紧凑对齐（`<=32 B`）。
+  - `weather_provider.cpp` 将 `kXiaomiCodes[]`（`39×24 = 936 B`）拆为并行 `PROGMEM` 数组 + `332 B` 去重池（`-409 B`），并去重 14 组重复 `INKSLIP_PSTR` 字面量；`transfer_server.cpp` / `transfer_routes_media.cpp` 去重 `PROGMEM` 公共头与参数串。
+  - `SettingsScreen` 改用 `activeGroupSlot_`（`gSettings` 迁入 `.bss`）并收紧 6 个 KB 统计字段为 `uint16_t`；`keymap.cpp`、`telemetry.cpp` 与 `SettingsScreen` RTC 状态标签均迁入 `INKSLIP_PROGMEM`。
+- **资源前后对照（同工具链，单位 B）**：
+
+| 目标 | 优化前 BIN | 优化后 BIN（Δ） | BIN 预算 | 优化前 RAM | 优化后 RAM（Δ） | RAM 预算 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `esp8266` | 823,392 | **821,536（-1,856）** | 825,000 | 52,328 | **52,228（-100）** | 53,248 |
+| `esp8266_net` | 775,376 | **773,536（-1,840）** | 825,000 | 52,760 | **52,660（-100）** | 53,248 |
+| `esp32c3` | 1,200,976 | **1,199,456（-1,520）** | 1,205,000 | 58,884 | **58,868（-16）** | 114,688 |
+
+  `esp8266` BIN 余量升至 `3,464 B`，`esp8266_net` 静态 RAM 余量升至 `588 B`（OTA 预留空间升至 `1,323,008 B`）。十目标构建与 `tools/check_budget.py --check` 全部 PASS。
+- **永久模拟器门禁与验证**：`tools/check_sim.py` 新增第 15 项（180° 翻转全刷切换）与第 19 项（诊断页渲染、局部焦点滚动、重探、返回）双视口永久断言。全套离线回归（`gen_schema`、`gen_i18n`、`test_inkapp` 7/7、`check_inkapp`、`pack_inkapp`、TS SDK、`web` 18/18 + `check_web.mjs`、`test_drivers` 5/5、`test_inkapp_station` 1/1、`test_inkapp_http` 2/2、`test_device` 5/5、`pack_sarasa` + `test_pack_sarasa` 6/6、`native_test` 13 套、`native_sim`/`native_sim_net` `check_sim.py`）全部 PASS。
+- **A7 LX106 复测**：`a7_sim`（`heap=28192 stack=1280`，较前次 +104 B）与 `a7_sim_net`（`heap=28096 stack=1440`，较前次 +104 B）均 `rightPin=0: 0/22`、`raw=6040 rot=128 unflip=0`、`d_ink=2582 d_scroll=72`、`full=3 partial=19 failed=0 timeouts=0 overflow=0`。（另测 `--sd-dir` 目录模式时因模拟器自动建盘镜像未识别出分区报 `sd=0 parts=0`，但 `Files` 回退浏览内部存储、零掉锁零异常。）
+
 ## 4. 专项复测清单
 
 以下各项软件与主机测试均已就绪，实机状态均为 `PENDING HARDWARE VALIDATION`。驱动模拟回归运行 `python tools/test_drivers.py`；板上测试前请备份测试卡并使用可丢弃样本。

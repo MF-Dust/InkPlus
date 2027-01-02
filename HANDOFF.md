@@ -1,3 +1,9 @@
+# InkSlip 交接（纯软件收尾：右键重锁修复、Flash/RAM 瘦身与模拟器门禁已完成）
+
+> **最新状态（2027-01-02）**：基于 `1c45ec8`，已完成 `rightPin=0` 重锁 Bug 修复、13 个死 `StrId` 清理、`ConfigFieldMeta`/`kXiaomiCodes` 池化压缩、天气/HTTP 字面量去重、`gSettings` 迁入 `.bss`、多处查表 `PROGMEM` 化及 `tools/check_sim.py` 第 15/19 项永久门禁。`esp8266` 降至 **`821,536 B / 52,228 B`**（-1,856 B Flash / -100 B RAM），`esp8266_net` 降至 **`773,536 B / 52,660 B`**（-1,840 B Flash / -100 B RAM），十目标构建与全量离线回归、重打包校验及 A7 LX106（22/22 动作零 `rightPin=0`）均已通过并推送 `origin/v2`。**本轮未刷写真机**，A7 板上仍运行 `775,376 B`（`ae8fadf9...`）版本，待后续安排实机验收时再更新。实测详情见 `docs/hardware-validation.md` 的 `2027-01-02 纯软件收尾` 小节；下方保留原交接供追溯。
+
+---
+
 # InkSlip 交接（RTC 复核、Flash 回收与 P2 第 15/16/19 项已完成并刷入 A7）
 
 > **最新状态（2027-01-02）**：基于 `788695f`，已完成阶段 1 `rtc=0` 诊断复核（A7 连续 3 次启动均为 `rtc=1 rtcStatus=0 i2c=0 mk=0xD7 flg=0x28 ctl=0x40`，已补充 `STOP+START` 回退与 3× 有界重试）、`tools/device.py flash --env esp8266_net`、`__wrap___register_frame_info` 无损回收 ~4.2 KB Flash，以及 P2 第 15 项（全局 180° 翻转 + 竖屏待机适配）、第 16 项（按键连发节流与 `ActionBacklog`）、第 19 项（`SettingsScreen` 硬件诊断页 `infoPage_ == 3`）。全量离线回归、十目标预算（`esp8266` `823,392 / 825,000 B`、`esp8266_net` RAM `52,760 / 53,248 B`）、重打包 `test_pack_sarasa.py` 6/6 与 A7 仅应用升级启动核验均已通过，并分批提交到本地 `v2`（未推送）。实测详情见 `docs/hardware-validation.md` 的 `2027-01-02 RTC 诊断复核` 小节；下方保留原交接供追溯。
