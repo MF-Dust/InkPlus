@@ -6,6 +6,9 @@ inline struct FakeWire {
     uint8_t regs[16]{};
     int position = 0;
     bool corruptWrite = false;
+    int txError = 0;
+    int txErrorOnce = 0;
+    int shortReadCount = -1;
     void beginTransmission(int address) {
         assert(address == 0x32);
         position = -1;
@@ -18,7 +21,13 @@ inline struct FakeWire {
             ++position;
         }
     }
-    int endTransmission(bool = true) { return 0; }
-    int requestFrom(int, int count) { return count; }
+    int endTransmission(bool = true) {
+        if (txErrorOnce > 0) {
+            --txErrorOnce;
+            return 2;
+        }
+        return txError;
+    }
+    int requestFrom(int, int count) { return shortReadCount >= 0 ? shortReadCount : count; }
     int read() { assert(position < 16); return regs[position++]; }
 } Wire;

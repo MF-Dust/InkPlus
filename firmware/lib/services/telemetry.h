@@ -33,8 +33,16 @@ struct ClockText {
     bool update(DateTime utc, int offsetMinutes, const char* weekdayLabel = nullptr);
 };
 
-enum class RtcStatus : uint8_t { Ok, Io, LostPower, Stopped, Invalid };
+enum class RtcStatus : uint8_t { Ok, Io, LostPower, Stopped, Invalid, NoMarker, BusBusy };
 inline constexpr uint8_t kUtcMarker = 0xD7;  // BL/RX-8025T RAM register 7
+
+struct RtcDiag {
+    RtcStatus status = RtcStatus::Io;
+    uint8_t i2cError = 0u;  // Wire.endTransmission() code, or 0x80 | gotBytes on short read
+    uint8_t marker = 0u;    // regs[7]
+    uint8_t flags = 0u;     // regs[14]
+    uint8_t control = 0u;   // regs[15]
+};
 
 struct RtcSample {
     DateTime time{};
@@ -43,6 +51,8 @@ struct RtcSample {
 
 // Full 16-byte snapshot. Direct reads on older boards may start at register 8.
 RtcSample decodeRtc(const uint8_t (&frame)[16], uint8_t offset);
+// Strict marked-UTC decoder: checks VLF/RESET before marker so backup power loss is never masked.
+RtcSample decodeMarkedRtc(const uint8_t (&frame)[16]);
 void encodeRtc(const DateTime& date, uint8_t (&frame)[8]);
 bool matchesWrite(const DateTime& expected, const RtcSample& actual);
 

@@ -163,6 +163,13 @@ RtcSample decodeRtc(const uint8_t (&frame)[16], uint8_t offset) {
     return {date, date.valid() ? RtcStatus::Ok : RtcStatus::Invalid};
 }
 
+RtcSample decodeMarkedRtc(const uint8_t (&frame)[16]) {
+    if (frame[14] & 0x02u) return {{}, RtcStatus::LostPower};
+    if (frame[15] & 0x01u) return {{}, RtcStatus::Stopped};
+    if (frame[7] != kUtcMarker) return {{}, RtcStatus::NoMarker};
+    return decodeRtc(frame, 0);
+}
+
 void encodeRtc(const DateTime& d, uint8_t (&frame)[8]) {
     frame[0] = bcd(d.second);
     frame[1] = bcd(d.minute);

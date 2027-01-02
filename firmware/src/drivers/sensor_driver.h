@@ -12,8 +12,9 @@ class SensorDriver final : public core::ISensor {
 public:
     explicit SensorDriver(BusManager& bus) : bus_(bus) {}
 
+    telemetry::RtcDiag readRtcDiag(telemetry::DateTime& outUtc) const;
     bool readRtcUtc(telemetry::DateTime& outUtc) const;
-    bool writeRtcUtc(const telemetry::DateTime& utc);
+    bool writeRtcUtc(const telemetry::DateTime& utc, uint8_t* failStepOut = nullptr);
 
     bool readIndoor(float& tempC, float& humiPct) const override;
     bool readBatteryVolts(float& volts) const override;
