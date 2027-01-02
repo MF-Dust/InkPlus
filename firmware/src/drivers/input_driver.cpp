@@ -19,6 +19,9 @@ InputDriver::InputDriver(BusManager& bus) : bus_(bus), keymap_(input::Keymap::du
 
 void InputDriver::setRightKeyMode(uint8_t rightKeyPinMode) {
     if constexpr (board::kHasDualRightKeyAutoDetect) {
+        const uint8_t nextKey = static_cast<uint8_t>(rightKeyPinMode + 1u);
+        if (configuredRightModePlusOne_ == nextKey) return;
+        configuredRightModePlusOne_ = nextKey;
         sm_.reset();
         pendingAction_ = core::Action::kNone;
         pendingRepeat_ = false;

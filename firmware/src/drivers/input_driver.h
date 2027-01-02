@@ -27,6 +27,7 @@ private:
     input::KeyStateMachine sm_{};
     input::Keymap keymap_{};
     uint8_t lockedRightPin_ = 0u;  // 0=auto, 3=GPIO3, 5=GPIO5
+    uint8_t configuredRightModePlusOne_ = 0u;  // 0=never configured, 1=auto(0), 2=GPIO3(1), 3=GPIO5(2)
     core::Action pendingAction_ = core::Action::kNone;
     bool pendingRepeat_ = false;
     bool lastWasRepeat_ = false;

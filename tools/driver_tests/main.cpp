@@ -36,6 +36,7 @@ void testKeys() {
         drivers::BusManager bus;
         bus.init();
         drivers::InputDriver keys(bus);
+        keys.setRightKeyMode(0);
         bool down;
         for (unsigned i = 0; i < 10; ++i) {
             held[3] = i % 2;
@@ -55,9 +56,20 @@ void testKeys() {
         keys.poll(165, down);
         assert(keys.lockedRightPin() == pin);
         assert(modes[5] == (pin == 5 ? INPUT_PULLUP : OUTPUT));
+        // Re-applying Auto mode (e.g. saving an unrelated setting) must preserve the auto-locked pin
+        // and active debounce state.
+        keys.setRightKeyMode(0);
+        assert(keys.lockedRightPin() == pin && bus.rightKeyPin() == pin);
+        assert(modes[5] == (pin == 5 ? INPUT_PULLUP : OUTPUT));
         held[pin] = false;
         keys.poll(220, down);
         assert(keys.poll(245, down) == core::Action::kNext);
+        const uint8_t otherMode = (pin == 3) ? 2u : 1u;
+        const uint8_t otherPin = (pin == 3) ? 5u : 3u;
+        keys.setRightKeyMode(otherMode);
+        assert(keys.lockedRightPin() == otherPin && bus.rightKeyPin() == otherPin);
+        keys.setRightKeyMode(0);
+        assert(!keys.lockedRightPin() && !bus.rightKeyPin());
     }
 }
 
