@@ -30,11 +30,13 @@ ESP8266 和 A7 模拟固件沿用同一套整数格式化代码。Arduino 构建
 
 在 ESP8266 和 A7 上只为项目的 C++ 库与平台实现启用 LTO。Arduino Core、SDK 和第三方库保留原编译方式。单独编译 `main.cpp`，避免把传书、绘制等多个阶段的局部变量并入主循环栈帧。全项目试编译时 `loop` 栈帧由 240 B 增至 704 B，`setup` 由 240 B 增至 848 B。保留默认的 lwIP 网络配置，包括 IP 分片和重组。
 
-使用带机器码的 LTO 对象，便于工具链为静态库建立索引。链接时将 LTO 合并成一个分区，长调用松弛优先减小代码体积。Arduino Core 3.1.2 按对象后缀选择 Flash 代码，仅在构建目录的链接脚本中给 `*.ltrans*.o` 增加和 `*.cc.o` 相同的规则。保留 IRAM、启动向量、CRC、分区及 SDK 文件原样。工具链布局变化时应停止构建并重新核对。
+使用带机器码的 LTO 对象，便于工具链为静态库建立索引。链接时将 LTO 合并成一个分区，长调用松弛优先减小代码体积。Arduino Core 3.1.2 按对象后缀选择 Flash 代码，仅在构建目录的链接脚本中给 `*.ltrans*.o` 增加和 `*.cc.o` 相同的规则，并显式将 `ESP8266SdFat/src/common/upcase.cpp` 的两个 `.rodata` 输入段放进 `.irom0.text`。保留 IRAM、启动向量、CRC、分区及 SDK 文件原样。工具链布局变化时应停止构建并重新核对。
 
 Xtensa GCC 10.3 在 LTO 内部化内联常量时会将约 1.5 KB 的 API 字符串放回 DRAM。由 Schema 生成器标注这些字符串，在 `progmem.h` 内保留外部可见性。校验 ELF 时检查路径、错误码和 JSON 键在 Flash，`gRuntime` 和 `gFb` 在 `.bss`。同时验证真实镜像启动、传书和阅读的栈余量。
 
 ## 按板型选择驱动与文件名转换
+
+ESP8266 和 A7 的 ESP8266SdFat `upcase.cpp` 在 DRAM 中保留了 300 B 与 212 B 两张只读表。只对这个对象启用 Xtensa `-mforce-l32`，在同一构建步骤把两张表移入 Flash。不能单改链接地址：原来的 8/16 位加载不能直接读取映射 Flash。不修改框架源文件、Unicode 映射或 SD 访问策略。更新工具链或 SdFat 时，须复核 ELF 中两表的位置、内容及 `toUpcase` 的字加载，并验证非 ASCII 文件名。
 
 通用 ESP32、C3、S3 仅有 Wi-Fi，未分配面板、SD、RTC 或 SHT30 引脚。按板型能力编译 SPI 与 Wire 的引用，避免全局构造器保留未使用的驱动。仅使用 LittleFS 的板型使用 UTF-8 文件名，不链接 FAT 短文件名回退表。增加 SD 能力时必须同时恢复该表，构建时检查两者一致。ESP8266、A7 和原生环境保留完整的 GB2312 卷标、短文件名和旧路径回退。
 

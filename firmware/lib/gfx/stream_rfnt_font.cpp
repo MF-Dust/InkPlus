@@ -73,6 +73,10 @@ uint16_t BasicStreamRfntFont<CacheSlots, MaxGlyphBytes>::nextTick() const {
 template <uint16_t CacheSlots, size_t MaxGlyphBytes>
 bool BasicStreamRfntFont<CacheSlots, MaxGlyphBytes>::open(const core::IReadStream* stream) {
     close();
+    return openIndex(stream);
+}
+
+bool StreamRfntIndex::openIndex(const core::IReadStream* stream) {
     if (!stream || stream->size() < sizeof(RfntHeader)) {
         return false;
     }
@@ -198,8 +202,7 @@ void BasicStreamRfntFont<CacheSlots, MaxGlyphBytes>::close() {
     cacheMisses_ = 0;
 }
 
-template <uint16_t CacheSlots, size_t MaxGlyphBytes>
-bool BasicStreamRfntFont<CacheSlots, MaxGlyphBytes>::lowerBound(uint32_t codepoint, uint32_t& loOut,
+bool StreamRfntIndex::lowerBound(uint32_t codepoint, uint32_t& loOut,
                                 RfntGlyphEntry& entryOut, uint32_t loStart, uint32_t hiEnd) const {
     const uint32_t hiLimit = (hiEnd < header_.glyphCount) ? hiEnd : header_.glyphCount;
     if (!stream_ || loStart >= hiLimit) {
@@ -315,9 +318,7 @@ bool BasicStreamRfntFont<CacheSlots, MaxGlyphBytes>::lowerBound(uint32_t codepoi
     return readEntry(lo, entryOut);
 }
 
-template <uint16_t CacheSlots, size_t MaxGlyphBytes>
-bool BasicStreamRfntFont<CacheSlots, MaxGlyphBytes>::findEntry(uint32_t codepoint,
-                                                               RfntGlyphEntry& out) const {
+bool StreamRfntIndex::findEntry(uint32_t codepoint, RfntGlyphEntry& out) const {
     if (!stream_ || header_.glyphCount == 0u) return false;
     uint32_t lo = 0u;
     uint32_t hi = header_.glyphCount;

@@ -156,7 +156,7 @@ FilesScreen 每次载入简易模式根列表时统计一次内部存储容量�
 - **打开与恢复**　`OpenBook` 命令持有路径。`ScreenContext::requestedBookPath` 仅在 `onEnter()` 期间借用，Reader 复制到自己的 `bookPath_` 供挂起后恢复。没有显式路径时使用配置中的上次阅读路径。保存进度时，`VfsRecordStore` 先复制规范化的记录路径，随后释放临时路径缓冲，再执行写入。
 - **路径生命周期**　`VfsReadStream` 与 `VfsRecordStore` 各自持有规范化路径，副本路径只追加固定后缀。挂载表在单次调用中借用路径，每次访问重新选择挂载点并检查读写权限，改名时验证新旧两端属于同一挂载。通用 VFS 入口继续规范化原始输入。
 - **双字库链**　界面（`uiFontPath`，`AppRuntime` 常驻 8 槽缓存）与阅读（`readingFontPath`，位于 `ReaderWorkspace`）最多同时打开 2 个字库流。空路径均默认尝试 `/usr/fonts/fusion12.rfnt`，缺失或损坏时回退内嵌 `Emergency Font`（[ADR-0018](adr/0018-resource-delivery-and-offline-recovery.md)、[ADR-0024](adr/0024-ui-and-reading-font-split.md)、[ADR-0025](adr/0025-default-ui-external-font.md)）。
-- **内嵌字库**　默认标准字集含 9,048 个字形，当前数据占 119,576 B Flash。等宽字形按左 4 列和右 7 列分别去重。绘制时按索引恢复单个字形，测量字宽无需解码。外置 RFNT 和分页使用的字库标识保持不变（[ADR-0040](adr/0040-rom-embedded-standard-cjk-font.md)、[ADR-0043](adr/0043-rom-font-and-static-ram.md)）。
+- **内嵌字库**　默认标准字集 9,048 个字形，本次生成的数据占 113,867 B Flash；联网精简字集 544 个字形，占 9,793 B。等宽字形按左 4 列和右 7 列分别去重，重复图案引用按实际位宽打包。绘制时按索引恢复单个字形，测量字宽无需解码。外置 RFNT 和分页使用的字库标识保持不变（[ADR-0040](adr/0040-rom-embedded-standard-cjk-font.md)、[ADR-0043](adr/0043-rom-font-and-static-ram.md)）。
 
 ## 传书、配置与硬件电源
 

@@ -5,7 +5,7 @@
 namespace gfx {
 
 // Embedded 12px standard CJK ROM font (9,048 glyphs: GB2312 + General Standard Han extras +
-// ASCII + UI, Fusion Pixel + Sarasa Gothic SC fallback, ~117 KiB PROGMEM, 0 B static RAM).
+// ASCII + UI, Fusion Pixel + Sarasa Gothic SC fallback, ~111 KiB PROGMEM, 0 B static RAM).
 // Guarantees crisp offline CJK reading and menus even without MicroSD or /usr/fonts/.
 class EmergencyFont final : public IFontSource {
 public:

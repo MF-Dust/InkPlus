@@ -4,8 +4,9 @@
 namespace gfx {
 namespace {
 
-struct GlyphEntry {
-    uint32_t codepoint;
+template <typename Codepoint>
+struct VariableGlyph {
+    Codepoint codepoint;
     uint16_t offset;
     uint8_t width, height, advance;
     int8_t offsetY;
@@ -30,6 +31,8 @@ struct ColumnGroup {
 #include "emergency_font_data.inc"
 #endif
 
+static_assert(sizeof(VariableGlyph<uint16_t>) == 8 && sizeof(VariableGlyph<uint32_t>) == 12);
+static_assert(kLeftRefBits <= 16 && kRightRefBits <= 16);
 static_assert(sizeof(ColumnGroup) == 4 && sizeof(kLeftGroups) == sizeof(kRightGroups));
 
 static_assert(sizeof(kEmergencyVariable) / sizeof(kEmergencyVariable[0]) >= 95u,
@@ -41,13 +44,18 @@ uint16_t rankBefore(uint32_t mask, uint32_t bit) {
     return count;
 }
 
-uint16_t columnIndex(uint16_t index, const ColumnGroup* groups, const uint16_t* refs) {
+uint16_t columnIndex(uint16_t index, const ColumnGroup* groups, const uint16_t* refs, unsigned width) {
     const ColumnGroup* group = groups + index / 16u;
     const uint16_t mask = INKSLIP_PGM_READ_U16(&group->repeats);
     const uint16_t bit = 1u << (index & 15u);
     const uint16_t prior = INKSLIP_PGM_READ_U16(&group->firstRef) + rankBefore(mask, bit);
     // Each earlier glyph contributed either a reference or one new pattern.
-    return mask & bit ? INKSLIP_PGM_READ_U16(refs + prior) : index - prior;
+    if (!(mask & bit)) return index - prior;
+    const unsigned offset = prior * width;
+    const uint16_t* word = refs + (offset >> 4);
+    // The generator appends a zero word for the last two-word window.
+    const uint32_t pair = INKSLIP_PGM_READ_U16(word) | (uint32_t(INKSLIP_PGM_READ_U16(word + 1)) << 16);
+    return (pair >> (offset & 15u)) & ((1u << width) - 1u);
 }
 
 uint16_t rowBits(const uint8_t* data, unsigned bit, unsigned width) {
@@ -88,7 +96,9 @@ bool variableEntry(uint32_t cp, GlyphEntry& entry) {
     size_t lo = 95, hi = sizeof(kEmergencyVariable) / sizeof(kEmergencyVariable[0]);
     while (lo < hi) {
         const size_t mid = lo + (hi - lo) / 2;
-        const uint32_t key = INKSLIP_PGM_READ_U32(&kEmergencyVariable[mid].codepoint);
+        const auto* codepoint = &kEmergencyVariable[mid].codepoint;
+        const uint32_t key = sizeof(*codepoint) == 2 ? INKSLIP_PGM_READ_U16(codepoint)
+                                                     : INKSLIP_PGM_READ_U32(codepoint);
         if (key < cp) {
             lo = mid + 1;
         } else if (key > cp) {
@@ -130,8 +140,8 @@ bool EmergencyFont::loadGlyph(uint32_t cp, GlyphMetrics& out, uint8_t* buf, size
     if (packedIndex(cp, index)) {
         if (cap < 24) return false;
         // Fetch only this glyph's two patterns, including the last row's lookahead.
-        const uint32_t leftBit = columnIndex(index, kLeftGroups, kLeftRefs) * 44u;
-        const uint32_t rightBit = columnIndex(index, kRightGroups, kRightRefs) * 77u;
+        const uint32_t leftBit = columnIndex(index, kLeftGroups, kLeftRefs, kLeftRefBits) * 44u;
+        const uint32_t rightBit = columnIndex(index, kRightGroups, kRightRefs, kRightRefBits) * 77u;
         uint8_t left[7], right[11];
         INKSLIP_PGM_MEMCPY(left, kLeftBits + (leftBit >> 3), sizeof(left));
         INKSLIP_PGM_MEMCPY(right, kRightBits + (rightBit >> 3), sizeof(right));

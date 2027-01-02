@@ -15,7 +15,17 @@ def place_lto_in_flash(source, target, env):
         raise RuntimeError("ESP8266 linker layout changed. Check LTO placement in .irom0.text.")
     lto_rule = "*.ltrans*.o(.literal* .text*)"
     if lto_rule not in contents:
-        script.write_text(contents.replace(rule, rule + "\n    " + lto_rule), encoding="utf-8")
+        contents = contents.replace(rule, rule + "\n    " + lto_rule)
+    # SdFat's two Unicode tables are compiled with -mforce-l32 below. Place
+    # their original .rodata input sections in the same Flash output section
+    # as the reader, so a clean build cannot depend on an objcopy post-action.
+    tables = "*(.rodata._ZL11lookupTable .rodata._ZL8mapTable)"
+    anchor = "    *(.rodata._ZTV*) /* C++ vtables */"
+    if contents.count(anchor) != 1:
+        raise RuntimeError("ESP8266 linker layout changed. Check SdFat table placement.")
+    if tables not in contents:
+        contents = contents.replace(anchor, anchor + "\n    " + tables)
+    script.write_text(contents, encoding="utf-8")
 
 
 if env.BoardConfig().get("build.mcu") == "esp8266":  # noqa: F821

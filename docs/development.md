@@ -169,10 +169,10 @@ TMPDIR=/dev/shm ionice -c 3 nice -n 19 python -B tools/check_a7_toc.py /path/to/
 
 ```sh
 cd firmware
-python -m platformio run -e esp8266
+python -m platformio run -e esp8266 -e esp8266_net
 python -m platformio run -e esp32 -e esp32c3 -e esp32s3
 cd ..
-python tools/check_budget.py esp8266 --check --top 10
+python tools/check_budget.py esp8266 esp8266_net --check --top 15
 python tools/check_budget.py esp32 --check --top 10
 python tools/check_budget.py esp32c3 --check --top 10
 python tools/check_budget.py esp32s3 --check --top 10
@@ -182,7 +182,9 @@ python tools/check_budget.py esp32s3 --check --top 10
 
 [PlatformIO 链接脚本](../firmware/scripts/link_flags.py) 在 ESP8266 和 A7 模拟固件上移除强制链接浮点文本转换的参数，在 ESP32 系列上选择 Newlib Nano。主机测试的 libc 支持浮点格式化，无法据此确认设备也能显示 `%f`。新增小数显示时请复用定点格式化，例如 `WeatherStore::formatTenths`。
 
-ESP8266 和 A7 通过 [esp8266_lto.py](../firmware/scripts/esp8266_lto.py) 对项目库及平台实现启用 LTO。`main.cpp` 单独编译以控制栈帧。更换工具链后从空构建目录重编，按 [ADR-0031](adr/0031-esp32-flash-budget.md) 核对 `firmware.map` 和 ELF，确认 LTO 代码与 API 字符串位于 Flash，`gRuntime`、`gFb` 位于零初始化段。三个 ESP32 目标都启用 LTO，通用板型启用 SD 时须移除 `INKSLIP_UTF8_FILENAMES_ONLY`。C3 的寄存器保存与内联选项见 [ADR-0036](adr/0036-rss-reading.md)。
+ESP8266 和 A7 通过 [esp8266_lto.py](../firmware/scripts/esp8266_lto.py) 对项目库及平台实现启用 LTO。`main.cpp` 单独编译以控制栈帧。更换工具链后从空构建目录重编，按 [ADR-0031](adr/0031-esp32-flash-budget.md) 核对 `firmware.map` 和 ELF，确认 LTO 代码与 API 字符串位于 Flash，`gRuntime`、`gFb` 位于零初始化段。还要用 `xtensa-lx106-elf-objdump -t -C` 核对 SdFat 的 `lookupTable` 和 `mapTable` 位于 `.irom0.text`，用 `-d -C` 确认 `toUpcase` 对表使用对齐的 `l32i` / `l32i.n` 而不是 8/16 位加载。
+
+三个 ESP32 目标都启用 LTO，通用板型启用 SD 时须移除 `INKSLIP_UTF8_FILENAMES_ONLY`。C3 的寄存器保存与内联选项见 [ADR-0036](adr/0036-rss-reading.md)。
 
 ## Web 控制台
 

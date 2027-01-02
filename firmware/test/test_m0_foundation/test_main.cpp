@@ -243,6 +243,14 @@ void test_emergency_font_budget_and_glyphs() {
         TEST_ASSERT_TRUE(hasInk);
     }
 
+    // Both column references for 堆 cross a word boundary in the standard and minimal sets.
+    const uint8_t expected[] = {
+        0x00, 0x00, 0x45, 0x00, 0x44, 0x80, 0x4F, 0xE0, 0xE8, 0x80, 0x5F, 0xE0,
+        0x48, 0x80, 0x48, 0x80, 0x6F, 0xE0, 0xC8, 0x80, 0x08, 0x80, 0x0F, 0xE0,
+    };
+    TEST_ASSERT_TRUE(font.loadGlyph(0x5806u, gm, scratch, sizeof(expected)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, gm.bitmap, sizeof(expected));
+
     // Degree sign U+00B0 (used by temperature unit "°C") must be embedded.
     uint8_t degAdv = 0;
     TEST_ASSERT_TRUE(font.measureAdvance(0x00B0u, degAdv));

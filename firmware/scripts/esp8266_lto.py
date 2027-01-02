@@ -9,7 +9,10 @@ project = Path(env.subst("$PROJECT_DIR"))  # noqa: F821
 
 def compile_project_cpp(env, node):
     source = Path(node.srcnode().get_abspath())
-    # Leave the core and SDK untouched. Inlining across setup/loop costs stack on every call.
+    # Only move these SdFat tables with their reader compiled for word-only Flash access.
+    if source.parts[-4:] == ("ESP8266SdFat", "src", "common", "upcase.cpp"):
+        return env.Object(node, CCFLAGS=env["CCFLAGS"] + ["-mforce-l32"])
+    # Keep LTO off the core and SDK. Inlining across setup/loop costs stack on every call.
     if project / "lib" in source.parents or (
         project / "src" in source.parents and source != project / "src" / "main.cpp"
     ):

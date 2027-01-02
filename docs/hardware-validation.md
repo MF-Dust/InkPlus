@@ -552,7 +552,41 @@
 - **PASS** 使用日用包 `v1.17.1-rc1`、`a7_sim`（816,128 B）、独立模拟 Flash 与目录生成的测试卡。按[长书目录回归步骤](development.md#a7-lx106-模拟网络与传书)打开 135 章的书，第 1 章 → 第 65 章 → 第 1 章。PBM 确认标题 `Chapter 65` 和连续标记行，往返前后第 1 章的 296×112 正文区域 4,144 B 完全相同。16 个动作均为 `rightPin=3`；末次 `full=3 partial=18 failed=0 timeouts=0 overflow=0`。
 - **PASS** 双视口原生测试覆盖首章出现前重复确认、手动选择、顶部操作行延迟出现及增量/全绘一致性。十个构建目标全部通过预算检查，静态 RAM 均未增长，`esp8266` 和 `esp8266_net` 的 BIN 各增加 16 B。按键时延、局刷残影及实际卡上扫描耗时仍待 HW-02、03、09 实机验证。
 
-## 4. 专项复测清单
+### ESP8266 资源复测（仅软件）
+
+基线 `d24dead`。在同一 tmpfs 工作区用 PlatformIO 6.2.0、espressif8266 4.2.1、Arduino Core 3.1.2、Xtensa GCC 10.3.0 串行构建。单位为 B，Flash 取含引导程序的 BIN，静态 RAM 取 `.data + .rodata + .bss`。每行只与同目标上一行比较。预算仍为 825,000 / 53,248 B。
+
+| 步骤 | esp8266 BIN | 静态 RAM | esp8266_net BIN | 静态 RAM |
+| --- | ---: | ---: | ---: | ---: |
+| 原版 | 821,744 | 52,228 | 773,728 | 52,660 |
+| [SdFat 两表迁入 Flash](adr/0031-esp32-flash-budget.md) | 821,840 | 51,716 | 773,840 | 52,148 |
+| 复用 RFNT 查找代码 | 820,096 | 51,716 | 772,112 | 52,148 |
+| [内置字库压缩索引](adr/0043-rom-font-and-static-ram.md) | 815,664 | 51,716 | 771,696 | 52,148 |
+| 相对原版 | -6,080 | -512 | -2,032 | -512 |
+
+- **PASS ELF 与 Map**：标准 / 联网的 `.irom0.text` 分别从 783,908 / 735,168 降至 778,336 / 733,644；`.rodata` 从 3,948 / 4,340 降至 3,436 / 3,828。两版 `.data` 均为 1,896，`.bss` 为 46,384 / 46,424，可执行 IRAM 为 27,847 / 28,171，均未变。`gRuntime` 12,888 和 `gFb` 4,736 仍在 `.bss`。`gRuntime` 已含 WorkArena 8,600（Reader 8,588、Files 8,560、RSS 7,228、Transfer 6,800、Wi-Fi 1,184 取最大值再计元数据和对齐）。单独压缩 Reader 只有 28 B 的共享容量空间，没有缩减缓存或目录。
+- **PASS 等价性**：用 A7 `v1.17.1-rc1` 的 LX106 核心执行两种目标的基线及新版 `toUpcase`，两表 512 B 逐字节一致，全部 65,536 种输入返回值一致，新表仅用对齐字加载。主机 ASan / UBSan 遍历 U+0000 至 U+10FFFF，逐字比较覆盖、字宽、尺寸、偏移和位图。标准版 9,048 字形从 118,345 降至 113,867，精简版 544 字形从 10,241 降至 9,793，字库标识不变。联网版原有重复引用较少，未达到 5 KiB Flash 回收目标。
+- **PASS 静态栈帧对照**：两版 `loop` / `AppRuntime::tick` / `FullIndexTask::step` / `TextPaginator::layoutInto` 分别为 208 / 160 / 528 / 176，合计 1,072。`ReaderScreen::onEvent` / `persistProgress` 为 288 / 416，`PageIndex::writeSnapshot` / `tryLoadFromVfs` 为 304 / 384。RFNT 打开主体 / `lowerBound` / `findEntry` 为 304 / 288 / 96，入口 32 B 在跳到主体前归还。`EmergencyFont::loadGlyph` / `columnIndex` 为 80 / 48。以上不是完整调用链峰值，不含更深的文件系统、SDK 或中断开销。
+- **PENDING HARDWARE VALIDATION**：按 HW-05、09、10、20 在两代板上检查含大小写和非 ASCII 文件名的 SD 卡、字库切换与缺失回退、连续 50 次翻页和传书。确认无错字、错页、读错误或复位；记录翻页耗时、最小空闲堆、最大连续块与栈余量。不能把静态 RAM 降幅当作堆水位实测。
+
+### ESP8266 资源瘦身专项最终干净构建验收（2027-01-02）
+
+在同一 tmpfs 工作区 `/tmp/ink-slim.TIMRFD` 中删除四个 LX106 目标的构建目录后，按 `PLATFORMIO_RUN_JOBS=1`、`SCONSFLAGS=-j1`、低 I/O 优先级逐目标普通构建；未使用 `-v` 增量构建，也未改预算或功能。最终 `firmware.bin` 与 `tools/check_budget.py --check` 结果如下：
+
+| 目标 | BIN (B) | 静态 RAM (B) | 预算结果 |
+| --- | ---: | ---: | --- |
+| `esp8266` | 815,664 | 51,716 | PASS |
+| `esp8266_net` | 771,696 | 52,148 | PASS |
+| `a7_sim` | 816,128 | 52,080 | PASS |
+| `a7_sim_net` | 712,576 | 52,172 | PASS |
+
+`firmware/scripts/esp8266_lto.py` 只对 `ESP8266SdFat/src/common/upcase.cpp` 增加 `-mforce-l32`；`firmware/scripts/link_flags.py` 在每个构建目录的链接脚本中显式收纳 `.rodata._ZL11lookupTable`（300 B）和 `.rodata._ZL8mapTable`（212 B）到 `.irom0.text`，不再依赖对象后置 `objcopy` 动作。四个最终 ELF 的两表地址均为 `0x402...`，对象保留原始 `.rodata` 输入段，`toUpcase` 反汇编均使用对齐的 `l32i` / `l32i.n`。A7 LX106 核心逐字节比较两表、执行全部 65,536 个 `uint16_t` 输入，结果与基线一致；长书目录换组模拟器通过 `1 -> 65 -> 1`、16 个按键、4,144 B 正文回读。
+
+- **PASS 全回归**：native_test 13 套 247/247；native_sim/native_sim_net 双视口；驱动测试 5/5；Schema、i18n、INKAPP、设备工具、Web 类型/单测/固件内嵌与离线 bundle 检查；factory 生成和 Sarasa/LittleFS 测试 6/6；A7 启动器、A7 长书目录、upcase LX106 和 Emergency Font ASan/UBSan 全量字形检查。
+- **PASS 其他目标**：六个 ESP32/ESP32-C3/ESP32-S3 普通构建与预算检查均通过，未重复并行构建。后台初次回归的 drivers、factory、sarasa 失败均为生成文件或主机 Python 模块环境问题，修复环境后已逐项重跑通过。
+- **PENDING HARDWARE VALIDATION**：真实 SD 中英文大小写/非 ASCII 文件名、外置字库切换与回退、50 页翻页、传书、堆/最大连续块、4 KiB 栈水位及 HW-05/09/10/20 仍未操作真机；本轮未刷机、未访问真实服务。
+
+
 
 以下各项软件与主机测试均已就绪，实机状态均为 `PENDING HARDWARE VALIDATION`。驱动模拟回归运行 `python tools/test_drivers.py`；板上测试前请备份测试卡并使用可丢弃样本。
 

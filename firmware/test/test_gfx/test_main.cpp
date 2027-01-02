@@ -546,8 +546,9 @@ void test_stream_rfnt_punct_probe_near_table_tail() {
     TEST_ASSERT_FALSE(font.measureAdvance(0xFF1Fu, adv));
 }
 
-void test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph() {
-    constexpr uint32_t kGlyphCount = 37u;
+template <typename Font>
+void check_short_glyph_read() {
+    constexpr uint32_t kGlyphCount = Font::kCacheSlots + 1u;
     constexpr uint32_t kBitmapOffset = sizeof(gfx::RfntHeader) +
                                        kGlyphCount * sizeof(gfx::RfntGlyphEntry);
     static uint8_t buf[kBitmapOffset + kGlyphCount * 2u]{};
@@ -571,11 +572,11 @@ void test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph() {
     std::memcpy(buf + sizeof(header), entries, sizeof(entries));
 
     ShortReadMemoryStream stream(buf, sizeof(buf));
-    gfx::StreamRfntFont font;
+    Font font;
     TEST_ASSERT_TRUE(font.open(&stream));
     uint8_t scratch[72]{};
     gfx::GlyphMetrics glyph{};
-    for (uint32_t i = 0u; i < gfx::StreamRfntFont::kCacheSlots; ++i) {
+    for (uint32_t i = 0u; i < Font::kCacheSlots; ++i) {
         TEST_ASSERT_TRUE(font.loadGlyph(0x100u + i, glyph, scratch, sizeof(scratch)));
     }
 
@@ -585,6 +586,11 @@ void test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph() {
     TEST_ASSERT_TRUE(font.loadGlyph(0x100u, glyph, scratch, sizeof(scratch)));
     TEST_ASSERT_EQUAL_UINT8(0x20u, glyph.bitmap[0]);
     TEST_ASSERT_EQUAL_UINT8(0x80u, glyph.bitmap[1]);
+}
+
+void test_stream_rfnt_short_glyph_read_does_not_corrupt_cached_glyph() {
+    check_short_glyph_read<gfx::StreamRfntFont>();
+    check_short_glyph_read<gfx::UiStreamRfntFont>();
 }
 
 void test_scaled_clock_glyphs_use_the_same_grid_under_clipping() {
