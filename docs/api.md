@@ -74,7 +74,7 @@ MicroSD 上传保留已有的同名 `.part` 和 `.old`，按需尝试 `.1.part` 
 | `DELETE /api/fs?path=…` | 删除文件或空目录，成功后清理关联进度、书签、索引及配置引用。传入 `soft=1` 返回 400 |
 | `GET /api/books/state?path=…` | 读取书籍字节偏移、编码偏好与书签 |
 | `DELETE /api/books/state?path=…` | 删除书籍进度与关联索引（建议在原书可读时调用） |
-| `GET /api/fonts` | 返回 `activePath`、`activeUiPath`（空值即 `/usr/fonts/fusion12.rfnt`）及可用字库列表（最多 48 项） |
+| `GET /api/fonts` | 返回 `activePath`、`activeUiPath`（空值表示系统默认：界面使用 `/usr/fonts/fusion12.rfnt`，正文按字号在 `/usr/fonts/sarasa16.rfnt`（`>= 16 px`）与 `/usr/fonts/fusion12.rfnt`（`<= 14 px`）间择优并互相回退）及可用字库列表（最多 48 项） |
 | `PUT /api/fonts/active` | `{"path":"…","target":"reading"|"ui"}`（<= 220 B，`target` 默认 `reading`），校验后激活 |
 | `POST /api/fonts/system` | 离线安装系统字库（无请求体）：优先从已挂载分区的 `/fonts/fusion12.rfnt`，其次内部 `/fonts/fusion12.rfnt` 复制校验并原子发布到 `/usr/fonts/fusion12.rfnt` |
 

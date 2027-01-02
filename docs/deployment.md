@@ -47,6 +47,22 @@ python tools/device.py images
 - `images` 会校验 BIN 头与 eboot CRC、生成完整字库、打包 `littlefs.bin` 并解包逐文件比对，产物位于 `firmware/.pio/build/esp8266/`。
 - 全新台架短测可临时设置 `$env:PLATFORMIO_BUILD_FLAGS='-DINKSLIP_BRINGUP=1'` 构建探针（[bringup_esp8266.h](../firmware/src/platform/bringup_esp8266.h)），测完用 `Remove-Item Env:PLATFORMIO_BUILD_FLAGS` 恢复并重刷普通固件。
 
+## ESP8266 联网版整合更纱黑体
+
+[ADR-0055](adr/0055-sarasa-firmware-image.md) 的单一出厂 BIN 包含联网应用和双系统字库。**出厂 BIN 会替换整个 LittleFS，不可用于已有书籍、配置或进度的设备。** 它不同于只写程序的 `firmware.bin`。制作过程无需连接设备。先在隔离 Python 环境安装 Pillow、PlatformIO 和 `littlefs-python==0.19.2`，准备更纱黑体 SC Regular。打包时同时写入[更纱许可](../tools/fonts/sarasa/OFL.txt)与标准字集 `/usr/fonts/fusion12.rfnt` 及[缝合像素许可](../tools/fonts/fusion-pixel/OFL.txt)。
+
+```sh
+python -m platformio run -d firmware -e esp8266_net
+python tools/check_budget.py esp8266_net --check
+python tools/gen_rfnt.py --font /path/to/SarasaGothicSC-Regular.ttf --mode mono --size 16 --out tools/fonts/sarasa16.rfnt
+python tools/pack_sarasa.py
+python tools/test_pack_sarasa.py
+```
+
+输出 `firmware/.pio/build/esp8266_net/sarasa-factory.bin`，长度 0x3FA000，起始偏移 0，不含 EEPROM、RF 校准和 SDK 区。字库位于 `/usr/fonts/sarasa16.rfnt` 和 `/usr/fonts/fusion12.rfnt`，无需另传、插卡或指定字库。保留配置的字号：`<= 14 px` 及界面默认使用原生 12 px `fusion12.rfnt`，`>= 16 px` 正文默认使用原生 16 px `sarasa16.rfnt`。
+
+已有设备先用 `python tools/pack_sarasa.py --check-backup <原机双读备份目录>` 离线演练。该模式不格式化、不改备份、不保存含个人数据的镜像、不刷机；重新挂载后核对全部原文件及新字库。演练通过且已完成最新双读备份后，可用 `python tools/device.py upgrade-sarasa --port <串口> --mac <MAC> --backup <备份目录>` 执行安全分阶段升级：先写未分配数据块，再以正常非零擦除会话提交未活跃伙伴目录块（保持原活跃目录块不动），核对中间态 4 MiB MD5 后写入并校验 `esp8266_net` 应用与保留区。
+
 ## 识别与双读备份
 
 先关闭所有串口监视器：

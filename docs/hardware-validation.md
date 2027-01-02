@@ -486,6 +486,20 @@
   2. `esp8266_net` HTTPS GET 在握手、收包和结束后的可用堆、最大连续块、StackThunk 高水位、累计栈余量、看门狗和按键延迟（本轮减小了 `Request`/`State` 常驻堆块与部分栈帧，但 TLS 大块未缩小）。
   3. 长路径（120–239 B）安装 2.2 程序后的存档可用性与移动/改名后按新身份隔离；静态 RAM 余量仍只有 628 B（`esp8266_net`），须同时观察 Wi-Fi 连接后剩余堆与碎片。
 
+### 2027-01-02 ESP8266 联网版更纱黑体与缝合像素双系统字库实机升级
+
+甘草 015-03-A7-OTA 单板（ESP8266EX、26 MHz、4 MiB DIO 80 MHz、JEDEC `5E 40 16`），USB 供电，无卡。升级前完成全新双读 4 MiB 备份并锁定权限。采用 [ADR-0055](adr/0055-sarasa-firmware-image.md) 的分阶段升级策略（已整理为 `tools/device.py upgrade-sarasa`）：先写未分配数据块，再以正常非零擦除会话提交未活跃伙伴目录块，核对中间态 4 MiB MD5 后写入并校验 `esp8266_net` 应用与保留区。
+
+- **构建与预算**：`esp8266_net` BIN `774,592 B`（SHA-256 `e7eebb8e1aa69d4c0195835f6059dd8ed0eebcf0bb01a7f40a342d47d766ec77`），静态 RAM `52,636 B`（预算 `53,248 B`）；`esp8266` BIN `822,784 B`、静态 RAM `52,208 B`。
+- **双字库与空间**：LittleFS 预置 `/usr/fonts/sarasa16.rfnt`（`388,174 B`，9,048 字形）与标准字集 `/usr/fonts/fusion12.rfnt`（`302,592 B`，9,048 字形）及各自 OFL 许可；保留原 30 个文件、配置（`readingFontSizePx=12`、`readingFontPath=`、`uiFontPath=`）与进度。增量安装 `fusion12.rfnt` 后已用块 `123 -> 161 / 253`（余 92 块 / 736 KiB）。
+- **分阶段写入核验**：写入 6 段未分配数据块（76 扇区 / `311,296 B`），提交伙伴目录块 `0x220000`（`rev=0x14`），活跃目录块 `0x222000`（`rev=0x13`）逐字节未变。中间态与最终整片 4 MiB MD5、应用 `verify-flash` 及 `0x3FA000..0x3FFFFF` 保留区读回全部一致。
+- **问题排查与修复**：
+  - 早期通过 `esptool 5.7.0` stub 在 `state->remaining == 0` 时尝试 4 B 修订号补写被静默忽略，改为正常非零擦除会话提交伙伴目录块后一次成功。
+  - 首版仅含 `sarasa16.rfnt` 时，12 px 字号经最近邻缩小导致细笔画丢失，且缺少 `fusion12.rfnt` 使首页书名出现 `□`。已修复 `Canvas::drawBitmap1BppScaled` 缩小盒覆盖采样、改为按字号择优系统字库并即时重载、12 px 界面栏优先使用原生 12 px 外置字库，并补齐标准 `fusion12.rfnt`。
+- **74880 启动日志（35 s）**：`rst cause:1, boot mode:(3,7)`、`InkSlip reset=power_on flashHz=80000000 mode=2 sketch=774592 ota=1318912`、`fs=1 new=0 config=1 sd=0 parts=0 sdHz=0 fontBytes=302592`、`rtc=0 panelInit=1`、`heap=27632 min=27024 block=27632 frag=0 stack=1456`、`refreshHeap=27024`、`arenaPeak=7228 qPeak=0 overflow=0 loopMaxMs=14 taskMaxUs=0 sdReadMaxUs=0`、`full=1 partial=0 failed=0 flushMs=1750 busyMs=1723 timeouts=0 batMv=4368 indoor=1`，无异常或 WDT。
+- **目视确认**：PASS——用户确认首页书名、12 px 正文与 16 px 正文中文渲染效果正常。
+- **PENDING HARDWARE VALIDATION**：`rtc=0`（既有问题，影响可信 UTC 与后续 HTTPS 校验）、实机 RSS/TLS、24 h 稳定性与电池校准。
+
 ## 4. 专项复测清单
 
 以下各项软件与主机测试均已就绪，实机状态均为 `PENDING HARDWARE VALIDATION`。驱动模拟回归运行 `python tools/test_drivers.py`；板上测试前请备份测试卡并使用可丢弃样本。

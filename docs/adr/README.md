@@ -60,3 +60,4 @@ ADR 保存决策背景、备选方案和影响。`status: accepted` 表示方案
 | 0052 | 运行时 | [INKAPP 2 单来源 GET](0052-inkapp-get.md) | 显式启用联网模拟器、按次授权与传输取消 |
 | 0053 | 运行时 | [INKAPP 2.1 回复 JSON](0053-inkapp-json-get.md) | 格式隔离、字面路径及解析池内的标量文本 |
 | 0054 | 运行时 | [INKAPP 2.2 分片存档与设备 GET](0054-inkapp-parts-device-get.md) | 按版本暂存、双槽发布、无线电及 TLS 边界 |
+| 0055 | 字库 | [更纱黑体整合固件](0055-sarasa-firmware-image.md) | 在原 4m2m 系统资源区交付正文用字库，保留应用预算 |

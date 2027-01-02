@@ -25,7 +25,7 @@ ESP8266 为基线目标。`firmware/lib/` 全量采用纯 C++17，**零动态堆
 
 `resource_budget.h` 根据 PlatformIO 的目标宏选择 `kActiveProfileBudget`：ESP8266、A7 LX106 和 native 测试使用 `kBaseline8266`，ESP32-C3 使用 `kCompactEsp32`，ESP32 / ESP32-S3 使用 `kLargeEsp32`。运行时工作区和队列的静态断言引用活动档位，而不是把 ESP8266 预算硬编码到所有目标。
 
-`esp8266_net`、`esp32_net`、`esp32c3_net`、`esp32s3_net`、`a7_sim_net` 和 `native_sim_net` 使用独立的 `.pio/build/<env>/generated/emergency_font_data.inc`。`esp8266` / `a7_sim` 保留 `standard` Emergency Font，联网配置默认生成 `minimal` UI Emergency Font，完整中文字库应作为外置 RFNT 资源安装。实际设备的 `*_net` 链接 `DeviceInkappGet`。`a7_sim_net` 不模拟 TLS，不提供 GET。ESP32 通用板没有指定 SD 插槽，不能借联网配置绕开 MicroSD 启动限制。
+`esp8266_net`、`esp32_net`、`esp32c3_net`、`esp32s3_net`、`a7_sim_net` 和 `native_sim_net` 使用独立的 `.pio/build/<env>/generated/emergency_font_data.inc`。`esp8266` / `a7_sim` 保留 `standard` Emergency Font，联网配置默认生成 `minimal` UI Emergency Font，完整中文字库以 RFNT 交付。[更纱整合镜像](adr/0055-sarasa-firmware-image.md)在 LittleFS 中同时预置 `/usr/fonts/sarasa16.rfnt` 与标准字集 `/usr/fonts/fusion12.rfnt`：界面默认使用 `fusion12.rfnt`，Reader 与 RSS 正文在用户选择之后按字号择优（`>= 16 px` 优先 `sarasa16.rfnt`，`<= 14 px` 优先 `fusion12.rfnt`），不改写保存的字号。1-bit 位图缩小时采用盒覆盖采样以保留细笔画。实际设备的 `*_net` 链接 `DeviceInkappGet`。`a7_sim_net` 不模拟 TLS，不提供 GET。ESP32 通用板没有指定 SD 插槽，不能借联网配置绕开 MicroSD 启动限制。
 
 依赖严格无环：应用通过 `ScreenContext` 接收依赖并用语义 `Action` 与命令交互，核心不反向依赖平台层。
 
